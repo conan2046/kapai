@@ -1,5 +1,6 @@
 # 《道友来封神》Cocos → Unity 迁移总指南
 
+> 适用范围：仅用于用户明确启动的 Cocos → Unity 迁移或重新迁移验收。普通 Unity 新功能、定向 Bug 修复、策划/数值梳理与文档任务按根目录 AGENTS.md 的任务分类执行，不自动启动 G0-G6 或双端对照。
 > 本文件是迁移路线、执行流程、完整标准、视觉标准、工具入口和高频坑的唯一稳定文档。
 > 当前进度只看根目录 `UNITYCLIENT_STATUS.md`；模块事实只写入 `docs/unityclient/modules/`；日期流水只写入 `docs/unityclient/history/`。
 

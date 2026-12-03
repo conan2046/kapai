@@ -3,7 +3,7 @@ function Get-UnityStoryGuideVisuals($Row,[string]$Label) {
   select_visible=(Convert-EventInteger $Row.select_visible "$Label.select_visible" 0 1)
   hint_side=(Convert-EventInteger $Row.hint_side "$Label.hint_side" 1 2)
  }
- foreach($field in @('select_offset_x','select_offset_y','hint_offset_x','hint_offset_y')){
+ foreach($field in @('hint_offset_x','hint_offset_y')){
   [double]$value=0
   if(-not [double]::TryParse([string]$Row[$field],[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$value) -or [double]::IsNaN($value) -or [double]::IsInfinity($value) -or [Math]::Abs($value) -gt [single]::MaxValue){throw "$Label.$field must be a finite UI offset"}
   $result[$field]=$value
@@ -67,15 +67,25 @@ function Get-UnityStoryData([string]$Root,$EventData) {
  $events=@{};foreach($e in $EventData.events){$events[$e.id]=$e}
  foreach($r in @(Read-UnityVisualExcelRows $book -SheetName story_event -RejectFormulas)){
   if((Convert-EventInteger $r.enabled 'story.enabled' 0 1) -eq 0){continue}
-  $s=[ordered]@{};foreach($k in @('id','pre_id','trigger_event_id','dialogid','action_type','action_id','param1','param2','complete_event_id','once','enabled')){$s[$k]=Convert-EventInteger $r[$k] ('story.'+$k)}
-  if(-not $s.id -or $ids.ContainsKey($s.id) -or $pres.ContainsKey($s.pre_id) -or $s.once -ne 1 -or $s.action_type -gt 6){throw 'Invalid/duplicate story step'}
+  $s=[ordered]@{};foreach($k in @('id','pre_id','trigger_event_id','dialogid','action_type','action_id','param1','param2','complete_event_id','once','enabled','force_click')){$s[$k]=Convert-EventInteger $r[$k] ('story.'+$k)}
+  if(-not $s.id -or $ids.ContainsKey($s.id) -or $pres.ContainsKey($s.pre_id) -or $s.once -ne 1 -or $s.action_type -gt 10 -or $s.force_click -gt 1){throw 'Invalid/duplicate story step'}
   if(-not $events.ContainsKey($s.trigger_event_id) -or -not $events.ContainsKey($s.complete_event_id)){throw "Story $($s.id) references disabled event"}
   if($s.dialogid -and -not @($dialogs|Where-Object dialogid -eq $s.dialogid).Count){throw 'Story dialogue reference missing'}
   if($s.action_type -eq 0 -and -not $s.dialogid){throw 'Dialogue action has no dialogue'}
   if($s.action_type -eq 3 -and $s.action_id -eq 0){throw 'Story reward package missing'}
   if($s.action_type -eq 4 -and ($s.action_id -lt 1 -or $s.param1 -notin 1..5)){throw 'Invalid story formation action'}
   $placement=Get-UnityStoryPlacement $r ("story $($s.id)") $Root $placementCache;foreach($k in $placement.Keys){$s[$k]=$placement[$k]}
+  $s.target_node=([string]$r.target_node).Trim()
+  if($s.force_click){
+   if(-not $s.target_node -or $s.dialogid -or $s.action_type -in @(3,4) -or ($events[$s.complete_event_id].num -ne 1 -and $events[$s.complete_event_id].type -ne 30)){throw "Invalid forced-click contract: story $($s.id)"}
+   foreach($path in $s.target_node.Split('|')){
+    if(-not $path -or $path -eq 'Canvas'){throw "Invalid forced-click target: story $($s.id)"}
+    $target=@{parent_node=$path;offset_x=0;offset_y=0}
+    $null=Get-UnityStoryPlacement $target ("story $($s.id) target") $Root $placementCache
+   }
+  }elseif($s.target_node){throw "Non-forced story $($s.id) cannot have a target node"}
   $visuals=Get-UnityStoryGuideVisuals $r ("story $($s.id)");foreach($k in $visuals.Keys){$s[$k]=$visuals[$k]}
+  if($s.select_visible -eq 1 -and -not $s.force_click -and $s.parent_node -eq 'Canvas'){throw "Visible gesture needs a button target: story $($s.id)"}
   $s.hint=[string]$r.hint;$ids[$s.id]=$s;$pres[$s.pre_id]=$s;$steps.Add($s)
  }
  if(-not $pres.ContainsKey(0L)){throw 'Story root missing'}
@@ -101,6 +111,10 @@ function Get-UnityStoryData([string]$Root,$EventData) {
    4 {if($e.type -ne 1006 -or $e.param1 -ne $s.action_id -or $e.param2 -ne $s.param1){throw 'Formation action event mismatch'}}
    5 {if($e.type -ne 1002 -or $e.param1 -ne 2){throw 'Main return event mismatch'}}
    6 {if($s.action_id -ne 1030 -or $e.type -ne 1008 -or $e.param1 -lt 1 -or $e.param2 -ne $s.param2){throw 'Equipment tutorial event mismatch'}}
+   7 {if($e.type -ne 1010 -or $e.param1 -ne $s.action_id){throw 'Challenge guidance event mismatch'}}
+   8 {if($e.type -ne 40 -or $e.num -ne 1){throw 'Chapter completion wait event mismatch'}}
+   9 {if(-not $s.force_click -or $e.type -ne 1002 -or $e.param1 -ne 0){throw 'Forced main return event mismatch'}}
+   10 {if(-not $s.force_click -or $e.type -ne 30 -or $e.num -ne $s.action_id){throw 'Forced realm breakthrough event mismatch'}}
   }
  }
  return @{steps=$steps.ToArray();dialogs=@($dialogs.ToArray()|Sort-Object dialogid,order)}

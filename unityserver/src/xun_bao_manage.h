@@ -143,6 +143,7 @@ struct xunBaoFight
 
 	void operator=(const xunBaoFight& other)
 	{
+		cid_ = other.cid_;
 		uid_ = other.uid_;
 		name_ = other.name_;
 		lv_ = other.lv_;

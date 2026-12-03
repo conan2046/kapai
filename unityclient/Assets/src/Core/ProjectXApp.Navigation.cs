@@ -159,10 +159,8 @@ namespace ProjectX.Core
                 HideWorldBoxAward();
                 worldAchievementView?.SetVisible(false);
                 worldBattlePlaybackPresenter?.Hide();
-                worldSweepView?.SetVisible(false);
                 worldBattleResultView?.SetVisible(false);
                 worldBattleStatisticsView?.SetVisible(false);
-                worldDetailView?.SetVisible(false);
                 worldStageView?.SetVisible(false);
                 worldMapView?.SetVisible(false);
                 worldView?.SetVisible(false);

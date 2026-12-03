@@ -11,7 +11,7 @@ namespace ProjectX.Data
         [JsonProperty("id")] public int Id { get; set; }
         [JsonProperty("type")] public int Type { get; set; }
         [JsonProperty("num")] public int Target { get; set; }
-        [JsonProperty("param1")] public int Parameter1 { get; set; }
+        [JsonProperty("param1")] public long Parameter1 { get; set; }
         [JsonProperty("param2")] public int Parameter2 { get; set; }
         [JsonProperty("count_start")] public int CountStart { get; set; }
         [JsonProperty("cycle")] public int Cycle { get; set; }

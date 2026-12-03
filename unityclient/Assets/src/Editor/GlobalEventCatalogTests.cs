@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Newtonsoft.Json.Linq;
 using ProjectX.Core;
 using ProjectX.Data;
@@ -18,8 +19,16 @@ namespace ProjectX.Editor
             var asset = Resources.Load<TextAsset>("ProjectXData/Configs/daily");
             if (asset == null) throw new InvalidOperationException("Missing real daily config.");
             var rows = JArray.Parse(asset.text);
-            if (rows.Count != 148 || events.Count != 162)
+            var eventAsset = Resources.Load<TextAsset>("ProjectXData/Configs/event");
+            var uiAsset = Resources.Load<TextAsset>("ProjectXData/Configs/ui_registry");
+            if (eventAsset == null || uiAsset == null) throw new InvalidOperationException("Missing event or UI registry config.");
+            var eventRows = JArray.Parse(eventAsset.text).Cast<JObject>().ToArray();
+            var pageRows = JArray.Parse(uiAsset.text).Cast<JObject>().Where(row => row.Value<int>("track_first") == 1).ToArray();
+            if (rows.Count != 148 || events.Count != eventRows.Length)
                 throw new InvalidOperationException("Unexpected formal task/event count.");
+            foreach (var page in pageRows)
+                if (eventRows.Count(row => row.Value<int>("type") == 1011 && row.Value<int>("param1") == page.Value<int>("ui_id")) != 1)
+                    throw new InvalidOperationException("Page must have exactly one first-entry event: " + page.Value<string>("key"));
             foreach (JObject row in rows)
             {
                 int id = row.Value<int>("id");
@@ -34,7 +43,7 @@ namespace ProjectX.Editor
             bool rejected = false;
             try { events.Get(1015); } catch (InvalidOperationException) { rejected = true; }
             if (!rejected) throw new InvalidOperationException("Disabled task example was published.");
-            return "PASS: 148 real task definitions resolve shared catalog instances, 162 enabled events, no inline conditions, disabled task example absent.";
+            return $"PASS: {rows.Count} tasks, {events.Count} enabled events, {pageRows.Length} page events; disabled task example absent.";
         }
     }
 }

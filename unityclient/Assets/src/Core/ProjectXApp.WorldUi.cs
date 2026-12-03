@@ -20,24 +20,18 @@ namespace ProjectX.Core
             worldView = worldView ?? services.UiRouter.FindByKey("WorldMapNewLayer");
             worldStageView = worldStageView ?? services.UiRouter.FindByKey("kapaiguaiwuLayer");
             worldMapView = worldMapView ?? services.UiRouter.FindByKey("DadituuiLayer");
-            worldDetailView = worldDetailView ?? services.UiRouter.FindByKey("guanqiaxiangxiLayer");
-            if (worldView == null || worldStageView == null || worldMapView == null || worldDetailView == null)
+            if (worldView == null || worldStageView == null || worldMapView == null)
                 throw new InvalidOperationException("Unity World Catalog Prefabs were not found.");
-            worldPresenter = worldPresenter ?? new WorldPresenter(worldView, worldStageView, worldMapView, worldDetailView,
+            worldPresenter = worldPresenter ?? new WorldPresenter(worldView, worldStageView, worldMapView,
                 services.World, services.Heroes, services.Formation, services.Player, services.Resources, services.Currencies,
                 services.ShopCatalog, services.EquipmentCatalog,
                 id => { RememberLastWorldChapter(checked((uint)id)); InvokeLuaOrFail(onWorldRequestChapter, "World.RequestChapter", (double)id); },
-                id => { services.World.SelectStage(id); InvokeLuaOrFail(onWorldRequestStage, "World.RequestStage", (double)id); },
                 HandleWorldChallengeRequest,
-                () => InvokeLuaOrFail(onWorldSweep, "World.Sweep"),
-                ShowWorldResetConfirmation,
                 ShowWorldStarBox,
-                ShowWorldNormalBox,
                 HandleWorldFormationPopupClick,
-                returnToDetail =>
+                () =>
                 {
                     worldFormationReturnPending = true;
-                    worldFormationReturnToDetail = returnToDetail;
                     // 快照打开阵容前的章节页状态：从章节选择页点 btn_zhenrong 进入时，
                     // 关闭阵容必须回到章节页（btn_1..5 / Button_1 / Button_2 保持可见），
                     // 不能像从大底图进入那样回落 ShowStages()。
@@ -60,22 +54,16 @@ namespace ProjectX.Core
                 showRewardDetail: ShowWorldRewardDetail,
                 feedback: message => ShowToast(message, 2f),
                 goldAdd: HandleShopClick, staminaAdd: OpenWorldStaminaItem, redDotTemplate: RedDotTemplate);
-            // 关键：op=1 到达时 worldPresenter 可能尚未创建（模式下发早于
-            // EndWorldChapterList → EnsureWorldPresenter），因此在这里补一次。
-            worldPresenter.SetChainMode(worldChainMode);
             RenderHeroRedDots();
         }
 
         private void RestoreWorldAfterHeroFormation()
         {
-            bool restoreDetail = worldFormationReturnToDetail;
             bool restoreChapters = worldFormationReturnToChapters;
             worldFormationReturnPending = false;
-            worldFormationReturnToDetail = false;
             worldFormationReturnToChapters = false;
             formationPopupView?.SetVisible(false);
-            if (restoreDetail) worldPresenter?.ShowSelectedStage();
-            else if (restoreChapters) worldPresenter?.ShowChapterPage();
+            if (restoreChapters) worldPresenter?.ShowChapterPage();
             else worldPresenter?.ShowStages();
             StartCoroutine(RefreshWorldInteractionsAfterVisibilityChange());
         }
@@ -224,17 +212,6 @@ namespace ProjectX.Core
             return button;
         }
 
-        private void ShowWorldNormalBox(WorldStageRecord stage)
-        {
-            if (stage == null || stage.RewardBoxId == 0) return;
-            selectedWorldBoxChapterId = services.World.SelectedChapterId;
-            selectedWorldBoxStageId = stage.Id;
-            selectedWorldStarBoxRewardId = 0;
-            ShowWorldBoxAward(stage.RewardBoxId, "关卡宝箱", stage.RewardBoxState == 1
-                ? $"{stage.Name} 宝箱可领取" : stage.RewardBoxState >= 2
-                    ? "该宝箱已领取" : $"通关 {stage.Name} 后可领取", stage.RewardBoxState == 1);
-        }
-
         private uint selectedWorldStarBoxRewardId;
         private uint selectedWorldBoxChapterId;
         public uint GetWorldBoxChapterId() => selectedWorldBoxChapterId;
@@ -246,13 +223,7 @@ namespace ProjectX.Core
             selectedWorldBoxChapterId = services.World.SelectedChapterId;
             selectedWorldBoxStageId = 0;
             selectedWorldStarBoxRewardId = box.RewardId;
-            if (worldChainMode)
-            {
-                ShowWorldBoxAward(box.RewardId, "Boss通关宝箱", "每次击败本章Boss后自动开启", false);
-                return;
-            }
-            ShowWorldBoxAward(box.RewardId, "星级宝箱", box.State == 1 ? "星级宝箱可领取"
-                : box.State >= 2 ? "该宝箱已领取" : $"达到{box.RequiredStars}星后可领取", box.State == 1);
+            ShowWorldBoxAward(box.RewardId, "首领通关宝箱", "每次击败本章首领后自动开启", false);
         }
 
         private void ShowWorldBoxAward(uint rewardId, string titleText, string hintText, bool claimable)
@@ -757,19 +728,17 @@ namespace ProjectX.Core
         private void EnsureWorldOutcomePresenter()
         {
             EnsureWorldPresenter();
-            worldSweepView = worldSweepView ?? services.UiRouter.FindByKey("saodangLayer");
             worldBattleResultView = worldBattleResultView ?? services.UiRouter.FindByKey("zhandoujiesuanLayer");
             worldBattleStatisticsView = worldBattleStatisticsView ?? services.UiRouter.FindByKey("zhandoutongji");
             UnityUiView statisticsFrameView = services.UiRouter.FindByKey("WorldBattleStatisticsFrame");
             GameObject statisticsFrameTemplate = statisticsFrameView?.FindNode("Layer/shopBg");
-            if (worldSweepView == null || worldBattleResultView == null || worldBattleStatisticsView == null
+            if (worldBattleResultView == null || worldBattleStatisticsView == null
                 || statisticsFrameTemplate == null)
                 throw new InvalidOperationException("Unity World result Prefabs were not found.");
-            worldOutcomePresenter = worldOutcomePresenter ?? new WorldOutcomePresenter(worldView, worldSweepView,
+            worldOutcomePresenter = worldOutcomePresenter ?? new WorldOutcomePresenter(worldView,
                 worldBattleResultView, worldBattleStatisticsView, statisticsFrameTemplate,
                 services.Rewards, services.Resources, services.Player, services.Heroes,
                 ActiveBattleReplayStore,
-                () => InvokeLuaOrFail(onWorldSweep, "World.SweepAgain"),
                 OnWorldBattleResultContinue,
                 ReplayBattleOutcomeControl,
                 ShowWorldBattleStatisticsUnavailable, ShowWorldBattleReviveUnavailable,
@@ -780,7 +749,6 @@ namespace ProjectX.Core
 #endif
                 });
             // 同步模式（结算层 C5/C12 依赖）
-            worldOutcomePresenter.SetChainMode(worldChainMode);
             worldOutcomePresenter.SetReplayStore(ActiveBattleReplayStore);
         }
 

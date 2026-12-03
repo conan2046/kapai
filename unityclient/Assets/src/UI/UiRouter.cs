@@ -44,7 +44,14 @@ namespace ProjectX.UI
                     && string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase))
                 .Select(item => item.gameObject);
             foreach (GameObject root in roots.Distinct())
-                root.SetActive(visible && selected?.GameObject == root);
+            {
+                bool shown = visible && selected?.GameObject == root;
+                var visit = root.GetComponent<UiVisitMarker>() ?? root.AddComponent<UiVisitMarker>();
+                if (string.IsNullOrEmpty(visit.Key)) visit.Initialize(key);
+                if (!shown) visit.SetShown(false);
+                root.SetActive(shown);
+                if (shown) visit.SetShown(true);
+            }
         }
 
         private static bool IsRuntimeSceneObject(GameObject gameObject)

@@ -7,6 +7,8 @@
 #include "rapidjson/document.h"
 #include "arena.h"
 #include "role_simple_mgr.h"
+#include "global_event.h"
+#include "unity_currency_event_transaction.h"
 
 extern const char *gConfigFile;
 
@@ -439,12 +441,23 @@ bool CXunBaoManage::CreateMap()
 
 bool CXunBaoManage::PrepareLocalSinglePlayerMap()
 {
-	if (!CreateMap())
-		return false;
+	std::unique_ptr<CUnityCurrencyEventTransaction> transaction;
+	if(m_xunBao.empty()){
+		CGetDbConnect probe; CDatabaseSql* db=probe.GetDbConnect();
+		if(!db)return false;
+		if(db->IsSqlite()){
+			transaction.reset(new CUnityCurrencyEventTransaction(m_pUser));
+			const bool ready=transaction->Ready();
+			const bool travel=ready&&transaction->IncludeTravel();
+			const bool mission=travel&&transaction->IncludeMissionEquip();
+			if(!mission){cout<<"[Monopoly] unable to prepare board transaction ready="<<ready<<" travel="<<travel<<" mission="<<mission<<endl;return false;}
+		}
+	}
+	if (!CreateMap()) {cout<<"[Monopoly] unable to create board"<<endl;return false;}
 	if (m_fights.empty())
 	{
 		m_hasMatch = true;
-		return true;
+		if(transaction&&!transaction->Commit("monopoly_start",MonopolyStart,1,0)){cout<<"[Monopoly] unable to save new board"<<endl;return false;}return true;
 	}
 	bool alreadyPrepared = true;
 	for (size_t i = 0; i < m_fights.size(); ++i)
@@ -458,7 +471,7 @@ bool CXunBaoManage::PrepareLocalSinglePlayerMap()
 	if (alreadyPrepared)
 	{
 		m_hasMatch = true;
-		return true;
+		if(transaction&&!transaction->Commit("monopoly_start",MonopolyStart,1,0)){cout<<"[Monopoly] unable to save new board"<<endl;return false;}return true;
 	}
 
 	const int robotSize = 20;
@@ -484,7 +497,7 @@ bool CXunBaoManage::PrepareLocalSinglePlayerMap()
 	// order as guard cells in NotifyMapInfo. Sorting by power breaks that
 	// positional contract and can let a roll cross the next guard.
 	m_hasMatch = true;
-	return true;
+	if(transaction&&!transaction->Commit("monopoly_start",MonopolyStart,1,0)){cout<<"[Monopoly] unable to save new board"<<endl;return false;}return true;
 }
 
 void CXunBaoManage::AddEvent(uint8 cellId, uint8 evt)
@@ -915,6 +928,7 @@ void CXunBaoManage::Roll()
 
 	// 处理 当前位置未处理的事件
 	DoStopEvt();
+	if (m_xunBao.empty()) return;
 	// The packaged Unity single-player flow rolls first, then automatically
 	// enters the guard battle when movement reaches the blocked cell. Preserve
 	// the legacy online/Cocos confirmation path outside local_test.
@@ -1031,6 +1045,28 @@ void CXunBaoManage::DoStopEvt()
 
 	case XBE_End:
 		{
+			CGetDbConnect probe; CDatabaseSql* db=probe.GetDbConnect();
+			if(!db)return;
+			if(db->IsSqlite()){
+				CUnityCurrencyEventTransaction tx(m_pUser);
+				if(!tx.Ready()||!tx.IncludeInventory()||!tx.IncludeTravel()||!tx.IncludeBattle()){cout<<"[Monopoly] unable to prepare terminal transaction"<<endl;SendSysInfo(m_pUser,"闯关数据保存失败，请稍后重试");return;}
+				MultiAward terminalAwards;
+				const int dropId=sChuangguanRewardManager.GetDropId(XBE_End);
+				if(dropId) sAwardManager.GetLevelAward(dropId,m_pUser->GetLevel(),terminalAwards);
+				for(const auto& award:terminalAwards){
+					if(award.type==HDAT_MONEY)m_award.coin_+=award.num;
+					else if(award.type==HDAT_BANG_YB)m_award.gold_+=award.num;
+				}
+				if(!tx.ApplyAwards(terminalAwards,"闯关奖励：背包已满")){cout<<"[Monopoly] unable to grant terminal reward"<<endl;SendSysInfo(m_pUser,"闯关奖励暂不可领取，请稍后重试");return;}
+				ClearMap(); m_pUser->SetExtData8(21,m_pUser->GetExtData8(21)+1);
+				if((!terminalAwards.empty()&&!tx.Queue("monopoly_reward",MonopolyReward,1,0))
+					||!tx.Commit("monopoly_finish",MonopolyFinish,1,0)){cout<<"[Monopoly] unable to save terminal result"<<endl;SendSysInfo(m_pUser,"闯关数据保存失败，请稍后重试");return;}
+				CNetMessage sum;sum.SetType(MSG_CHUANG_GUAN);sum<<(uint8)ECGOp_RewardSum<<m_award.exp_<<m_award.coin_<<m_award.gold_;
+				sock.SendMsg(m_pUser->GetSock(),sum);
+				MakeMultiAwardMsg(terminalAwards,msg);
+				char infoMsg[512];snprintf(infoMsg,sizeof(infoMsg),LANGUAGE_TRANSFORM_12,ROLE_NAME_COLOR,m_pUser->GetName());
+				SysInfoToAllUser(infoMsg);sock.SendMsg(m_pUser->GetSock(),msg);return;
+			}
 			MultiAward terminalAwards;
 			AddChuangguanMaterial(XBE_End, false, &terminalAwards);
 			// Keep finishEvent authoritative: append the exact rewards that were
@@ -1506,7 +1542,12 @@ void CXunBaoManage::KunLunFightCallBack()
 
 void CXunBaoManage::YouLiAwardCheck()
 {
+	boost::recursive_mutex::scoped_lock userLock(m_pUser->m_mutex);
+	if(m_youLi.empty())return;
 	uint32 nowTime = GetSysTime();
+	CGetDbConnect probe;CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb)return;
+	const bool sqlite=probeDb->IsSqlite();
 	for (YouLiDataMapIt it = m_youLi.begin(); it != m_youLi.end(); ++it)
 	{
 		YouLiData& data = it->second;
@@ -1516,9 +1557,11 @@ void CXunBaoManage::YouLiAwardCheck()
 		YouLiCfg* ycfg = sCChuangGuanMapManager.GetYouLiCfg(data.id);
 		if (ycfg == NULL)
 			continue;
-		uint32 smallTime = nowTime - data.lastTime;
+		const uint32 settlementTime=sqlite?std::min(nowTime,data.endTime):nowTime;
+		if((sqlite && settlementTime<=data.lastTime) || !ccfg->bigSec)continue;
+		uint32 smallTime = settlementTime - data.lastTime;
 		uint8 lastCnt = ceil((data.endTime - data.lastTime) / ccfg->bigSec);
-		uint8 nowCnt = ceil((data.endTime - nowTime) / ccfg->bigSec);
+		uint8 nowCnt = ceil((data.endTime - settlementTime) / ccfg->bigSec);
 		uint8 cnt = smallTime / ccfg->bigSec;
 		if (cnt == 0)
 			continue;
@@ -1533,12 +1576,13 @@ void CXunBaoManage::YouLiAwardCheck()
 		for (size_t i = 0; i < uint8(lastCnt - nowCnt); i++)
 			data.suiPianCnt += ycfg->RankCnt();
 
-		data.lastTime = nowTime;
+		data.lastTime = settlementTime;
 	}
 }
 
 void CXunBaoManage::GetYouLiMsg(CNetMessage & msg)
 {
+	boost::recursive_mutex::scoped_lock userLock(m_pUser->m_mutex);
 	msg << (uint8)m_youLi.size();
 	for (YouLiDataMapIt it = m_youLi.begin(); it != m_youLi.end(); ++it)
 	{
@@ -1558,9 +1602,24 @@ void CXunBaoManage::GetYouLiMsg(CNetMessage & msg)
 
 void CXunBaoManage::StartYouLi(CNetMessage & msg)
 {
+	boost::recursive_mutex::scoped_lock userLock(m_pUser->m_mutex);
 	uint8 cnt;
 	msg >> cnt;
 	CChuangGuanMapManager& mgr = sCChuangGuanMapManager;
+	CGetDbConnect probe;
+	CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg.ReWrite();msg.SetType(MSG_YOU_LI);msg<<(uint8)2<<PRO_ERROR<<"游历数据读取失败，请重试";return;}
+	const bool sqlite=probeDb->IsSqlite();
+	std::unique_ptr<CUnityCurrencyEventTransaction> transaction;
+	YouLiDataMap before;
+	int started=0;bool failed=false;
+	if(sqlite){
+		transaction.reset(new CUnityCurrencyEventTransaction(m_pUser));
+		if(!transaction->Ready()||!transaction->IncludeInventory()||!transaction->IncludeTravel()){
+			msg.ReWrite();msg.SetType(MSG_YOU_LI);msg<<(uint8)2<<PRO_ERROR<<"游历数据同步失败，请重试";return;
+		}
+		before=m_youLi;
+	}
 	for (size_t i = 0; i < cnt; i++)
 	{
 		YouLiData newData;
@@ -1593,13 +1652,31 @@ void CXunBaoManage::StartYouLi(CNetMessage & msg)
 		{
 			cost[i].costValue *= newData.cnt;
 		}
-		if (!m_pUser->UseMultiCost(cost))
-			continue;
+		if(!sqlite){if(!m_pUser->UseMultiCost(cost))continue;}
+		else {
+			bool affordable=true;
+			for(const auto& item:cost){
+				const bool supported=item.costType<HDAT_MONEY || item.costType==HDAT_MONEY || item.costType==HDAT_BANG_YB || item.costType==HDAT_YB || item.costType==HDAT_TiLi;
+				if(!supported || item.costValue<0 || (item.costType==HDAT_TiLi && item.costValue>65535) || m_pUser->GetMaterial(item.costType)<(uint32)item.costValue){affordable=false;break;}
+			}
+			if(!affordable)continue;
+			for(const auto& item:cost){
+				bool paid=(item.costType==HDAT_BANG_YB||item.costType==HDAT_YB)
+					? m_pUser->AddTongBao(-item.costValue) : m_pUser->SubMaterial(item.costType,item.costValue);
+				if(!paid){failed=true;break;}
+			}
+			if(failed)break;
+		}
 
 		uint32 nowTime = GetSysTime();
 		newData.endTime = nowTime + ccfg->bigSec * newData.cnt;
 		newData.lastTime = nowTime;
 		m_youLi[newData.id] = newData;
+		if(transaction && !transaction->Queue("travel_start",TravelStart,1,newData.id)){failed=true;break;}
+		++started;
+	}
+	if(transaction && (failed || (started && !transaction->Commit("travel_legacy",EMQCT_10,started,0)))){
+		m_youLi=before;msg.ReWrite();msg.SetType(MSG_YOU_LI);msg<<(uint8)2<<PRO_ERROR<<"游历保存失败，请重试";return;
 	}
 	msg.ReWrite();
 	msg.SetType(MSG_YOU_LI);
@@ -1608,9 +1685,22 @@ void CXunBaoManage::StartYouLi(CNetMessage & msg)
 
 void CXunBaoManage::GetYouLiAward(CNetMessage & msg)
 {
+	boost::recursive_mutex::scoped_lock userLock(m_pUser->m_mutex);
 	uint8 cnt;
 	msg >> cnt;
 	CChuangGuanMapManager& mgr = sCChuangGuanMapManager;
+	CGetDbConnect probe;CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg.ReWrite();msg.SetType(MSG_YOU_LI);msg<<(uint8)3<<PRO_ERROR<<"游历数据读取失败，请重试";return;}
+	const bool sqlite=probeDb->IsSqlite();
+	std::unique_ptr<CUnityCurrencyEventTransaction> transaction;
+	YouLiDataMap before;bool failed=false;int claimed=0;
+	if(sqlite){
+		transaction.reset(new CUnityCurrencyEventTransaction(m_pUser));
+		if(!transaction->Ready()||!transaction->IncludeInventory()||!transaction->IncludeTravel()){
+			msg.ReWrite();msg.SetType(MSG_YOU_LI);msg<<(uint8)3<<PRO_ERROR<<"游历数据同步失败，请重试";return;
+		}
+		before=m_youLi;
+	}
 	MultiAward awards;
 	uint32 now = GetSysTime();
 	for (size_t i = 0; i < cnt; i++)
@@ -1646,11 +1736,28 @@ void CXunBaoManage::GetYouLiAward(CNetMessage & msg)
 		}
 		// A completed dispatch is consumed with its reward, including duplicate IDs in a batch.
 		m_youLi.erase(id);
+		if(transaction && !transaction->Queue("travel_claim",TravelClaim,1,id)){failed=true;break;}
+		++claimed;
 	}
+	if(transaction && !failed && claimed){
+		try{
+			for(const auto& award:awards){
+				if(award.num<=0)continue;
+				if(award.type<HDAT_MONEY){if(!m_pUser->AddBangDingPackage(award.type,award.num,NULL,"游历奖励：背包已满")){failed=true;break;}}
+				else if(award.type==HDAT_MONEY)m_pUser->AddMoney(award.num);
+				else if(award.type==HDAT_BANG_YB || award.type==HDAT_YB){if(!m_pUser->AddTongBao(award.num)){failed=true;break;}}
+				else {failed=true;break;}
+			}
+		}catch(const std::exception& e){std::cout<<"[YouLi] award: "<<e.what()<<std::endl;failed=true;}
+		if(!failed && !transaction->Commit("travel_claim_batch",0,0,0))failed=true;
+	}
+	if(transaction && failed){m_youLi=before;msg.ReWrite();msg.SetType(MSG_YOU_LI);msg<<(uint8)3<<PRO_ERROR<<"游历奖励保存失败，请重试";return;}
+	if(transaction && !claimed)m_youLi=before;
 	msg.ReWrite();
 	msg.SetType(MSG_YOU_LI);
 	msg << (uint8)3 << PRO_SUCCESS;
-	SendAndMakeAwardMsg(m_pUser, awards, msg);
+	if(transaction)MakeMultiAwardMsg(awards,msg);
+	else SendAndMakeAwardMsg(m_pUser, awards, msg);
 }
 
 YouLiData* CXunBaoManage::GetYouLiData(uint8 id)

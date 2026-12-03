@@ -540,6 +540,11 @@ public:
     CUser();
     friend class CUnityJingJieService;
     friend class CUnityStoryService;
+    friend class CGlobalEventManager;
+    friend class CFishSinglePlayerService;
+    friend class CUnityCurrencyEventTransaction;
+    friend class CXunBaoManage;
+    friend class CMissionManager;
     friend class CEquipManeger;
     friend class CUnityHeroBuildService;
     friend class CUnityGardenService;
@@ -555,6 +560,7 @@ public:
     friend class CUnityAlchemyService;
     SUnityAlchemyBonus m_unityAlchemyBonus;
     gyu::db::CDatabaseSql* m_unityAlchemyDb = nullptr;
+    gyu::db::CDatabaseSql* m_unityEventTransactionDb = nullptr;
     friend class CUnityLibraryService;
     ~CUser();
     void SetSock(int);
@@ -641,7 +647,7 @@ public:
 
 	void InitZhaDanHistory();
 	int GetAllZhenFaPower();
-	void SetZhaDanHistory(vector<string> &history);
+	bool SetZhaDanHistory(vector<string> &history);
 	void GetZhaDanHistory(vector<string> &history);
 	void ClearZhaDanHistory() { m_zhaDanHistory.clear(); }
 
@@ -2220,7 +2226,9 @@ private:
 	vector<UserMysteryItem> m_shenhunItem;
 	uint32 m_fightdata_pos;
 
-    void NoLockSaveData(CDatabaseSql *pDb);
+    bool NoLockSaveData(CDatabaseSql *pDb, bool preserveOnlineState = false);
+    bool EnsureDailyResetSaved();
+    bool m_dailyResetPending = false;
 
     bool m_callLevelScript;
     bool m_logout;
@@ -3041,6 +3049,7 @@ inline CScene *CUser::GetScene()
 
 inline void CUser::SetSock(int sock)
 {
+    if (sock != m_sock) m_userGuanQia.CancelExpedition();
     m_sock = sock;
 }
 inline int CUser::GetSock()

@@ -229,7 +229,7 @@ namespace ProjectX.UI
                 ? $"修为 {state.Experience:N0} / {state.RequiredExperience:N0}" : "修为同步中";
             bool big = state.HasAuthoritativeState && config.Get(state.CurrentId).Stage == 10;
             Button upgrade = RequireButton(view, Root + "/Panel_tupo/Button");
-            foreach (Text label in upgrade.GetComponentsInChildren<Text>(true)) label.text = big ? "渡劫" : "升级";
+            RequireText(view, Root + "/Panel_tupo/Button/Text").text = big ? "渡劫" : "升级";
             upgrade.interactable = state.HasAuthoritativeState && !state.UpgradePending && state.Experience >= state.RequiredExperience;
         }
 

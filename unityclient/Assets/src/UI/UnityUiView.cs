@@ -19,6 +19,9 @@ namespace ProjectX.UI
         {
             this.root = root != null ? root : throw new ArgumentNullException(nameof(root));
             UiViewSetup.Initialize(this.root);
+            var key = this.root.GetComponent<UiPrefabKey>();
+            if (key != null && this.root.GetComponent<UiVisitMarker>() == null)
+                this.root.AddComponent<UiVisitMarker>().Initialize(key.Key);
         }
 
         public GameObject GameObject => root != null ? root : null;
@@ -41,13 +44,16 @@ namespace ProjectX.UI
 
         public void SetVisible(bool visible)
         {
-            if (root != null) root.SetActive(visible);
+            if (root == null) return;
+            if (!visible) root.GetComponent<UiVisitMarker>()?.SetShown(false);
+            root.SetActive(visible);
+            if (visible) root.GetComponent<UiVisitMarker>()?.SetShown(true);
         }
 
         public void ShowPopup()
         {
             if (root == null) return;
-            root.SetActive(true);
+            SetVisible(true);
             if (root.transform.parent != null) root.transform.SetAsLastSibling();
         }
 

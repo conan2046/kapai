@@ -97,6 +97,15 @@ class WorldRewardTests(unittest.TestCase):
   r.append({'rewardid':1010001,'reward':[[611,0,999]],'weight':999});p.write_text(json.dumps(r),encoding='utf-8')
   self.ok(self.run_export());first=[x for x in self.rows() if x['rewardid']==1010001]
   self.assertEqual(len(first),1);self.assertEqual(first[0]['reward'],[[60000,0,10,100]])
+ def test_monopoly_terminal_reward_and_level_range(self):
+  self.ok(self.run_export());terminal=[x for x in self.rows() if x['rewardid']==50004]
+  self.assertEqual(terminal,[{'rewardid':50004,'drop_type':2,'reward':[[60001,0,100]],'weight':1}])
+  authority=json.loads((ROOT/'unitydata/export/server/authoritative/json/level_reward.json').read_text(encoding='utf-8-sig'))
+  self.assertEqual([x for x in authority if x['level_reward_id']==50004],
+                   [{'level_reward_id':50004,'level':[[1,65535]],'reward':[[50004,1,1]]}])
+  _,_,rows=read(ROOT/'unitydata/excel/level_reward.xlsx')
+  self.assertEqual([(r.get('B'),r.get('C')) for n,r in rows.items() if n>=5 and r.get('A')=='50004'],
+                   [('[1,65535]','[50004,1,1]')])
  def test_invalid_inputs_never_write_outputs(self):
   for book,addr,value in [('reward','C121',''),('reward','C121','[60000,0,100,10]'),('reward','C121','[60000,0,1.5]'),('reward','B121','0'),('reward','D15','0'),('maplist','J5','2140000000')]:
    with self.subTest(book=book,cell=addr,value=value):

@@ -13,6 +13,7 @@
 using namespace std;
 
 class CUser;
+namespace gyu { namespace db { class CDatabaseSql; } }
 
 const int MISSION_ID_ZhuoGui = 100;
 const int MISSION_ID_ShiMen = 101;
@@ -731,6 +732,27 @@ public:
 	void LoadData(const char *pMission);
 	void SaveData(string &str);
 
+	// Capture the in-memory state directly: LoadData() is a login parser and
+	// does not clear all containers or preserve transient display state.
+	struct EventSnapshot {
+		TypeUserQuestMap curQuest, jinJinQuest;
+		set<uint16> finishQuest;
+		UserQuestMap hdQuest;
+		U8tU32Map buyTime;
+		bool fixtureActive;
+		uint32 fixtureValue;
+	};
+	EventSnapshot CaptureEventSnapshot() const {
+		return {m_curQuest, m_jinJinQuest, m_finishQuest, m_hdQuest,
+			m_buyTime, m_taskValidationFixtureActive, m_taskValidationActiveValue};
+	}
+	void RestoreEventSnapshot(const EventSnapshot& snapshot) {
+		m_curQuest = snapshot.curQuest; m_jinJinQuest = snapshot.jinJinQuest;
+		m_finishQuest = snapshot.finishQuest; m_hdQuest = snapshot.hdQuest;
+		m_buyTime = snapshot.buyTime; m_taskValidationFixtureActive = snapshot.fixtureActive;
+		m_taskValidationActiveValue = snapshot.fixtureValue;
+	}
+
 	void CheckQuestShow(CUser* pUser);
 	void GetCMissionsFinishedList(vector<int> &missList);
 
@@ -815,7 +837,9 @@ public:
 	void SendNewBranchTrackMsg(SMissionDoingContent &con,  SAcceptMission *pMiss,vector<SReplaceStringData>& replace);
 	void VerifyNewBranchMissionFinish(CUser *pUser, int mid, int num = 1, int cond = 0);  // 在其他模块调用
 	void UpdateQuestState(CUser* pUser, uint16 cond, int num = 1, int condex = 0);
-	void OnGlobalEvent(CUser* pUser, uint16 cond, int num, int condex);
+	void OnGlobalEvent(CUser* pUser, uint16 cond, int num, int condex, bool notify = true);
+	bool ConsumeJournalEvent(CUser* pUser, gyu::db::CDatabaseSql* db, uint64 journalId,
+	                         uint16 cond, int num, int condex);
 	//bool  AwardNewBranchAndDeleteMission(CUser *pUser, int mid, SMissionConfig &cfg , CNetMessage& msg); // 新分支任务领奖并删除任务
 	void DoVerifyNewBranchMission(CUser *pUser, int mid, int cur, int isum);
 	int GetSMissionDoingContentLevelVal(CUser *pUser, int mid); // 得到任务完成条件的等级要求
@@ -862,8 +886,8 @@ private:
 	void CMissionToDo(CUser *pUser,vector<SMissionTodo> &todo);
 	int GetStageIdx(int missId);
 	void MakeKuaFuRiChangMsg(CUser *pUser, SAcceptMission *pMiss, const SMissionConfig& cfg, CNetMessage& msg);
-	void UpdateNormalQuestState(CUser* pUser, uint16 qtype, int num, int cond);
-	void UpdateHDQuestState(CUser* pUser, uint16 qtype, int num, int cond);
+	bool UpdateNormalQuestState(CUser* pUser, uint16 qtype, int num, int cond, bool notify);
+	void UpdateHDQuestState(CUser* pUser, uint16 qtype, int num, int cond, bool notify);
 	void UpdateJJQuestState(CUser* pUser, uint16 qtype, int num, int cond);
 	bool CheckQuestState(CUser* pUser, UserQuest* quest, QuestCfg* cfg, int num, int cond);
 		//	boost::recursive_mutex m_mutex;

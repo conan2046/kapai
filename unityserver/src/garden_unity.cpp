@@ -1,4 +1,6 @@
 #include "garden_unity.h"
+#include "global_event.h"
+#include "global_event_journal.h"
 #include "garden_growth.h"
 #include "spirit_unity.h"
 #include "spirit_math.h"
@@ -53,16 +55,18 @@ void CUnityGardenService::Handle(CUser* user,unsigned char operation,const std::
     boost::recursive_mutex::scoped_lock lock(user->m_mutex);
     CGetDbConnect connection;auto* db=connection.GetDbConnect();
     if(!db||!db->IsSqlite())return;
-    bool transaction=false,committed=false,bagChanged=false,moneyChanged=false;uint32 beforeMoney=user->GetMoney();std::string before,request;std::vector<Plot> plots;std::vector<int> gained;std::map<int,Crop> crops;int64 now=CUnityJingJieService::NowMs();
+    bool transaction=false,committed=false,bagChanged=false,moneyChanged=false;uint32 beforeMoney=user->GetMoney();std::string before,request;std::vector<Plot> plots;std::vector<int> gained;std::map<int,Crop> crops;int64 now=CUnityJingJieService::NowMs();int previousCrop=0;auto beforeLibrary=user->m_unityLibrary;GlobalEventJournal::ScopedConnection<gyu::db::CDatabaseSql> eventConnection(user->m_unityEventTransactionDb);
     try
     {
         if(operation>6||payload.size()>1024)throw std::runtime_error("不支持的灵园操作");
+        rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject())throw std::runtime_error("灵园请求格式错误");
+        if(operation!=0){if(!input.HasMember("request_id")||!input["request_id"].IsString())throw std::runtime_error("缺少请求标识");request=input["request_id"].GetString();if(request.empty()||request.size()>64)throw std::runtime_error("请求标识错误");}
+        if(!GlobalEvents().DrainJournal(user)||!GlobalEventJournal::Ensure(db))throw std::runtime_error("任务事件同步失败，请重试");
+        beforeLibrary=user->m_unityLibrary;
         if(!db->ExecuteScript(Schema))throw std::runtime_error("灵园存档初始化失败");
         Execute(db,"PRAGMA table_info(unity_garden_plot)");bool hasDuration=false,hasYield=false;while(char** r=db->GetRow()){hasDuration|=std::string(r[1])=="spirit_duration_ms";hasYield|=std::string(r[1])=="spirit_yield_bp";}
         if(!hasDuration)Execute(db,"ALTER TABLE unity_garden_plot ADD COLUMN spirit_duration_ms INTEGER NOT NULL DEFAULT 0");
         if(!hasYield)Execute(db,"ALTER TABLE unity_garden_plot ADD COLUMN spirit_yield_bp INTEGER NOT NULL DEFAULT 0");
-        rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject())throw std::runtime_error("灵园请求格式错误");
-        if(operation!=0){if(!input.HasMember("request_id")||!input["request_id"].IsString())throw std::runtime_error("缺少请求标识");request=input["request_id"].GetString();if(request.empty()||request.size()>64)throw std::runtime_error("请求标识错误");}
         auto config=Read("json/dongfu_garden_plot.json");std::map<int,int> realms;
         for(rapidjson::SizeType i=0;i<config.Size();++i){const auto& r=config[i];int id=Number(r,"id"),realm=Number(r,"unlock_realm_id");if(id<1||id>36||realm<1||realm>550||realms.count(id)||Number(r,"enabled")!=1)throw std::runtime_error("灵园地块配置错误");realms[id]=realm;}
         if(realms.size()!=36)throw std::runtime_error("灵园需配置36块地");
@@ -70,7 +74,7 @@ void CUnityGardenService::Handle(CUser* user,unsigned char operation,const std::
         for(rapidjson::SizeType i=0;i<definitions.Size();++i){const auto& r=definitions[i];if(Number(r,"enabled")!=1)continue;Crop c;c.id=Number(r,"id");c.seed=Number(r,"seed_item_id");c.duration=static_cast<int64>(Number(r,"grow_seconds"))*1000;c.waterDelay=static_cast<int64>(Number(r,"water_after_seconds"))*1000;c.bugDelay=static_cast<int64>(Number(r,"bug_after_seconds"))*1000;c.extensionBp=Number(r,"abnormal_extension_bp");c.middleBp=Number(r,"middle_progress_bp");if(c.id<1||c.seed<1||c.duration<1||c.duration>86400000000LL||c.waterDelay<0||c.bugDelay<0||c.extensionBp<0||c.extensionBp>100000||c.middleBp<=0||c.middleBp>=10000||crops.count(c.id))throw std::runtime_error("灵植成长配置错误");
             c.seedPrice=Number(r,"seed_price_gold");if(c.seedPrice<0)throw std::runtime_error("种子售价配置错误");if(!r.HasMember("outputs")||!r["outputs"].IsArray())throw std::runtime_error("灵植产出格式错误");for(rapidjson::SizeType n=0;n<r["outputs"].Size();++n){const auto& pair=r["outputs"][n];if(!pair.IsArray()||pair.Size()!=2||!pair[0].IsInt()||!pair[1].IsInt()||pair[0].GetInt()<1||pair[1].GetInt()<1||pair[1].GetInt()>999)throw std::runtime_error("灵植产出配置错误");c.outputs.emplace_back(pair[0].GetInt(),pair[1].GetInt());}if(c.outputs.empty())throw std::runtime_error("灵植未配置产物");crops[c.id]=c;}
         if(crops.empty())throw std::runtime_error("暂无已启用的灵植");
-        Execute(db,"BEGIN IMMEDIATE");transaction=true;
+        Execute(db,"BEGIN IMMEDIATE");transaction=true;eventConnection.Enter(db);
         if(operation!=0){Execute(db,"SELECT operation,payload,response FROM unity_garden_request WHERE role_id="+std::to_string(user->GetRoleId())+" AND request_id="+Quote(request));char** row=db->GetRow();if(row){if(atoi(row[0])!=operation||std::string(row[1])!=payload)throw std::runtime_error("重复请求内容不一致");std::string saved=row[2];Execute(db,"COMMIT");transaction=false;Send(user,saved);Bag(user);return;}}
         std::map<int,Plot> saved;
         Execute(db,"SELECT plot_id,crop_id,progress,last_ms,water_at,bug_at,needs_water,has_bugs,revision,progress_scale,spirit_duration_ms,spirit_yield_bp FROM unity_garden_plot WHERE role_id="+std::to_string(user->GetRoleId()));
@@ -81,7 +85,7 @@ void CUnityGardenService::Handle(CUser* user,unsigned char operation,const std::
             user->GetPackage(before);if(before.empty())throw std::runtime_error("背包存档读取失败");
             if(operation==6){int crop=Number(input,"crop_id");if(!crops.count(crop))throw std::runtime_error("种子不存在");const Crop& c=crops.at(crop);int quantity=input.HasMember("quantity")?Number(input,"quantity"):1;if(quantity<1)throw std::runtime_error("购买数量错误");if(c.seedPrice<=0)throw std::runtime_error("该种子不可购买");int64 cost=static_cast<int64>(c.seedPrice)*quantity;if(cost>user->GetMoney())throw std::runtime_error("金币不足");bagChanged=true;for(int remaining=quantity;remaining>0;){SItemInstance seed;seed.tmplId=c.seed;seed.num=static_cast<uint16>(std::min(remaining,static_cast<int>(EItemDieJiaNum)));if(!user->NoLockAddPackage(seed))throw std::runtime_error("背包空间不足");remaining-=seed.num;}gained.push_back(c.seed);moneyChanged=true;user->m_money=beforeMoney-static_cast<uint32>(cost);}
             else {
-            int id=Number(input,"plot_id");if(id<1||id>36)throw std::runtime_error("地块不存在");Plot& p=plots[id-1];if(user->GetJingJie()<p.realm)throw std::runtime_error("境界不足，地块未解锁");
+            int id=Number(input,"plot_id");if(id<1||id>36)throw std::runtime_error("地块不存在");Plot& p=plots[id-1];previousCrop=p.crop;if(user->GetJingJie()<p.realm)throw std::runtime_error("境界不足，地块未解锁");
             if(!input.HasMember("revision")||!input["revision"].IsString()||std::to_string(p.revision)!=input["revision"].GetString())throw std::runtime_error("地块状态已变化，请重新选择");
             if(operation==1){int crop=Number(input,"crop_id");if(p.crop)throw std::runtime_error("请先铲除或收获已有作物");if(!crops.count(crop))throw std::runtime_error("灵植不可种植");const Crop& c=crops.at(crop);if(user->GetItemNum(c.seed)<1)throw std::runtime_error("种子不足");bagChanged=true;if(!user->DelPackageById(c.seed,1))throw std::runtime_error("种子扣除失败");auto bonus=CUnitySpiritService::Bonus(user);p.duration=spirit::Duration(c.duration,bonus.growth);p.yieldBp=bonus.yield;p.crop=crop;p.growth=garden::Growth();p.growth.last=now;p.growth.waterAt=c.waterDelay?now+c.waterDelay:0;p.growth.bugAt=c.bugDelay?now+c.bugDelay:0;}
             else{if(!p.crop)throw std::runtime_error("当前地块为空");const Crop& c=crops.at(p.crop);bool mature=p.growth.progress>=(p.duration>0?p.duration:c.duration)*p.growth.scale;
@@ -100,13 +104,21 @@ void CUnityGardenService::Handle(CUser* user,unsigned char operation,const std::
         if(moneyChanged)Execute(db,"UPDATE role_info SET money="+std::to_string(user->GetMoney())+" WHERE id="+std::to_string(user->GetRoleId()));
         std::string response=Envelope(user,plots,crops,now,request,"",operation);
         if(operation!=0)Execute(db,"INSERT INTO unity_garden_request VALUES("+std::to_string(user->GetRoleId())+","+Quote(request)+","+std::to_string(operation)+","+Quote(payload)+","+Quote(response)+")");
-        Execute(db,"COMMIT");transaction=false;committed=true;if(bagChanged)Bag(user);if(moneyChanged)user->SendUpdateInfo(EUUT_Money);Send(user,response);
+        uint16 eventType=0;int eventParameter=previousCrop,eventValue=1;
+        if(operation==1){eventType=GardenPlant;eventParameter=Number(input,"crop_id");}
+        else if(operation==2)eventType=GardenWater;
+        else if(operation==3)eventType=GardenRemovePests;
+        else if(operation==5)eventType=GardenHarvest;
+        else if(operation==6){eventType=GardenBuySeeds;eventParameter=Number(input,"crop_id");eventValue=input.HasMember("quantity")?Number(input,"quantity"):1;}
+        if(eventType&&!GlobalEventJournal::Enqueue(db,user->GetRoleId(),"garden",request,0,eventType,eventValue,eventParameter))throw std::runtime_error("灵园任务事件保存失败");
+        Execute(db,"COMMIT");transaction=false;committed=true;eventConnection.Reset();if(bagChanged)Bag(user);if(moneyChanged)user->SendUpdateInfo(EUUT_Money);Send(user,response);if(beforeLibrary.revision!=user->m_unityLibrary.revision)CUnityLibraryService::Sync(user);
+        if(eventType&&!GlobalEvents().DrainJournal(user))cout<<"[GlobalEventJournal] garden delivery pending role="<<user->GetRoleId()<<endl;
         for(int item:gained)SingletonCMissionManager::instance().UpdateCMissionItemState(user,item);
     }
     catch(const std::exception& error)
     {
-        if(transaction)db->Query("ROLLBACK");
-        if(!committed&&bagChanged&&!before.empty()){user->SetPackage(&before[0]);Bag(user);}
+        if(transaction)db->Query("ROLLBACK");eventConnection.Reset();
+        if(!committed&&bagChanged&&!before.empty()){user->m_unityLibrary.ready=false;user->SetPackage(&before[0]);user->m_unityLibrary=beforeLibrary;Bag(user);}
         if(!committed&&moneyChanged){user->m_money=beforeMoney;user->SendUpdateInfo(EUUT_Money);}
         Send(user,Envelope(user,{},crops,now,request,error.what(),operation));
     }

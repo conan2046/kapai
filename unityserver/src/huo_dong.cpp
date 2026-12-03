@@ -7011,14 +7011,23 @@ bool CHuoDongAwardManager::AddZhaDanAward(CUser *pUser, uint32 count, uint8 type
 			}
 		}
 
-		if (count == 50)
+		if (awardIndexes != NULL)
+		{
+			const SZhaDanInfo& reward=(*info)[index];
+			if(reward.award<60000){if(!pUser->AddBangDingPackage(reward.award,reward.num,NULL,"转盘奖励：背包已满"))return false;}
+			else if(reward.award==HDAT_MONEY)pUser->AddMoney(reward.num);
+			else if(reward.award==HDAT_BANG_YB){if(!pUser->AddTongBao(reward.num,1))return false;}
+			else if(reward.award==HDAT_YB){if(!pUser->AddTongBao(reward.num))return false;}
+			else return false;
+		}
+		else if (count == 50)
 			AddHuoDongAward(pUser,CHuoDongAwardManager::ZHA_DAN,(*(info))[index].award,(*(info))[index].num,(*(info))[index].petQt,(*(info))[index].petQtLv, false);
 		else
 			AddHuoDongAward(pUser,CHuoDongAwardManager::ZHA_DAN,(*(info))[index].award,(*(info))[index].num,(*(info))[index].petQt,(*(info))[index].petQtLv);
 		
 		GetHistory(pUser, &((*(info))[index]), myHisTory, publicHistory);
 
-		if ((*(info))[index].award > 0 && (*(info))[index].num > 0)
+		if (awardIndexes == NULL && (*(info))[index].award > 0 && (*(info))[index].num > 0)
 		{
 			ItemCurrencyLog(pUser->GetRoleId(),(*(info))[index].award,(*(info))[index].num,0,costYB,pUser->GetTongBao(), YBL_ZADAN_CHUIZI);
 		}

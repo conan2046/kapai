@@ -16,8 +16,6 @@ namespace ProjectX.Core
         private UnityUiView worldView;
         private UnityUiView worldStageView;
         private UnityUiView worldMapView;
-        private UnityUiView worldDetailView;
-        private UnityUiView worldSweepView;
         private UnityUiView worldBattleResultView;
         private UnityUiView worldBattleStatisticsView;
         private UnityUiView worldBoxAwardView;
@@ -29,6 +27,7 @@ namespace ProjectX.Core
         private int worldChainAutoSettlementToken;
         private bool worldBattleBackgrounded;
         private bool worldBattleInFlight;
+        private uint expeditionChapterId;
         // 龙崖连战：本场战斗出发时主角所在关卡（走位起点）。/320 op=8 会先把
         // WorldStore.CurrentStageId 推到新关，必须在它被改写之前抓下来。
         private uint worldChainWalkFromStageId;
@@ -46,7 +45,6 @@ namespace ProjectX.Core
         private uint pendingWorldBossRewardId;
         private string pendingWorldChapterName;
         private bool worldFormationReturnPending;
-        private bool worldFormationReturnToDetail;
         // 打开阵容前 World 是否停在章节选择页（showChapters）。关闭阵容后按原状态还原，
         // 避免无条件 ShowStages() 把 chapterPage 的 btn_1..5 / Button_1 / Button_2 藏掉。
         private bool worldFormationReturnToChapters;
@@ -252,25 +250,16 @@ namespace ProjectX.Core
             if (!IsWorldOpen) return;
             EnsureWorldPresenter();
             worldFormationReturnPending = false;
-            worldFormationReturnToDetail = false;
             worldFormationReturnToChapters = false;
             // 只为喂「通关奖励」条（ListView_1）而发的后台 op=2：保持章节列表首屏，
             // 只重绘一次让奖励条汇总出数据，不要切到关卡地图打断玩家的章节选择。
             // （标记在 BeginWorldStageList 里按章节号判定并清除。）
             bool rewardPreviewOnly = stageListIsRewardPreview;
             stageListIsRewardPreview = false;
-            bool chapterRewardsOpened = worldPresenter.TryShowChapterRewards();
-            // 类型 2（龙崖）：点章节图标＝「选中」该章——只刷新选中头像与下方奖励条，
-            // 章节列表必须留在原地，玩家才能连续切换已通关章节；离开章节页改由
-            // 点「挑战」或章节宝箱触发。宝箱入口只展示领取页面，不启动连战。
-            if (!chapterRewardsOpened)
-            {
-                if (rewardPreviewOnly || worldChainMode) worldPresenter.Render();
-                else worldPresenter.ShowStages();
-            }
+            worldPresenter.Render();
             StartCoroutine(RefreshWorldInteractionsAfterVisibilityChange());
             SetStatus($"World/320 chapter {pendingWorldChapterId}: {services.World.StageCount} stages.");
-            if (rewardPreviewOnly || chapterRewardsOpened) return;
+            if (rewardPreviewOnly) return;
             // 「自动挑战下一章」：下一章关卡列表就绪后自动发起连战
             if (pendingAutoNextChapter != 0 && services.World.SelectedChapterId == pendingAutoNextChapter
                 && services.World.StageCount > 0)
@@ -293,6 +282,7 @@ namespace ProjectX.Core
             if (battlePlaybackContext != BattlePlaybackContext.World || !IsWorldOpen)
                 yield break;
             worldPresenter?.BeginChainStage();
+            expeditionChapterId = services.World.SelectedChapterId;
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldChallenge, "World.Challenge");
         }
@@ -302,8 +292,6 @@ namespace ProjectX.Core
         {
             services.World.UpdateStageStatus(checked((byte)mapType), checked((uint)chapterId), checked((uint)stageId),
                 checked((byte)stars), checked((byte)foughtCount), checked((byte)remainingResets));
-            EnsureWorldPresenter();
-            worldPresenter.ShowSelectedStage();
             SetStatus($"World/320 stage {checked((uint)stageId)}: stars={stars}, fought={foughtCount}, resets={remainingResets}.");
         }
 
@@ -325,7 +313,7 @@ namespace ProjectX.Core
             // 龙崖连战：序号 / 总场次 / 下一关（0 = 本章已通关）
             worldChainIndex = chainIndex;
             worldChainNextStageId = chainNextStageId > 0 ? checked((uint)chainNextStageId) : 0u;
-            if (worldChainNextStageId > 0 && walkFromStageId > 0 && worldChainMode)
+            if (worldChainNextStageId > 0 && walkFromStageId > 0)
             {
                 // 还有下一场 → 锁住走位起点。结算回调已把主角推到终点，不回锁就没有
                 // 「从当前点走到下一个目标点」的过程（原版 FuBenDetailUI:ModelMove）。
@@ -345,16 +333,6 @@ namespace ProjectX.Core
         }
 
         // 龙崖副本模式（fuben_AB == 2）：模式下发、自动挑战开关、连战续接
-        public void SetWorldChainMode(bool enabled)
-        {
-            // Mode snapshots classify the UI; the battle lifecycle owns pending settlement.
-            worldChainMode = enabled;
-            worldPresenter?.SetChainMode(enabled);
-            worldOutcomePresenter?.SetChainMode(enabled);
-            RefreshWorldRedDots();
-            SetStatus($"World chain mode {(enabled ? "enabled" : "disabled")}.");
-        }
-
         public void SetWorldChainAuto(bool enabled)
         {
             worldChainAuto = enabled;
@@ -377,7 +355,7 @@ namespace ProjectX.Core
         public void ContinueWorldChain(double nextStageId)
         {
             uint next = nextStageId > 0 ? checked((uint)nextStageId) : 0u;
-            if (!worldChainMode || next == 0)
+            if (next == 0)
             {
                 worldChainContinueToken++;
                 if (worldChainContinueCoroutine != null) StopCoroutine(worldChainContinueCoroutine);
@@ -455,37 +433,6 @@ namespace ProjectX.Core
             InvokeLuaOrFail(onWorldCancelChain, "World.CancelChain");
         }
 
-        public void ApplyWorldSweep(double stageId, int count)
-        {
-            services.World.ApplySweep(checked((uint)stageId), checked((byte)count));
-            SetStatus($"World/320 sweep: stage={checked((uint)stageId)}, count={count}.");
-        }
-
-        public void BeginWorldSweepRewards(int sweepCount)
-        {
-            pendingWorldSweepGroups.Clear();
-            for (int index = 0; index < sweepCount; index++)
-                pendingWorldSweepGroups.Add(new List<RewardRecord>());
-        }
-
-        public void AddWorldSweepReward(int sweepIndex, int type, double id, double amount,
-            string name, int picture, int quality)
-        {
-            int index = sweepIndex - 1;
-            if (index < 0 || index >= pendingWorldSweepGroups.Count)
-                throw new InvalidOperationException($"World sweep reward group is out of range: {sweepIndex}/{pendingWorldSweepGroups.Count}.");
-            pendingWorldSweepGroups[index].Add(new RewardRecord(type, checked((uint)id), checked((uint)amount),
-                name, picture, quality));
-        }
-
-        public void ShowWorldSweepResult(int sweepCount)
-        {
-            services.Rewards.Replace("扫荡结算", pendingRewards);
-            EnsureWorldOutcomePresenter();
-            worldOutcomePresenter.ShowSweep(sweepCount, pendingWorldSweepGroups);
-            SetStatus($"World sweep result active: {services.Rewards.Count} rewards.");
-        }
-
         public void ShowWorldBattleResult(int stars)
         {
             battlePlaybackContext = BattlePlaybackContext.World;
@@ -523,6 +470,7 @@ namespace ProjectX.Core
                 return;
             }
             worldBattleForegroundRequested = true;
+            expeditionChapterId = services.World.SelectedChapterId;
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldChallenge, "World.Challenge");
         }
@@ -540,7 +488,6 @@ namespace ProjectX.Core
             worldBattlePlaybackPresenter?.Hide();
             worldBattleResultView?.SetVisible(false);
             worldBattleStatisticsView?.SetVisible(false);
-            worldSweepView?.SetVisible(false);
             SetStatus("World battle presentation moved to background after leaving the current chapter.");
         }
 
@@ -564,12 +511,6 @@ namespace ProjectX.Core
             }
         }
 
-        public void ApplyWorldReset(double stageId, int usedResets, int cost)
-        {
-            services.World.ApplyReset(checked((uint)stageId), checked((byte)usedResets));
-            SetStatus($"World/320 reset: stage={checked((uint)stageId)}, used={usedResets}, cost={cost}.");
-        }
-
         private void ShowWorldBattleStatisticsUnavailable()
         {
             EnsureErrorPresenter();
@@ -588,27 +529,9 @@ namespace ProjectX.Core
             SetStatus($"World/320 box claimed: chapter={checked((uint)chapterId)}, box={checked((uint)boxId)}.");
         }
 
-        private void ShowWorldResetConfirmation(WorldStageRecord stage)
-        {
-            if (stage == null) return;
-            if (stage.RemainingAttempts > 0) { SetWorldError("还有挑战次数，暂不能重置。"); return; }
-            if (stage.RemainingResets == 0) { SetWorldError("今日重置次数已用尽。"); return; }
-            EnsureErrorPresenter();
-            errorPresenter.ShowConfirmation("提示",
-                $"您是否要花费{stage.ResetCost}元宝重置关卡\n<color=#ff2a20>今日还可重置{stage.RemainingResets}次</color>",
-                () =>
-                {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                    if (services.Options.WorldBattleValidation) MarkValidationControl("WORLD-17-RESET-CONFIRM");
-#endif
-                    InvokeLuaOrFail(onWorldReset, "World.Reset", (double)stage.Id);
-                }, "确认", "取消", true);
-        }
-
         public void SetWorldError(string message) { ShowToast(message, 3f); SetStatus(message); }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public void CaptureWorldMapAndContinue() => StartCoroutine(CaptureWorldMap());
-        public void CaptureWorldDetailAndChallenge() => StartCoroutine(CaptureWorldDetail());
         public void CaptureWorldBattleAndRefresh(int rewardCount) => StartCoroutine(CaptureWorldBattleResult(rewardCount));
 
         public void CompleteWorldBattleValidation(double expectedStageId, int expectedRewardCount)

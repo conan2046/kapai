@@ -1,6 +1,8 @@
 #include <string.h>
 #include "mission_manager.h"
 #include "global_event.h"
+#include "global_event_journal.h"
+#include "unity_currency_event_transaction.h"
 #include "utility.h"
 #include "xml.h"
 #include "script_call.h"
@@ -11,6 +13,7 @@
 #include "init.h"
 #include "huo_dong.h"
 #include "para_def.h"
+#include <stdexcept>
 
 uint16 CMissionManager::HDOpenDay = 14;
 uint16 CMissionManager::HDCotinueDay = 7;
@@ -252,23 +255,35 @@ static bool ReadMissionDoingContent(SMissionDoingContent &content,string &str)
 
 void CMissionManager::UpdateQuestState(CUser* pUser, uint16 cond, int num/* = 1*/, int condex/* = 0*/)
 {
+	if(pUser && pUser->m_unityEventTransactionDb != nullptr){
+		if(!GlobalEventJournal::EnqueueGenerated(pUser->m_unityEventTransactionDb,pUser->GetRoleId(),"nested_quest",cond,num,condex))
+			throw std::runtime_error("嵌套任务事件保存失败");
+		return;
+	}
 	GlobalEvents().Publish(pUser, cond, num, condex);
 }
 
-void CMissionManager::OnGlobalEvent(CUser* pUser, uint16 cond, int num, int condex)
+void CMissionManager::OnGlobalEvent(CUser* pUser, uint16 cond, int num, int condex, bool notify)
 {
     // Reconcile only configured current/history subscriptions; cumulative goals
     // must never receive synthetic increments when another business event fires.
-    for(auto type:GlobalEvents().SnapshotTypes())UpdateNormalQuestState(pUser,type,0,-1);
-	UpdateNormalQuestState(pUser, cond, num, condex);
-	UpdateHDQuestState(pUser, cond, num, condex);
+    for(auto type:GlobalEvents().SnapshotTypes())UpdateNormalQuestState(pUser,type,0,-1,notify);
+	UpdateNormalQuestState(pUser, cond, num, condex, notify);
+	UpdateHDQuestState(pUser, cond, num, condex, notify);
+    // A completed task can satisfy another task in the same input. Iterate to
+    // a fixed point, bounded by the number of configured tasks; cycles are
+    // rejected by the exporter and cannot fabricate a completed state.
+    if(GlobalEvents().SnapshotTypes().count(1009))
+        for(size_t i=0;i<m_questCfg.size();++i)
+            if(!UpdateNormalQuestState(pUser,1009,0,-1,notify))break;
 }
 
-void CMissionManager::UpdateNormalQuestState(CUser* pUser, uint16 qtype, int num, int cond)
+bool CMissionManager::UpdateNormalQuestState(CUser* pUser, uint16 qtype, int num, int cond, bool notify)
 {
 	vector<TypeValue>* vec = GetCondTypeIds(qtype);
 	if (vec == NULL)
-		return;
+		return false;
+	bool changed=false;
 
 	for (size_t i = 0; i < vec->size(); i++)
 	{
@@ -285,6 +300,7 @@ void CMissionManager::UpdateNormalQuestState(CUser* pUser, uint16 qtype, int num
 			continue;
 		if (quest->num >= cfg->num || quest->state == 1)
 			continue;
+		const auto oldNum=quest->num;const auto oldState=quest->state;
 		if (!CheckQuestState(pUser, quest, cfg, num, cond))
 			continue;
 		if (quest->num >= cfg->num)
@@ -292,6 +308,8 @@ void CMissionManager::UpdateNormalQuestState(CUser* pUser, uint16 qtype, int num
 			quest->num = cfg->num;
 			quest->state = 1;
 		}
+		changed|=oldNum!=quest->num||oldState!=quest->state;
+		if (!notify) continue;
 		CNetMessage msg;
 		msg.SetType(PRO_TASK_LIST);
 		msg << uint8(2) << quest->id << quest->num << quest->state;
@@ -315,9 +333,10 @@ void CMissionManager::UpdateNormalQuestState(CUser* pUser, uint16 qtype, int num
 			}
 		}
 	}
+	return changed;
 }
 
-void CMissionManager::UpdateHDQuestState(CUser* pUser, uint16 qtype, int num, int cond)
+void CMissionManager::UpdateHDQuestState(CUser* pUser, uint16 qtype, int num, int cond, bool notify)
 {
 	vector<TypeValue>* vec = GetHDCondTypeIds(qtype);
 	if (vec == NULL)
@@ -342,6 +361,7 @@ void CMissionManager::UpdateHDQuestState(CUser* pUser, uint16 qtype, int num, in
 			quest->num = cfg->num;
 			quest->state = 1;
 		}
+		if (!notify) continue;
 		CNetMessage msg;
 		msg.SetType(PRO_TASK_LIST);
 		msg << uint8(5) << quest->id << quest->num << quest->state;
@@ -387,6 +407,66 @@ void CMissionManager::UpdateJJQuestState(CUser* pUser, uint16 qtype, int num, in
 		/*if (quest->state == 1)
 			UpdateUserRecord(pUser->GetRoleId(), ERT_QiRi, quest->id, quest->state);*/
 	}
+}
+
+bool CMissionManager::ConsumeJournalEvent(CUser* user, gyu::db::CDatabaseSql* db,
+        uint64 journalId, uint16 type, int value, int parameter)
+{
+    if (!user || !db || !db->IsSqlite() || !journalId) return false;
+    boost::recursive_mutex::scoped_lock lock(user->m_mutex);
+    const auto before = user->m_missList.CaptureEventSnapshot();
+    bool transaction = false;
+    try {
+        if (!db->Query("SAVEPOINT task_journal")) throw std::runtime_error("begin task journal transaction");
+        transaction = true;
+        OnGlobalEvent(user, type, value, parameter, false);
+        string mission;
+        user->m_missList.SaveData(mission);
+        if (mission.empty()) throw std::runtime_error("serialize task progress");
+        const string sql = "UPDATE role_info SET mission=" + GlobalEventJournal::Quote(mission) +
+            " WHERE id=" + std::to_string(user->GetRoleId());
+        if (!db->Query(sql.c_str()) ||
+            !GlobalEventJournal::Acknowledge(db, user->GetRoleId(), journalId, GlobalEventJournal::Consumer::Task) ||
+            !db->Query("RELEASE task_journal")) throw std::runtime_error("commit task journal transaction");
+        transaction = false;
+    } catch (const std::exception& e) {
+        if (transaction) { db->Query("ROLLBACK TO task_journal"); db->Query("RELEASE task_journal"); }
+        user->m_missList.RestoreEventSnapshot(before);
+        cout << "[GlobalEventJournal] task: " << e.what() << endl;
+        return false;
+    }
+    // Notifications are emitted only after the authoritative state and receipt
+    // commit. A reconnect obtains the full task state if a packet is lost.
+    for (const auto& category : before.curQuest) {
+        for (const auto& previous : category.second) {
+            UserQuest* current = user->m_missList.GetUserQuest(category.first, previous.first);
+            if (!current || (current->num == previous.second.num && current->state == previous.second.state)) continue;
+            CNetMessage msg; msg.SetType(PRO_TASK_LIST);
+            msg << uint8(2) << current->id << current->num << current->state;
+            SingletonSocket::instance().SendMsg(user->GetSock(), msg);
+            QuestCfg* cfg = GetQuestCfg(current->id);
+            if (cfg && current->state == 1 && current->show && cfg->level <= user->GetLevel()) {
+                switch (category.first) {
+                case 1: SendHotPointStatus(user, EHPoint_Quest_1, true); break;
+                case 2: SendHotPointStatus(user, EHPoint_Quest_2, true); break;
+                case 3: SendHotPointStatus(user, EHPoint_Quest_3, true); break;
+                case 4: SendHotPointStatus(user, EHPoint_Quest_4, true); break;
+                }
+            }
+        }
+    }
+    for (const auto& previous : before.hdQuest) {
+        UserQuest* current = user->m_missList.GetHDQuest(previous.first);
+        if (!current || (current->num == previous.second.num && current->state == previous.second.state)) continue;
+        CNetMessage msg; msg.SetType(PRO_TASK_LIST);
+        msg << uint8(5) << current->id << current->num << current->state;
+        SingletonSocket::instance().SendMsg(user->GetSock(), msg);
+        QuestCfg* cfg = GetHDQuestCfg(current->id);
+        if (cfg && current->state == 1 && current->show && cfg->level <= user->GetLevel())
+            SendHotPointStatus(user, EHPoint_HDQuest, true);
+        if (current->state == 1) UpdateUserRecord(user->GetRoleId(), ERT_QiRi, current->id, current->state);
+    }
+    return true;
 }
 
 void CMissionManager::UpdateJJQuestState(CUser* pUser, uint8 type, uint16 qtype, int num, int cond)
@@ -1274,6 +1354,50 @@ void CUserMission::GetQuestAward(CUser* pUser, CNetMessage& msg)
 	uint16 qid;
 	msg >> qtype >> qid;
 	CMissionManager& mgr = sCMissionManager;
+	CGetDbConnect probe;CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg<<PRO_ERROR<<"任务数据读取失败，请重试";return;}
+	if(probeDb->IsSqlite())
+	{
+		CUnityCurrencyEventTransaction tx(pUser);
+		if(!tx.Ready()||!tx.IncludeInventory()||!tx.IncludeMissionEquip()){
+			msg<<PRO_ERROR<<"任务数据同步失败，请重试";return;
+		}
+		QuestCfg* cfg=mgr.GetQuestCfg(qid);
+		UserQuest* quest=cfg?GetUserQuest(cfg->qtype,qid):NULL;
+		if(!cfg||!quest||quest->state!=1||cfg->level>pUser->GetLevel()){
+			msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_ZQX_0205,TIPS_FAILURE_COLOR);return;
+		}
+		quest->state=2;m_finishQuest.insert(qid);
+		struct NextQuest {uint16 id;uint32 num;uint8 state;};
+		vector<NextQuest> next;
+		for(uint16 id:cfg->nextIds){
+			QuestCfg* nextCfg=mgr.GetQuestCfg(id);
+			UserQuest* n=nextCfg?GetUserQuest(nextCfg->qtype,id):NULL;
+			if(n){n->show=true;next.push_back({id,n->num,n->state});}
+			else next.push_back({0,0,0});
+		}
+		bool ok=true;
+		try{
+			for(const auto& award:cfg->awards){
+				if(award.num==0)continue;
+				if(award.type<HDAT_MONEY){if(!pUser->AddBangDingPackage(award.type,award.num,NULL,"任务奖励：背包已满")){ok=false;break;}}
+				else if(award.type==HDAT_MONEY)pUser->AddMoney(award.num);
+				else if(award.type==HDAT_BANG_YB || award.type==HDAT_YB){if(!pUser->AddTongBao(award.num)){ok=false;break;}}
+				else if(award.type==HDAT_HuoYue){pUser->AddHuoYue(award.num);pUser->SendUpdateMoney(award.type);}
+				else if(award.type==HDAT_JJCMoney || award.type==HDAT_BANG_GONG){if(!pUser->AddMaterial(award.type,award.num,true,false)){ok=false;break;}}
+				else if(award.type==HDAT_FaBao){
+					for(uint32 i=0;i<award.num;++i)if(!pUser->GetPetEquipMgr().AddFaBao(pUser,award.typeId)){ok=false;break;}
+					if(!ok)break;
+				}else {ok=false;break;}
+			}
+		}catch(const std::exception& e){cout<<"[Quest] award: "<<e.what()<<endl;ok=false;}
+		if(!ok||!tx.Commit("quest_claim",QuestClaim,1,qid)){msg<<PRO_ERROR<<"任务奖励保存失败，请重试";return;}
+		msg<<PRO_SUCCESS<<(uint8)next.size();
+		for(const auto& n:next){msg<<n.id;if(n.id)msg<<n.num<<n.state;}
+		MakeMultiAwardMsg(cfg->awards,msg);
+		SendQuestHotPointStatus(pUser,qtype);
+		return;
+	}
 	QuestCfg* cfg = mgr.GetQuestCfg(qid);
 	if (cfg == NULL)
 		return;
@@ -1687,7 +1811,7 @@ bool CMissionManager::Init()
 	ReadMissionDialogConfig();
 	ReadMubiaoConfig();*/
 	m_questCfg.clear();
-	return GlobalEvents().Init() && InitQuestCfg() &&
+	return GlobalEvents().Init() && InitQuestCfg() && GlobalEvents().ValidateTaskDependencies() &&
 		InitJiJinCfg();
 }
 

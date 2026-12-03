@@ -13,6 +13,9 @@ $ErrorActionPreference = 'Stop'
 $worldOnly=$Group -eq 'WorldRewards'
 $eventOnly=$Group -eq 'GlobalEvents'
 $storyOnly=$Group -eq 'Story'
+$uiRegistryOnly=$Group -eq 'UiRegistry'
+$includeUiRegistry=$uiRegistryOnly -or $Group -eq 'All'
+if($includeUiRegistry){. (Join-Path $PSScriptRoot 'UnityGlobalEventData.ps1');. (Join-Path $PSScriptRoot 'UnityUiRegistryData.ps1')}
 $includeStory=$storyOnly -or $Group -eq 'All'
 if($includeStory){. (Join-Path $PSScriptRoot 'UnityStoryData.ps1')}
 $includeEvents=$eventOnly -or $storyOnly -or $Group -eq 'All'
@@ -25,7 +28,7 @@ $worldRegistered=@($manifest.groups | Where-Object group -eq 'WorldRewards').Cou
 $includeWorld=$worldOnly -or ($worldRegistered -and $Group -eq 'All')
 if($includeWorld){. (Join-Path $PSScriptRoot 'UnityWorldRewardData.ps1')}
 $groups=@($manifest.groups | Where-Object { -not $itemOnly -and $_.group -notin @('WorldRewards','GlobalEvents','Story') -and ($Group -eq 'All' -or $_.group -eq $Group -or ($Group -eq 'DongFu' -and $_.group -eq 'LibraryRealm')) })
-if(-not $groups.Count -and -not $itemOnly -and -not $worldOnly -and -not $eventOnly -and -not $storyOnly){throw "Unknown Unity data group: $Group"}
+if(-not $groups.Count -and -not $itemOnly -and -not $worldOnly -and -not $eventOnly -and -not $storyOnly -and -not $uiRegistryOnly){throw "Unknown Unity data group: $Group"}
 $writes = [Collections.Generic.List[object]]::new()
 $deletes = [Collections.Generic.List[string]]::new()
 $schemaPath = Join-Path $Root 'unityserver/sql/sqlite/001_initial_schema.sql'
@@ -43,6 +46,7 @@ if($includeItems){$itemRows=Get-UnityItemRows $Root;Add-UnityItemWrites $itemRow
 if($includeWorld){$worldData=Get-UnityWorldRewardData $Root;Add-UnityWorldRewardWrites $worldData}
 if($includeEvents){$eventData=Get-UnityGlobalEventData $Root;Add-UnityGlobalEventWrites $eventData}
 if($includeStory){$storyData=Get-UnityStoryData $Root $eventData;Add-UnityStoryWrites $storyData}
+if($includeUiRegistry){$uiRegistry=Get-UnityUiRegistryData $Root;Add-UnityUiRegistryWrites $uiRegistry}
 function Xml-Signature([string]$Value) {
     $xml = [xml]$Value
     $rows = @($xml.DocumentElement.ChildNodes | Where-Object NodeType -eq Element | ForEach-Object {
@@ -355,4 +359,4 @@ foreach ($w in $writes) {
     [IO.File]::WriteAllBytes($w.path,$bytes)
 }
 if (-not $ValidateOnly) { foreach ($path in $deletes) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path } } }
-Write-Output ('Unity data groups={0}; mode={1}; outputs={2}; validated={3}' -f $(if($itemOnly -or $worldOnly -or $eventOnly -or $storyOnly){$Group}else{(@($groups.group)+$(if($includeWorld){'WorldRewards'})+$(if($includeEvents){'GlobalEvents'})) -join ','}),$Mode,$writes.Count,$ValidateOnly.IsPresent)
+Write-Output ('Unity data groups={0}; mode={1}; outputs={2}; validated={3}' -f $(if($itemOnly -or $worldOnly -or $eventOnly -or $storyOnly -or $uiRegistryOnly){$Group}else{(@($groups.group)+$(if($includeWorld){'WorldRewards'})+$(if($includeEvents){'GlobalEvents'})+$(if($includeUiRegistry){'UiRegistry'})) -join ','}),$Mode,$writes.Count,$ValidateOnly.IsPresent)

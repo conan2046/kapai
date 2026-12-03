@@ -312,7 +312,7 @@ namespace ProjectX.Core
                 battlePlaybackContext = BattlePlaybackContext.World;
                 worldBattleBackgrounded = false;
                 worldBattleForegroundRequested = true;
-                if (worldChainMode && worldChainNextStageId != 0
+                if (worldChainNextStageId != 0
                     && worldChainContinueCoroutine == null)
                     ContinueWorldChain(worldChainNextStageId);
             }

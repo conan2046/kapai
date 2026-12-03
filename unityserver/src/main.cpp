@@ -16,6 +16,7 @@
 #include "global_event.h"
 #include "story_unity.h"
 int ValidateStoryCounters();
+int ValidateForcedStory();
 #include "init.h"
 #include "pet_equip_manage.h"
 #include "role_simple_mgr.h"
@@ -3968,6 +3969,7 @@ static void WaitForLocalShutdownCommand()
 int main(int argc,char **argv)
 {
     if(argc==2 && strcmp(argv[1],"--validate-story-counters")==0)return ValidateStoryCounters();
+    if(argc==2 && strcmp(argv[1],"--validate-story-forced")==0)return ValidateForcedStory();
     if(argc==2 && strcmp(argv[1],"--validate-story")==0)return CUnityStoryService::Validate();
     if(argc==2 && strcmp(argv[1],"--validate-global-events")==0)return ValidateGlobalEventConfiguration();
 	if(argc==3 && strcmp(argv[1],"--migrate-hero-selections")==0)

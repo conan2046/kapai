@@ -38,7 +38,8 @@ private:
         std::string pending,lastRequest,lastResult,offline;
     };
     CUnityJingJieService();
-    bool Persist(CUser* user,const State& state);
+    bool Persist(CUser* user,const State& state,bool recordAttempt=false,
+                 uint16 previousId=0,bool big=false,bool success=false);
     bool Accrue(State& state,int64 now,bool offline,CUser* user);
     void Apply(CUser* user,const State& state);
     void Send(CUser* user,const State& state,const char* kind,int64 gain=0,const std::string& result="",const std::string& error="");

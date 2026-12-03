@@ -1,5 +1,29 @@
 # 前期体验与投放总表续接（2026-10-26）
 
+## 最新开局剧情V1检查点：2026-10-27
+
+- 用户已确认教学装备1001绿武器×1；57必须在首次小境界突破（炼气一阶→二阶）后的伙伴对白完成时赠送并上阵，登录不直接送。本轮已接正式story_config.xlsx、公共事件、奖励包40004/40005、客户端对白/提示与独立服务端存档。
+- 当前11步：创角主界面对白→打开境界→挂机首次突破→伙伴对白→赠57→上阵1号位→第一章Boss10006→首次绿武器→返回主界面对白→实际穿戴本次奖励实例→开始第二章。主链不读取旧mission_dialog脚本条件。
+- 事件当前162条启用，1015/1017保留禁用任务示例。原148任务业务字段与保存格式不变；新引导使用当前Slot中的unity_story_state，奖励和步骤同事务保存，旧角色不补开该链。累计触发进度也保存，不能每次事件到来时重新从0计算。
+- 复用Retained/DialogLayer与GuideLayer的布局，正式副本在Assets/Prefabs/Story/StoryDialog.prefab、StoryGuide.prefab。旧引导提示原位置在屏外，已把正式副本提示固定在上方中央，位置只在Prefab维护；运行提示在内容上层并让出消息弹窗。原Retained资源不覆盖。
+- 实测使用.local/onboarding-20261027/play-root/Saves/Slot01，真实新游戏、创角、引导入口、升级与对白跳过均经EventSystem/Raycast。炼气一阶队伍0；到二阶但伙伴对白未结束仍0；对白后仅57、1号位、等级1。重新登录仍步骤6且只有一名57，未重发；第一章入口实际选中1001/6关。证据play-before-breakthrough.json、play-after-break-before-dialogue-end.json、play-after-partner-dialogue.json、play-relogin-proof.json、play-first-chapter-entry.json。
+- 仅做过一次Setup。修复提示Prefab时发生域重载，保留步骤2检查点，确认独立SQLite路径后清理本轮失去主管的PID27888，再复用同一夹具续测；未重复Setup、未改玩家旧档。之后正常退出/重登已验证。cleanup.json核对47份原存档/源文件哈希和8项偏好恢复；最终端口/进程以verification.json为准。
+- 构建曾因旧RapidJSON无GetArray、自由函数不能访问用户锁而失败，已改项目兼容写法并把事务放在显式友元服务内；跳过按钮按真实DialogUI/Image_1/btn_Skip绑定。失败/修复均归Task既有operation-ledger，不改历史门禁状态。
+- 原生构建、真实配置加载11步/2包/162事件/148任务、Unity编译/绑定、7项原剧情导出和7项公共事件回归通过；额外真实引擎累计触发回归也通过（8+7=15项）；最终结果见.local/onboarding-20261027/verification.json。完整首章通关、装备到账/穿戴和第二章实战尚未走完，由用户从新游戏进行下一轮体验验收；没有调整首战数值、怪物、成长或每次Boss包。
+- 正式说明与策划测试入口为docs/unityclient/modules/OPENING_STORY.md。未提交、未推送，工作区其他改动保留。下方早期150事件/“完整引导未实现”为历史检查点，不覆盖本段当前事实。
+
+
+## 最新公共事件检查点：2026-10-27
+
+- 用户已授权把daily条件数组与事件草案合并为一套公共事件；本轮完成正式表、导出与客户端/服务端条件接入，未提交/推送。下文旧“P05尚无公共任务条件源”相关表述，以此检查点为准；完整剧情/引导存档链仍未完成。
+- 正式维护源为unitydata/excel/event_config.xlsx/event；daily.xlsx/Sheet1只引用event_id。原148任务提取147种条件，另保留17条剧情草案：1001/1002/1003复用已实现规则启用，其余14条禁用；运行输出150条事件。任务奖励、ID、前置、开放境界、跳转与每日标记保持，进度仍按任务ID保存。
+- GlobalEvents组统一导出event.json与daily.json到正式服务端中间目录、unityserver/config/json、客户端source/Configs和Resources/ProjectXData/Configs。daily不再被authoritative旧快照或旧转换器覆盖。Outputs/EarlyExperience/20261027/event_config.xlsx是查看副本，不是维护源。
+- 服务端原UpdateQuestState转发公共Publish，判定统一Advance/ReadCurrent；客户端GameServices持有GlobalEventCatalog，TaskStore与寻宝计数从同一目录解析条件。旧Tasks/daily_tasks派生文件已无条件数组，非运行读表入口。保留旧协议和存档格式，未改SQLite/schema。
+- 验证：原生Debug构建成功；真实离线配置加载150事件/148任务/0内嵌条件；公共计数规则12断言；隔离导出7用例通过（含改目标并由新服务端加载）；Unity编译和客户端真实148条任务共享引用验证通过；原任务全部业务字段、daily既有A3表头/Sheet2和四份运行配置一致。证据.local/global-events-20261027/下native-result.json、export-tests-result.json、baseline-verification.json和unity-client-verification.txt。
+- 失败证据保留：首轮原生漏init.h且包装器未检查退出码，旧exe在配置阶段退出，未进入连接池；已修复并重构建。首轮Unity编译发现寻宝仍读condition，已改公共Event.Type。实际记录在Task既有operation-ledger；不重开历史G0-G6。
+- 边界：没有进行新档Play/实际强化领奖验收，不能当作整套新手闭环通过。事件类型1002～1010的新增UI/对白业务仍禁用；周重置、任意历史累计未实现，导出直接拒绝。剧情播放器、主线任务存档、苏全忠57剧情赠送上阵、首章首次装备奖励及穿装教学仍待开发。用户已确认Steam无体力、章节自动续打由勾选自动打控制，本轮未扩展实现这些改动。
+- 排除玩法的旧任务保留数据但不恢复入口。客户端正式道具目录缺少旧血战任务23的奖励515；本轮保留其奖励ID/数量，不伪造正式道具，亦未开放该Steam排除玩法。
+
 ## 发布与新聊天续接：2026-10-27
 - 用户已授权整理10月26～27日改动、提交并推送远端，然后创建新聊天继续P0。本次承接10月26日本地main提交`e37ecb26`及本次Boss包/原节点结算修复；旧段落的“未提交/未推送”是当时状态，当前以Git日志及origin/main核验为准。
 - 两日最终行为、验证、配置/存档影响和已知限制见[两日变更与P0续接](history/2026-10-27-early-experience-release.md)。发布仅包含明确清单；其他资源/Excel/Prefab等脏文件保留。bigmap仅暂存H列，原A3/I3/J3表头措辞不随本次提交。

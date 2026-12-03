@@ -1,5 +1,6 @@
 #include "pet_equip_manage.h"
 #include "global_event.h"
+#include "unity_currency_event_transaction.h"
 #include "init.h"
 #include "award_manager.h"
 #include "pet.h"
@@ -10,12 +11,24 @@
 #include "singleton.h"
 #include "mission_manager.h"
 #include <fstream>
+#include <set>
 #include "gyu/g_database.h"
 
 extern const char *gConfigFile;
 
 namespace {
     std::map<uint16,std::vector<string>> gEquipAffixTierDescriptions;
+    bool PayEquipCosts(CUser* user,const MultiCost& costs){
+        for(const auto& c:costs){
+            if(c.costValue<0 || (c.costType>=HDAT_MONEY && c.costType!=HDAT_MONEY && c.costType!=HDAT_BANG_YB && c.costType!=HDAT_YB)
+                || user->GetMaterial(c.costType)<(uint32)c.costValue)return false;
+        }
+        for(const auto& c:costs){
+            const bool ok=(c.costType==HDAT_BANG_YB||c.costType==HDAT_YB)?user->AddTongBao(-c.costValue):user->SubMaterial(c.costType,c.costValue);
+            if(!ok)return false;
+        }
+        return true;
+    }
 }
 
 uint16 CItemCfgManager::CfgFBMaxCnt = 0;
@@ -2016,6 +2029,16 @@ void CEquipManeger::StrongEquip(CUser* user, CNetMessage& msg)
 		cnt = 5;
 	else if (type == 0)
 		cnt = 1;
+	if (!cnt) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0175, TIPS_FAILURE_COLOR); return; }
+	CGetDbConnect probe; CDatabaseSql* probeDb = probe.GetDbConnect();
+	if (!probeDb) { msg << PRO_ERROR << "装备数据读取失败，请重试"; return; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (probeDb->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(user));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeMissionEquip()) {
+			msg << PRO_ERROR << "装备数据同步失败，请重试"; return;
+		}
+	}
 	uint16 realLevel = 0;
 	uint8 critCnt = 0;
 	uint16 si = curLevel + 1;
@@ -2026,7 +2049,8 @@ void CEquipManeger::StrongEquip(CUser* user, CNetMessage& msg)
 		if (cfg == NULL)
 			break;
 		uint32 cv = ratio * cfg->cost.costValue;
-		if (!user->SubMaterial(cfg->cost.costType, cv, false))
+		MultiCost cost; SCostData entry = cfg->cost; entry.costValue = cv; cost.push_back(entry);
+		if (tx ? !PayEquipCosts(user, cost) : !user->SubMaterial(cfg->cost.costType, cv, false))
 			break;
 		equip->strongCost += cv;
 		// 强化按钮按操作次数逐级提升：单次固定 +1，“强化5次”固定最多 +5。
@@ -2044,6 +2068,9 @@ void CEquipManeger::StrongEquip(CUser* user, CNetMessage& msg)
 	}
 	uint16 lastLevel = curLevel + realLevel;
 	equip->strongLevel[EST_QIANGHUA] = lastLevel;
+	if (tx && !tx->Commit("equip_strengthen", EMQCT_7, realLevel, 0)) {
+		msg << PRO_ERROR << "装备强化保存失败，请重试"; return;
+	}
 	msg << PRO_SUCCESS << critCnt << realLevel;
 	msg << (uint8)ecfg->qhAttr.size();
 	for (uint8 i = 0; i < ecfg->qhAttr.size(); ++i)
@@ -2054,7 +2081,7 @@ void CEquipManeger::StrongEquip(CUser* user, CNetMessage& msg)
 	CalcEquipSuitAttr(equip->fpos);
 	UpdateEquip(user, equip);
 	CheckQHDS(equip->fpos, EST_QIANGHUA, user);
-	sCMissionManager.UpdateQuestState(user, EMQCT_7);
+	if (!tx) sCMissionManager.UpdateQuestState(user, EMQCT_7);
 	sCMissionManager.UpdateQuestState(user, EMQCT_42);
 	user->UpdateZhenFaPetInfo(equip->fpos);
 
@@ -2086,6 +2113,63 @@ void CEquipManeger::StrongAllEquip(CUser* user, CNetMessage& msg)
 			msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0175, TIPS_FAILURE_COLOR);
 			return;
 		}
+	}
+	CGetDbConnect probe; CDatabaseSql* probeDb = probe.GetDbConnect();
+	if (!probeDb) { msg << PRO_ERROR << "装备数据读取失败，请重试"; return; }
+	if (probeDb->IsSqlite())
+	{
+		CUnityCurrencyEventTransaction tx(user);
+		if (!tx.Ready() || !tx.IncludeInventory() || !tx.IncludeMissionEquip()) {
+			msg << PRO_ERROR << "装备数据同步失败，请重试"; return;
+		}
+		struct Result { uint8 slot; uint32 uid; uint8 added; uint16 oldLevel; };
+		std::vector<Result> results;
+		uint16 attempts = 0;
+		const uint16 maxLevel = user->GetLevel() * 2;
+		for (const auto& slot : emap)
+		{
+			CEquip* equip = GetEqiup(slot.second);
+			uint16 oldLevel = equip ? equip->GetYangChengLevel(EST_QIANGHUA) : 0;
+			uint16 added = 0;
+			CEquipCfg* ecfg = equip ? sCItemCfgManager.GetEquipCfg(equip->id) : NULL;
+			while (ecfg && oldLevel + added < maxLevel && oldLevel + added < oldLevel + 5)
+			{
+				QiangHuaCfg* cfg = sCItemCfgManager.GetQiangHuaCfg(oldLevel + added + 1);
+				if (!cfg) break;
+				uint8 step = cfg->GetRatioLevel();
+				if (!step) break;
+				step = std::min<uint16>(step, maxLevel - oldLevel - added);
+				SCostData cost = cfg->cost;
+				cost.costValue = sCHeroCfgManager.GetQiangHuaRatio(ecfg->quality) * cfg->cost.costValue;
+				MultiCost costs; costs.push_back(cost);
+				if (!PayEquipCosts(user, costs)) break;
+				equip->strongCost += cost.costValue;
+				added += step; ++attempts;
+			}
+			if (equip && added) equip->strongLevel[EST_QIANGHUA] = oldLevel + added;
+			results.push_back(Result{slot.first, slot.second, static_cast<uint8>(added), oldLevel});
+		}
+		if (!tx.Commit("equip_strengthen_all", attempts ? EMQCT_7 : 0, attempts, 0)) {
+			msg << PRO_ERROR << "装备强化保存失败，请重试"; return;
+		}
+		msg << PRO_SUCCESS << static_cast<uint8>(results.size());
+		for (const auto& result : results)
+		{
+			msg << result.slot << result.uid << result.added;
+			CEquip* equip = GetEqiup(result.uid);
+			if (!equip || !result.added) continue;
+			equip->InitAttr(); UpdateEquip(user, equip);
+			const uint16 level = result.oldLevel + result.added;
+			if (level >= 60 && level / 60 > result.oldLevel / 60) {
+				char buf[128];
+				snprintf(buf, sizeof(buf), LANGUAGE_ZQX_0234, user->GetName(), sCItemCfgManager.GetEquipColorName(equip->id).c_str(), level / 20 * 20);
+				SysInfoToAllUser(buf);
+			}
+		}
+		CheckQHDS(fPos, EST_QIANGHUA, user); CalcEquipSuitAttr(fPos);
+		user->UpdateZhenFaPetInfo(fPos);
+		sCMissionManager.UpdateQuestState(user, EMQCT_42);
+		return;
 	}
 	uint16 maxLevel = user->GetLevel() * 2;
 	uint8 critCnt = 0;
@@ -2274,9 +2358,27 @@ void CEquipManeger::JingLianEquip(CUser* user, CNetMessage& msg)
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0169, TIPS_FAILURE_COLOR);
 		return;
 	}
+	CGetDbConnect probe; CDatabaseSql* probeDb = probe.GetDbConnect();
+	if (!probeDb) { msg << PRO_ERROR << "装备数据读取失败，请重试"; return; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (probeDb->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(user));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeMissionEquip()) {
+			msg << PRO_ERROR << "装备数据同步失败，请重试"; return;
+		}
+		// Repeated material IDs must be checked as a single combined cost.
+		std::map<uint16, uint32> combined;
+		for (const auto& cost : userCost) combined[cost.costType] += cost.costValue;
+		MultiCost costs;
+		for (const auto& cost : combined) { SCostData c; c.costType = cost.first; c.costValue = cost.second; costs.push_back(c); }
+		if (!PayEquipCosts(user, costs)) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0179, TIPS_FAILURE_COLOR); return; }
+	}
 	equip->curExp = sumExp;
-	user->DelCostMaterial(userCost);
+	if (!tx) user->DelCostMaterial(userCost);
 	equip->strongLevel[EST_JINGLIAN] = curLevel + addlevel;
+	if (tx && !tx->Commit("equip_refine", EMQCT_8, 1, 0)) {
+		msg << PRO_ERROR << "装备精炼保存失败，请重试"; return;
+	}
 	equip->InitAttr();
 	UpdateEquip(user, equip);
 	msg << PRO_SUCCESS << addlevel << (uint8)ecfg->jlAttr.size();
@@ -2294,7 +2396,7 @@ void CEquipManeger::JingLianEquip(CUser* user, CNetMessage& msg)
 		}
 	}
 	CheckQHDS(equip->fpos, EST_JINGLIAN, user);
-	mmgr.UpdateQuestState(user, EMQCT_8);
+	if (!tx) mmgr.UpdateQuestState(user, EMQCT_8);
 	mmgr.UpdateQuestState(user, EMQCT_45);
 	CalcEquipSuitAttr(equip->fpos);
 	user->UpdateZhenFaPetInfo(equip->fpos);
@@ -2307,6 +2409,13 @@ void CEquipManeger::JueXingEquip(CUser* user, CNetMessage& msg)
 	uint32 id;
 	uint16 level;
 	msg >> id >> level ;
+	CGetDbConnect probe;CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg<<PRO_ERROR<<"装备数据读取失败，请重试";return;}
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if(probeDb->IsSqlite()){
+		tx.reset(new CUnityCurrencyEventTransaction(user));
+		if(!tx->Ready()||!tx->IncludeInventory()||!tx->IncludeMissionEquip()){msg<<PRO_ERROR<<"装备数据同步失败，请重试";return;}
+	}
 
 	CEquip* equip = GetEqiup(id);
 	if (equip == NULL)
@@ -2328,13 +2437,14 @@ void CEquipManeger::JueXingEquip(CUser* user, CNetMessage& msg)
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0178, TIPS_FAILURE_COLOR);
 		return;
 	}
-	if (!user->UseMultiCost(cfg->cost))
+	if (tx ? !PayEquipCosts(user,cfg->cost) : !user->UseMultiCost(cfg->cost))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0179, TIPS_FAILURE_COLOR);
 		return;
 	}
 
 	equip->strongLevel[EST_JUEXING] = curLevel;
+	if(tx && !tx->Commit("equip_awaken",EquipAwaken,1,equip->id)){msg<<PRO_ERROR<<"装备觉醒保存失败，请重试";return;}
 	msg << PRO_SUCCESS << curLevel << (uint8)ecfg->jxAttr.size();
 	for (uint8 i = 0; i < ecfg->jxAttr.size(); ++i)
 	{
@@ -2360,6 +2470,13 @@ void CEquipManeger::ShenZhuEquip(CUser* user, CNetMessage& msg)
 	uint32 id;
 	uint16 level;
 	msg >> id >> level;
+	CGetDbConnect probe;CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg<<PRO_ERROR<<"装备数据读取失败，请重试";return;}
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if(probeDb->IsSqlite()){
+		tx.reset(new CUnityCurrencyEventTransaction(user));
+		if(!tx->Ready()||!tx->IncludeInventory()||!tx->IncludeMissionEquip()){msg<<PRO_ERROR<<"装备数据同步失败，请重试";return;}
+	}
 
 	CEquip* equip = GetEqiup(id);
 	if (equip == NULL)
@@ -2386,13 +2503,15 @@ void CEquipManeger::ShenZhuEquip(CUser* user, CNetMessage& msg)
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0179, TIPS_FAILURE_COLOR);
 		return;
 	}
-	if (!user->UseMultiCost(cfg->cost))
+	if (tx ? !PayEquipCosts(user,cfg->cost) : !user->UseMultiCost(cfg->cost))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0179, TIPS_FAILURE_COLOR);
 		return;
 	}
-	user->SubMaterial(ecfg->szCost, cfg->itemNum);
+	if(tx){if(!user->SubMaterial(ecfg->szCost,cfg->itemNum)){msg<<PRO_ERROR<<"装备神铸扣材失败";return;}}
+	else user->SubMaterial(ecfg->szCost, cfg->itemNum);
 	equip->strongLevel[EST_SHENZHU] = curLevel;
+	if(tx && !tx->Commit("equip_divine_forge",EquipDivineForge,1,equip->id)){msg<<PRO_ERROR<<"装备神铸保存失败，请重试";return;}
 	msg << PRO_SUCCESS << curLevel << (uint8)ecfg->szAttr.size();
 	for (uint8 i = 0; i < ecfg->szAttr.size(); ++i)
 	{
@@ -2662,6 +2781,13 @@ void CEquipManeger::WearPetEquip(CUser* user, CNetMessage& msg)
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
 		return;
 	}
+	CGetDbConnect probe; CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg<<PRO_ERROR<<"装备数据读取失败，请重试";return;}
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if(probeDb->IsSqlite()){
+		tx.reset(new CUnityCurrencyEventTransaction(user));
+		if(!tx->Ready()||!tx->IncludeMissionEquip()){msg<<PRO_ERROR<<"装备数据同步失败，请重试";return;}
+	}
 	uint8 prePos = equip->fpos;
 	uint32 preId = 0;
 	AllWearEquipSuitMapIt fit = m_formationEquips.find(fpos);
@@ -2697,6 +2823,7 @@ void CEquipManeger::WearPetEquip(CUser* user, CNetMessage& msg)
 	{
 		preEquip->fpos = prePos;
 	}
+	if(tx&&!tx->Commit("equip_wear",1008,1,fpos)){msg<<PRO_ERROR<<"装备穿戴保存失败，请重试";return;}
 
 	msg << PRO_SUCCESS << MakeStringColor(LANGUAGE_TRANSFORM_1991, TIPS_WARNING_COLOR);
 	CheckEquipQHDS(fpos, user);
@@ -2704,7 +2831,7 @@ void CEquipManeger::WearPetEquip(CUser* user, CNetMessage& msg)
 	if (suit != NULL)
 		suit->CalcAttr(*this);
 	user->UpdateZhenFaPetInfo(equip->fpos);
-	GlobalEvents().Publish(user,1008,1,fpos);
+	if(!tx)GlobalEvents().Publish(user,1008,1,fpos);
 	return;
 }
 
@@ -2743,10 +2870,17 @@ void CEquipManeger::TakeOffPetEquip(CUser* user, CNetMessage& msg)
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
 		return;
 	}
-	if (fpos > 5)
+	if (fpos == 0 || fpos > 5 || equip->fpos != fpos)
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
 		return;
+	}
+	CGetDbConnect probe; CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg<<PRO_ERROR<<"装备数据读取失败，请重试";return;}
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if(probeDb->IsSqlite()){
+		tx.reset(new CUnityCurrencyEventTransaction(user));
+		if(!tx->Ready()||!tx->IncludeMissionEquip()){msg<<PRO_ERROR<<"装备数据同步失败，请重试";return;}
 	}
 	AllWearEquipSuitMapIt fit = m_formationEquips.find(fpos);
 	if (fit != m_formationEquips.end())
@@ -2755,9 +2889,11 @@ void CEquipManeger::TakeOffPetEquip(CUser* user, CNetMessage& msg)
 		CalcEquipSuitAttr(fpos);
 	}
 	equip->fpos = 0;
+	if(tx&&!tx->Commit("equip_take_off",1008,1,fpos)){msg<<PRO_ERROR<<"装备卸下保存失败，请重试";return;}
 	CheckEquipQHDS(fpos, user);
 	msg << PRO_SUCCESS << MakeStringColor(LANGUAGE_TRANSFORM_1990, TIPS_SUCCESS_COLOR);
 	user->UpdateZhenFaPetInfo(fpos);
+	if(!tx)GlobalEvents().Publish(user,1008,1,fpos);
 }
 
 void CEquipManeger::GetWornEquipment(uint8 fpos, FormationEquipMap& snapshot) const
@@ -2987,24 +3123,31 @@ void CEquipManeger::StrongFaBao(CUser * user, CNetMessage & msg)
 	uint32 fcid = 0;
 	int sumExp = 0;
 	vector<uint32> fcids;
+	std::set<uint32> seen;
 	MultiCost sumCost;
 
 	for (uint8 si = 0; si < itemSize; ++si)
 	{
 		msg >> fcid;
 		FaBao* tmp = GetFaBao(fcid);
-		if (tmp == NULL)
-			continue;
+		if (tmp == NULL || fcid == id || tmp->fpos != 0 || !seen.insert(fcid).second)
+		{
+			msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0175, TIPS_FAILURE_COLOR);
+			return;
+		}
+		FaBaoCfg* tcfg = mgr.GetFaBaoCfg(tmp->id);
+		if (tcfg == NULL || tcfg->exp <= 0)
+		{
+			msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0175, TIPS_FAILURE_COLOR);
+			return;
+		}
 		MultiCost tmpCosts;
 		tmp->GetChongSheng(tmpCosts, 0);
 		MergeMultiCost(sumCost, tmpCosts);
-		FaBaoCfg* tcfg = mgr.GetFaBaoCfg(tmp->id);
-		if (tcfg != NULL && tcfg->exp > 0)
-		{
-			sumExp += tcfg->exp;
-			fcids.push_back(fcid);
-		}
+		sumExp += tcfg->exp;
+		fcids.push_back(fcid);
 	}
+	if (fcids.empty()) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0175, TIPS_FAILURE_COLOR); return; }
 
 	FaBaoCfg* fcfg = mgr.GetFaBaoCfg(fabao->id);
 	if (fcfg == NULL)
@@ -3528,16 +3671,25 @@ void CEquipManeger::FaBaoHeCheng(CUser* pUser, CNetMessage& msg)
 	ComposeCfg* hcCfg = mgr.GetComposeCfg(CPT_FABAO_HC, fid);
 	if (hcCfg == NULL)
 		return;
+	FaBaoCfg* cfg = mgr.GetFaBaoCfg(hcCfg->tar.typeId);
+	if (!cfg || m_allFaBao.size() >= 1000) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0175, TIPS_FAILURE_COLOR); return; }
+	CGetDbConnect probe; CDatabaseSql* db = probe.GetDbConnect();
+	if (!db) { msg << PRO_ERROR << "法宝数据读取失败，请重试"; return; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (db->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(pUser));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeMissionEquip()) { msg << PRO_ERROR << "法宝数据同步失败，请重试"; return; }
+	}
 
-	if (!pUser->UseMultiCost(hcCfg->costs))
+	if (tx ? !PayEquipCosts(pUser, hcCfg->costs) : !pUser->UseMultiCost(hcCfg->costs))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0174, TIPS_FAILURE_COLOR);
 		return;
 	}
 
-	AddFaBao(pUser, hcCfg->tar.typeId);
-	FaBaoCfg* cfg = mgr.GetFaBaoCfg(hcCfg->tar.typeId);
-	if (cfg != NULL)
+	if (!AddFaBao(pUser, hcCfg->tar.typeId)) { msg << PRO_ERROR << "法宝合成失败"; return; }
+	if (tx && !tx->Commit("fabao_compose", EMQCT_34, 1, cfg->quality)) { msg << PRO_ERROR << "法宝合成保存失败，请重试"; return; }
+	if (!tx)
 		sCMissionManager.UpdateQuestState(pUser, EMQCT_34, 1, cfg->quality);
 	char buf[256];
 	const string faBaoName = GetFaBaoName(hcCfg->tar.typeId);
@@ -3558,6 +3710,13 @@ void CEquipManeger::AutoHeChengFaBao(CUser* pUser, CNetMessage& msg)
 	ComposeCfgMap* cmap = mgr.GetComposeCfgMap(CPT_FABAO_HC);
 	if (cmap == NULL)
 		return;
+	CGetDbConnect probe; CDatabaseSql* db = probe.GetDbConnect();
+	if (!db) { msg << PRO_ERROR << "法宝数据读取失败，请重试"; return; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (db->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(pUser));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeMissionEquip()) { msg << PRO_ERROR << "法宝数据同步失败，请重试"; return; }
+	}
 	MultiAward awards;
 	for (ComposeCfgMapIt it = cmap->begin(); it != cmap->end(); ++it)
 	{
@@ -3568,21 +3727,27 @@ void CEquipManeger::AutoHeChengFaBao(CUser* pUser, CNetMessage& msg)
 		ad.num = 0;
 		FaBaoCfg* fcfg = mgr.GetFaBaoCfg(ad.typeId);
 		if (fcfg == NULL) continue;
-		while (pUser->UseMultiCost(cfg.costs))
+		while (m_allFaBao.size() < 1000 && (tx ? PayEquipCosts(pUser, cfg.costs) : pUser->UseMultiCost(cfg.costs)))
 		{
-			pUser->AddMaterial(cfg.tar.type, ad.typeId);
-			if (fcfg->quality >= 5 && ad.typeId != 617)
-			{
-				char buf[128];
-				snprintf(buf, sizeof(buf), LANGUAGE_ZQX_0233, pUser->GetName(), mgr.GetFaBaoColorName(ad.typeId).c_str());
-				SysInfoToAllUser(buf);
-			}
+			if (!AddFaBao(pUser, ad.typeId)) { msg << PRO_ERROR << "法宝合成失败"; return; }
 			ad.num++;
 		}
 		if (ad.num > 0)
 		{
 			awards.push_back(ad);
-			sCMissionManager.UpdateQuestState(pUser, EMQCT_34, ad.num, fcfg->quality);
+			if (tx) { if (!tx->Queue("fabao_compose", EMQCT_34, ad.num, fcfg->quality)) { msg << PRO_ERROR << "法宝事件保存失败，请重试"; return; } }
+			else sCMissionManager.UpdateQuestState(pUser, EMQCT_34, ad.num, fcfg->quality);
+		}
+	}
+	if (tx && !tx->Commit("fabao_compose_batch", 0, 0, 0)) { msg << PRO_ERROR << "法宝合成保存失败，请重试"; return; }
+	for (const auto& award : awards) {
+		FaBaoCfg* fcfg = mgr.GetFaBaoCfg(award.typeId);
+		if (fcfg && fcfg->quality >= 5 && award.typeId != 617) {
+			for (uint32 i = 0; i < award.num; ++i) {
+				char buf[128];
+				snprintf(buf, sizeof(buf), LANGUAGE_ZQX_0233, pUser->GetName(), mgr.GetFaBaoColorName(award.typeId).c_str());
+				SysInfoToAllUser(buf);
+			}
 		}
 	}
 	msg << PRO_SUCCESS;

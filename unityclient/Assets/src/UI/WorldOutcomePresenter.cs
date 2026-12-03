@@ -12,7 +12,6 @@ namespace ProjectX.UI
     // which is populated exclusively after a successful /320 response.
     public sealed class WorldOutcomePresenter : IDisposable
     {
-        private readonly UnityUiView sweepView;
         private readonly UnityUiView battleView;
         private readonly UnityUiView statisticsView;
         private readonly GameObject statisticsFrameTemplate;
@@ -22,7 +21,6 @@ namespace ProjectX.UI
         private readonly HeroStore heroes;
         private readonly List<Transform> chapterRewardCells = new List<Transform>();
         private WorldBattleReplayStore replay;
-        private readonly Action requestSweepAgain;
         private readonly Action requestContinue;
         private readonly Action requestReplay;
         private readonly Action showStatisticsUnavailable;
@@ -39,22 +37,19 @@ namespace ProjectX.UI
         private int renderedMoneyRewardCount;
         private int renderedItemRewardCount;
         private int renderedPetExperienceCount;
-        private int renderedSweepCount;
         private int renderedFriendlyStatisticsCount;
         private int renderedEnemyStatisticsCount;
         private bool returnBattleAfterStatistics;
-        private bool chainMode;
 
-        public WorldOutcomePresenter(UnityUiView worldView, UnityUiView sweepView, UnityUiView battleView,
+        public WorldOutcomePresenter(UnityUiView worldView, UnityUiView battleView,
             UnityUiView statisticsView, GameObject statisticsFrameTemplate,
             RewardStore rewards, IUiResourceProvider resources, PlayerStore player, HeroStore heroes,
             WorldBattleReplayStore replay,
-            Action requestSweepAgain, Action requestContinue,
+            Action requestContinue,
             Action requestReplay, Action showStatisticsUnavailable, Action showReviveUnavailable,
             Action<string> validationControl = null)
         {
             if (worldView == null) throw new ArgumentNullException(nameof(worldView));
-            this.sweepView = sweepView ?? throw new ArgumentNullException(nameof(sweepView));
             this.battleView = battleView ?? throw new ArgumentNullException(nameof(battleView));
             this.statisticsView = statisticsView ?? throw new ArgumentNullException(nameof(statisticsView));
             this.statisticsFrameTemplate = statisticsFrameTemplate
@@ -64,20 +59,15 @@ namespace ProjectX.UI
             this.player = player ?? throw new ArgumentNullException(nameof(player));
             this.heroes = heroes ?? throw new ArgumentNullException(nameof(heroes));
             this.replay = replay ?? throw new ArgumentNullException(nameof(replay));
-            this.requestSweepAgain = requestSweepAgain ?? throw new ArgumentNullException(nameof(requestSweepAgain));
             this.requestContinue = requestContinue ?? throw new ArgumentNullException(nameof(requestContinue));
             this.requestReplay = requestReplay ?? throw new ArgumentNullException(nameof(requestReplay));
             this.showStatisticsUnavailable = showStatisticsUnavailable ?? throw new ArgumentNullException(nameof(showStatisticsUnavailable));
             this.showReviveUnavailable = showReviveUnavailable ?? throw new ArgumentNullException(nameof(showReviveUnavailable));
             this.validationControl = validationControl;
 
-            Reparent(sweepView, worldView.GameObject.transform);
             Transform overlayParent = worldView.GameObject.transform.parent ?? worldView.GameObject.transform;
             Reparent(battleView, overlayParent);
             Reparent(statisticsView, overlayParent);
-            Bind(sweepView, "Layer/bg/Btn_close", () => { HideSweep(); Mark("WORLD-19-SWEEP-RESULT-CLOSE"); });
-            Bind(sweepView, "Layer/bg/Image/Button", () => { HideSweep(); Mark("WORLD-19-SWEEP-RESULT-CLOSE"); });
-            Bind(sweepView, "Layer/bg/Image/Button1", () => { SweepAgain(); Mark("WORLD-20-SWEEP-AGAIN"); });
             continueInteractionButton = Bind(battleView, "Layer/Panel", () => { Continue(); Mark("WORLD-21-BATTLE-RESULT-CONTINUE"); });
             replayInteractionButton = Bind(battleView, "Layer/Panel/victorypanel/Button_Replay", () => { Replay(); Mark("WORLD-22-BATTLE-RESULT-REPLAY"); });
             statisticsInteractionButton = Bind(battleView, "Layer/Panel/victorypanel/Button_tongji", () => { ShowStatistics(); Mark("WORLD-23-BATTLE-STATISTICS"); });
@@ -91,7 +81,6 @@ namespace ProjectX.UI
             replay = value ?? throw new ArgumentNullException(nameof(value));
         }
 
-        public bool IsSweepVisible => sweepView.GameObject.activeSelf;
         public bool IsBattleVisible => battleView.GameObject.activeSelf;
         public bool IsStatisticsVisible => statisticsView.GameObject.activeSelf;
         public int RenderedRewardCount => renderedRewardCount;
@@ -110,33 +99,10 @@ namespace ProjectX.UI
         public bool IsVictoryTitleEffectVisible => victoryTitleEffect?.IsEffectVisible == true;
         public bool IsVictoryTitleEffectPlaying => victoryTitleEffect?.IsPlaying == true;
 
-        // 龙崖副本模式（fuben_AB == 2）：隐藏结算层「回放」入口
-        public void SetChainMode(bool enabled)
-        {
-            chainMode = enabled;
-            if (replayInteractionButton != null) replayInteractionButton.gameObject.SetActive(!enabled);
-        }
-
-        public void ShowSweep(int sweepCount, IEnumerable<IEnumerable<RewardRecord>> groupedRewards)
-        {
-            returnBattleAfterStatistics = false;
-            HideBattle();
-            HideStatistics();
-            // The protocol still supplies per-fight buckets, but the product result
-            // surface is a single summary: merge equal rewards across all N sweeps.
-            _ = groupedRewards;
-            renderedSweepCount = Math.Max(0, sweepCount);
-            SetText(sweepView, "Layer/bg/Title/Title", "扫荡结算");
-            SetText(sweepView, "Layer/bg/Image/Button1/Text", $"扫荡{renderedSweepCount}次");
-            sweepView.GameObject.SetActive(true);
-            sweepView.GameObject.transform.SetAsLastSibling();
-            Render();
-        }
-
         public void ShowBattle(int stars, bool showStars = true)
         {
             returnBattleAfterStatistics = false;
-            HideSweep();
+            replayInteractionButton?.gameObject.SetActive(false);
             HideStatistics();
             SetActive(battleView, "Layer/Panel/victorypanel", true);
             SetActive(battleView, "Layer/Panel/firPanel", true);
@@ -168,12 +134,6 @@ namespace ProjectX.UI
         public void Dispose()
         {
             rewards.Changed -= Render;
-        }
-
-        private void SweepAgain()
-        {
-            HideSweep();
-            requestSweepAgain();
         }
 
         private void Continue()
@@ -407,7 +367,6 @@ namespace ProjectX.UI
         private void HideAll()
         {
             returnBattleAfterStatistics = false;
-            HideSweep();
             HideBattle();
             HideStatistics();
         }
@@ -434,7 +393,6 @@ namespace ProjectX.UI
             Canvas.ForceUpdateCanvases();
         }
 
-        private void HideSweep() => sweepView.GameObject.SetActive(false);
         private void HideBattle()
         {
             battleView.GameObject.SetActive(false);
@@ -444,30 +402,7 @@ namespace ProjectX.UI
         private void Render()
         {
             renderedRewardCount = AggregateRewards(rewards.Items).Count;
-            RenderSweepRewards();
             RenderBattleRewards();
-        }
-
-        private void RenderSweepRewards()
-        {
-            Transform host = Find(sweepView, "Layer/bg/ListView_2")?.transform;
-            if (host == null) return;
-            ClearRuntimeChildren(host, "RuntimeSweepReward_");
-            IReadOnlyList<RewardRecord> values = AggregateRewards(rewards.Items);
-            CreateBattleText(host, "RuntimeSweepReward_Header",
-                $"扫荡{renderedSweepCount}次收益汇总", new Vector2(0f, 128f),
-                new Vector2(560f, 36f), 24, new Color(0.58f, 0.31f, 0.14f, 1f),
-                TextAnchor.MiddleCenter);
-            for (int index = 0; index < values.Count && index < 8; index++)
-            {
-                RewardRecord reward = values[index];
-                int row = index / 2;
-                int column = index % 2;
-                CreateRewardEntry(host, "RuntimeSweepReward_" + index, reward,
-                    new Vector2(-260f + column * 280f, 72f - row * 72f),
-                    new Vector2(270f, 58f), 19,
-                    new Color(0.50f, 0.35f, 0.22f, 1f), string.Empty);
-            }
         }
 
         private static bool IsCocosMoneyReward(RewardRecord value)
@@ -720,8 +655,7 @@ namespace ProjectX.UI
 
         private Font FindRuntimeFont()
         {
-            return sweepView.GameObject.GetComponentInChildren<Text>(true)?.font
-                ?? battleView.GameObject.GetComponentInChildren<Text>(true)?.font;
+            return battleView.GameObject.GetComponentInChildren<Text>(true)?.font;
         }
 
         private static void ClearRuntimeChildren(Transform parent, string prefix)

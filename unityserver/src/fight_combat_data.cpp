@@ -884,7 +884,7 @@ void CFight::CombatSortTargets(uint8 source,uint16 skill,uint8* positions,uint8 
     });
 }
 
-uint16 CFight::CombatStrategySkill(uint8 pos,const HeroSkillRoleCfg& role)
+uint16 CFight::CombatStrategySkill(uint8 pos,const HeroSkillRoleCfg& role,bool permitTactic)
 {
     SFightMember* member=GetFightMember(pos);
     CSkillMgr& manager=SingletonCSkillMgr::instance();
@@ -944,6 +944,7 @@ uint16 CFight::CombatStrategySkill(uint8 pos,const HeroSkillRoleCfg& role)
     const CombatData::Strategy* choice=CombatData::Current().ChooseStrategy(member->combatStrategy,GetTeamRage(pos),GetTacticCost(pos,role),facts,
         [&](const std::string& candidate) {
             if(candidate=="normal") return true;
+            if(candidate=="tactic" && !permitTactic) return false;
             const uint16 skill=candidate=="tactic" ? role.tacticSkillId : role.regularSkillId;
             return member->CanUseSkill(skill) && (candidate=="regular_ready" || IsRoleSkillUseful(pos,skill));
         });

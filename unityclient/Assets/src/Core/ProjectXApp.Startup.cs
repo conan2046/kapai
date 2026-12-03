@@ -158,11 +158,7 @@ namespace ProjectX.Core
                 onGuildLeave = services.Lua.GetFunction("OnGuildLeave");
                 onWorldClicked = services.Lua.GetFunction("OnWorldClicked");
                 onWorldRequestChapter = services.Lua.GetFunction("OnWorldRequestChapter");
-                onWorldRequestStage = services.Lua.GetFunction("OnWorldRequestStage");
-                onWorldOpenPreferredStage = services.Lua.GetFunction("OnWorldOpenPreferredStage");
                 onWorldChallenge = services.Lua.GetFunction("OnWorldChallenge");
-                onWorldSweep = services.Lua.GetFunction("OnWorldSweep");
-                onWorldReset = services.Lua.GetFunction("OnWorldReset");
                 onWorldClaimBox = services.Lua.GetFunction("OnWorldClaimBox");
                 onWorldAchievementRequest = services.Lua.GetFunction("OnWorldAchievementRequest");
                 onWorldAchievementClaim = services.Lua.GetFunction("OnWorldAchievementClaim");
@@ -243,6 +239,7 @@ namespace ProjectX.Core
         private void OnDestroy()
         {
             applicationDestroyed = true;
+            DisposeUiVisits();
             Application.wantsToQuit -= WaitForSinglePlayerShutdownBeforeQuit;
             InvalidateConnectionOperations();
             if (services != null)
@@ -383,11 +380,7 @@ namespace ProjectX.Core
             onGuildLeave?.Dispose();
             onWorldClicked?.Dispose();
             onWorldRequestChapter?.Dispose();
-            onWorldRequestStage?.Dispose();
-            onWorldOpenPreferredStage?.Dispose();
             onWorldChallenge?.Dispose();
-            onWorldSweep?.Dispose();
-            onWorldReset?.Dispose();
             onWorldClaimBox?.Dispose();
             onWorldAchievementRequest?.Dispose();
             onWorldAchievementClaim?.Dispose();
@@ -617,6 +610,7 @@ namespace ProjectX.Core
         {
             localServerSupervisor?.Tick();
             services?.Tick();
+            TickUiVisits();
             TickStory();
             TickCultivationPresentation();
             loadingPresenter?.Tick();

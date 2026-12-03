@@ -138,41 +138,6 @@ namespace ProjectX.UI
             ["fuben/DadituuiLayer|Layer/Popup/ListView/Button_1"] = 1136875318,
             ["fuben/DadituuiLayer|Layer/Title/CloseBtn"] = -840168145,
             ["fuben/DadituuiLayer|Layer/Title/bg"] = -1583137771,
-            ["fuben/guanqiaxiangxiLayer|Layer/IconBg1"] = 1323050166,
-            ["fuben/guanqiaxiangxiLayer|Layer/IconColor"] = -1401303029,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Black"] = -1963807421,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Close"] = -941193717,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_1/Buzhen"] = -2015587317,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_1/Buzhen/Image"] = 286618281,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_1/Buzhen/Text"] = 1358373585,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_1/Desc/Desc_0"] = -439237067,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_1/Duizhan"] = 73483288,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_1/Tili"] = 505132930,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_1/Tili/Value"] = -348108507,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon1"] = -1706300645,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon1/Icon"] = -1580978736,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon1/Num"] = 1837001615,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon2"] = -1717727755,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon2/Icon"] = 366461427,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon2/Num"] = 1291730613,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon3"] = -874418645,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon3/Icon"] = -1337649427,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon3/Num"] = -1631317968,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon4"] = 491302393,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon4/Icon"] = -2014737596,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_2/GoldIcon4/Num"] = -1876785253,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_3/ListView_1"] = 338906199,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_4/Button_1"] = -574115388,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_4/Button_2"] = -1043455033,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_4/Button_2/Text"] = 456854197,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_4/Button_3"] = 134732384,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_4/Button_3/Text"] = -796447904,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_4/TimesBg/AddBtn"] = 1042017020,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Descbg/Image_bg/Panel_4/TimesBg/Icon/Num"] = 474589004,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Panel_left/StarList/Star1/Star"] = 1212185048,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Panel_left/StarList/Star2/Star"] = 1787654964,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Panel_left/StarList/Star3/Star"] = -194981692,
-            ["fuben/guanqiaxiangxiLayer|Layer/Panel_1/Pane/Panel_left/TextPanel/Text_num"] = 1664729666,
         };
 
         public static GameObject Get(UnityUiView view, string path)
@@ -186,16 +151,11 @@ namespace ProjectX.UI
 
     public sealed class WorldPresenter : IDisposable
     {
-        private const string ListViewportPath = "Layer/Popup/ListView";
-        private const string ListTemplatePath = "Layer/Popup/ListView/Button_1";
-        private const string DetailRoot = "Layer/Panel_1/Pane/Descbg";
         private static readonly Dictionary<string, Sprite> RuntimeSprites = new Dictionary<string, Sprite>();
-        private readonly Dictionary<uint, Button> normalBoxButtons = new Dictionary<uint, Button>();
         private readonly Dictionary<string, Button> interactionButtons = new Dictionary<string, Button>();
         private readonly UnityUiView worldView;
         private readonly UnityUiView stageView;
         private readonly UnityUiView mapView;
-        private readonly UnityUiView detailView;
         private readonly WorldStore store;
         private readonly HeroStore heroes;
         private readonly FormationStore formation;
@@ -205,13 +165,9 @@ namespace ProjectX.UI
         private readonly ShopCatalog itemCatalog;
         private readonly EquipmentCatalog equipmentCatalog;
         private readonly Action<uint> requestChapter;
-        private readonly Action<uint> requestStage;
         private readonly Action challenge;
-        private readonly Action sweep;
-        private readonly Action<WorldStageRecord> requestReset;
-        private readonly Action<WorldStageRecord> showNormalBox;
         private readonly Action openFormation;
-        private readonly Action<bool> openHeroFormation;
+        private readonly Action openHeroFormation;
         private readonly Action openAchievement;
         private readonly Transform redDotTemplate;
         private readonly Action openYouLi;
@@ -226,7 +182,6 @@ namespace ProjectX.UI
         private readonly Action<bool> setChainAuto;
         // CheckBox_2「自动挑战下一章」
         private readonly Action<bool> setChainAutoNext;
-        private bool chainMode;
         // 「自动挑战」控制失败重试与 Boss 胜利后的本章循环；普通关胜利后始终顺序续战。
         // 「自动挑战下一章」只控制 Boss 胜利结算后的下一章切换。
         private bool chainAuto;
@@ -234,7 +189,6 @@ namespace ProjectX.UI
         private bool suppressChainAutoCallback;
         private Toggle chainAutoToggle;
         private bool chainAutoNext;
-        private readonly VirtualList<ListEntry> list;
         private readonly ScrollRect stageMapScroll;
         private readonly RectTransform stageMapContent;
         private UnityNativeWorldStagePlayerAnimation stagePlayerModel;
@@ -246,10 +200,6 @@ namespace ProjectX.UI
         private bool stageWalking;
         private Vector2 stageWalkFrom;
         private bool showChapters = true;
-        private bool showChapterRewards;
-        private uint pendingChapterRewards;
-        private bool showDetail;
-        private bool showDropdown;
         private int chapterPageStart;
         // 章节选择页当前页（0 基，每页 5 章）。原版 NormalFuBenUI 用 PageView 的
         // currentPageIndex 表达同一件事：进入副本时定位到「当前章节」所在页
@@ -263,13 +213,13 @@ namespace ProjectX.UI
         // 0 = 主角脚底贴视口底边，0.5 = 主角居中（默认），1 = 主角贴视口顶边。
         private const float StageCameraVerticalAnchor = 0.5f;
 
-        public WorldPresenter(UnityUiView worldView, UnityUiView stageView, UnityUiView mapView, UnityUiView detailView,
+        public WorldPresenter(UnityUiView worldView, UnityUiView stageView, UnityUiView mapView,
             WorldStore store, HeroStore heroes, FormationStore formation, PlayerStore player, IUiResourceProvider resources, CurrencyStore currencies,
             ShopCatalog itemCatalog,
             EquipmentCatalog equipmentCatalog,
-            Action<uint> requestChapter, Action<uint> requestStage, Action challenge, Action sweep,
-            Action<WorldStageRecord> requestReset, Action<WorldStarBoxRecord> showStarBox, Action<WorldStageRecord> showNormalBox,
-            Action openFormation, Action<bool> openHeroFormation, Action openAchievement, Action openYouLi, Action close,
+            Action<uint> requestChapter, Action challenge,
+            Action<WorldStarBoxRecord> showStarBox,
+            Action openFormation, Action openHeroFormation, Action openAchievement, Action openYouLi, Action close,
             Action<string> validationControl = null,
             // 龙崖副本模式（fuben_AB == 2）
             Action<bool> setChainAuto = null,
@@ -283,7 +233,6 @@ namespace ProjectX.UI
             this.redDotTemplate = redDotTemplate;
             this.stageView = stageView ?? throw new ArgumentNullException(nameof(stageView));
             this.mapView = mapView ?? throw new ArgumentNullException(nameof(mapView));
-            this.detailView = detailView ?? throw new ArgumentNullException(nameof(detailView));
             this.store = store ?? throw new ArgumentNullException(nameof(store));
             this.heroes = heroes ?? throw new ArgumentNullException(nameof(heroes));
             this.formation = formation ?? throw new ArgumentNullException(nameof(formation));
@@ -293,12 +242,8 @@ namespace ProjectX.UI
             this.itemCatalog = itemCatalog ?? throw new ArgumentNullException(nameof(itemCatalog));
             this.equipmentCatalog = equipmentCatalog ?? throw new ArgumentNullException(nameof(equipmentCatalog));
             this.requestChapter = requestChapter ?? throw new ArgumentNullException(nameof(requestChapter));
-            this.requestStage = requestStage ?? throw new ArgumentNullException(nameof(requestStage));
             this.challenge = challenge ?? throw new ArgumentNullException(nameof(challenge));
-            this.sweep = sweep ?? throw new ArgumentNullException(nameof(sweep));
-            this.requestReset = requestReset ?? throw new ArgumentNullException(nameof(requestReset));
             this.showStarBox = showStarBox ?? throw new ArgumentNullException(nameof(showStarBox));
-            this.showNormalBox = showNormalBox ?? throw new ArgumentNullException(nameof(showNormalBox));
             this.openFormation = openFormation ?? throw new ArgumentNullException(nameof(openFormation));
             this.openHeroFormation = openHeroFormation ?? throw new ArgumentNullException(nameof(openHeroFormation));
             this.openAchievement = openAchievement ?? throw new ArgumentNullException(nameof(openAchievement));
@@ -327,37 +272,9 @@ namespace ProjectX.UI
                 Image barBackground = barTransform.GetComponent<Image>();
                 if (barBackground != null) barBackground.raycastTarget = false;
             }
-            ReparentOverlay(detailView, stageView.GameObject.transform, false);
-            ConfigureDetailMask();
             (stageMapScroll, stageMapContent) = CreateStageMapScroll();
             chapterDropdown = Require(mapView, "Layer/Popup");
             chapterDropdown.SetActive(false);
-            GameObject viewport = Require(mapView, ListViewportPath);
-            RectTransform viewportRect = viewport.GetComponent<RectTransform>();
-            if (viewportRect != null)
-            {
-                viewportRect.anchorMin = Vector2.zero;
-                viewportRect.anchorMax = Vector2.one;
-                viewportRect.offsetMin = new Vector2(25f, 40f);
-                viewportRect.offsetMax = new Vector2(-25f, -40f);
-            }
-            list = new VirtualList<ListEntry>(viewport, Require(mapView, ListTemplatePath), 76f, BindRow);
-            // 旧根节点动画会将下拉面板移出屏幕并清零尺寸。
-            // 将原有图形挂在标题下，避开旧动画对该面板的绑定。
-            RectTransform popupRect = chapterDropdown.GetComponent<RectTransform>();
-            popupRect.SetParent(Require(mapView, "Layer/Panel_zuoshang").transform, false);
-            popupRect.anchorMin = popupRect.anchorMax = Vector2.zero;
-            popupRect.pivot = new Vector2(0f, 1f);
-            popupRect.anchoredPosition = new Vector2(0f, -2f);
-            popupRect.sizeDelta = new Vector2(430f, 450f);
-
-            Bind(mapView, "Layer/Panel_zuoshang/Button_xiala", () =>
-            {
-                if (chainMode || chainStageActive || store.Chapters.Count == 0) return;
-                showDropdown = !showDropdown;
-                Render();
-                Mark("WORLD-04-CHAPTER-DROPDOWN");
-            });
             Bind(worldView, "ChapterNavigation/CloseBtn", () =>
             {
                 leaveCurrentChapter?.Invoke();
@@ -387,7 +304,6 @@ namespace ProjectX.UI
             {
                 int slot = index - 1;
                 Bind(worldView, $"Layer/chapterPage/btn_{index}", () => { OpenChapterSlot(slot); Mark("WORLD-06-CHAPTER-NODE"); });
-                Bind(worldView, $"Layer/chapterPage/btn_{index}/boxBg", () => OpenChapterRewardSlot(slot));
                 Bind(worldView, $"Layer/chapterPage/btn_{index}/HeadBg", () => OpenChapterSlot(slot));
             }
             for (int index = 1; index <= 3; index++)
@@ -396,14 +312,8 @@ namespace ProjectX.UI
                 Bind(mapView, $"Layer/Panel_1/Box{index}/Button", () => ClaimBoxSlot(slot));
                 Bind(mapView, $"Layer/Panel_1/Box{index}/Button1", () => ClaimBoxSlot(slot));
             }
-            Bind(detailView, $"{DetailRoot}/Close", () => { CloseDetail(); Mark("WORLD-13-STAGE-DETAIL-CLOSE"); });
-            Bind(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_2", () => { challenge(); Mark("WORLD-14-CHALLENGE"); });
-            Bind(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_1", () => { challenge(); Mark("WORLD-14-CHALLENGE"); });
-            Bind(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_3", () => { sweep(); Mark("WORLD-15-SWEEP"); });
-            Bind(detailView, $"{DetailRoot}/Image_bg/Panel_4/TimesBg/AddBtn", () => { requestReset(store.SelectedStage); Mark("WORLD-16-RESET-ATTEMPTS"); });
-            Bind(detailView, $"{DetailRoot}/Image_bg/Panel_1/Buzhen", () => { openHeroFormation(true); Mark("WORLD-18-PRECHALLENGE-FORMATION"); });
             Bind(mapView, "Layer/Panel_1/duiwu", () => { openFormation(); Mark("WORLD-32-STAGE-FORMATION"); }, false, true);
-            Bind(mapView, "Layer/Panel_1/btn_zhenrong", () => { openHeroFormation(false); Mark("WORLD-33-STAGE-LINEUP"); }, false, true);
+            Bind(mapView, "Layer/Panel_1/btn_zhenrong", () => { openHeroFormation(); Mark("WORLD-33-STAGE-LINEUP"); }, false, true);
             // The formation hit surface overlaps the left star chest. Keep the chest later in
             // sibling order so its visible button receives EventSystem hits in the shared area.
             GameObject formationControl = Find(mapView, "Layer/Panel_1/duiwu");
@@ -413,12 +323,6 @@ namespace ProjectX.UI
                 formationControl.transform.SetSiblingIndex(firstStarBox.transform.GetSiblingIndex());
             Bind(mapView, "Layer/Panel_youxia/Button_zhuxianchengjiu", () => { openAchievement(); Mark("WORLD-25-MAIN-ACHIEVEMENT"); }, false, true);
             Bind(mapView, "Layer/Panel_youxia/Button_youlisanjie", () => { openYouLi(); Mark("WORLD-34-YOULI-ENTRY"); }, false, true);
-            SetButtonLabel(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_2", "挑战");
-            SetButtonLabel(detailView, $"{DetailRoot}/Image_bg/Panel_1/Buzhen", "布 阵");
-            SetActive(detailView, $"{DetailRoot}/Image_bg/Panel_1/Duizhan", false);
-            SetActive(detailView, $"{DetailRoot}/Image_bg/Panel_1/Buzhen/Image", true);
-            SetActive(detailView, "Layer/IconColor", false);
-            SetActive(detailView, "Layer/IconBg1", false);
             SetActive(mapView, "Layer/Panel_youxia/Button_zhuxianchengjiu", true);
             SetActive(mapView, "Layer/Panel_youxia/Button_fengshenshilian", false);
             SetActive(mapView, "Layer/Panel_youxia/Button_youlisanjie", true);
@@ -429,7 +333,6 @@ namespace ProjectX.UI
             Image titleBackground = Find(mapView, "Layer/Title/bg")?.GetComponent<Image>();
             if (titleBackground != null) titleBackground.raycastTarget = false;
 
-            // 默认按类型 1 姿态全开；Lua 下发 fuben_AB 后由 SetChainMode 收敛为对应口径
             ApplyChainEntryVisibility();
 
             store.Changed += Render;
@@ -439,14 +342,10 @@ namespace ProjectX.UI
             Render();
         }
 
-        public int RenderedCount => list.Count;
+        public int RenderedCount => showChapters ? store.Chapters.Count : store.Stages.Count;
         public int RenderedRewardCount { get; private set; }
-        public bool DetailVisible => showDetail && store.SelectedStage != null;
         public bool ChapterListVisible => showChapters;
         public bool IsCurrentChapterView => !showChapters;
-
-        public Button FindNormalBoxButton(uint stageId) =>
-            normalBoxButtons.TryGetValue(stageId, out Button button) ? button : null;
 
         public Button FindInteractionButton(string path) =>
             interactionButtons.TryGetValue(path, out Button button) ? button : null;
@@ -455,10 +354,6 @@ namespace ProjectX.UI
         // 为 0 时退回原版口径：定位到「进度章节」所在页。
         public void ShowWorld(uint preferredChapterId = 0)
         {
-            showChapterRewards = false;
-            pendingChapterRewards = 0;
-            showDetail = false;
-            showDropdown = false;
             // 回到章节选择页：任何残留的走位锁定都要释放
             stageWalking = false;
             // /320 op=1 → 章节选择页（chapterPage），选章节后进入大底图
@@ -484,8 +379,6 @@ namespace ProjectX.UI
         // 自动挑战下一章：op=2 关卡列表就绪后由 ProjectXApp 调用，切到布点连战态
         public void BeginChainStage()
         {
-            showChapterRewards = false;
-            pendingChapterRewards = 0;
             chainStageActive = true;
             // 连战要用到布点层做走位，而布点层在章节列表态是收起的 → 这里离开章节页
             showChapters = false;
@@ -494,9 +387,6 @@ namespace ProjectX.UI
 
         public void ShowStages()
         {
-            showChapterRewards = false;
-            showDetail = false;
-            showDropdown = false;
             showChapters = false;
             Render();
         }
@@ -506,35 +396,7 @@ namespace ProjectX.UI
         // chapterPage 图标与翻页键藏掉的问题。
         public void ShowChapterPage()
         {
-            showChapterRewards = false;
-            pendingChapterRewards = 0;
-            showDetail = false;
-            showDropdown = false;
             showChapters = true;
-            Render();
-        }
-
-        public void ShowSelectedStage()
-        {
-            showChapters = false;
-            // 龙崖模式（C13）：绕过关卡详情面板，点关卡不再弹详情
-            showDetail = !chainMode && store.SelectedStage != null;
-            showDropdown = false;
-            Render();
-        }
-
-        // 龙崖副本模式：fuben_AB == 2
-        public void SetChainMode(bool enabled)
-        {
-            chainMode = enabled;
-            if (enabled)
-            {
-                pendingChapterRewards = 0;
-                showChapterRewards = false;
-            }
-            if (!enabled) chainStageActive = false;
-            SetActive(mapView, "bg", enabled);
-            ApplyChainEntryVisibility();
             Render();
         }
 
@@ -557,7 +419,7 @@ namespace ProjectX.UI
             if (Find(mapView, "bg/Button_1") != null)
             {
                 Bind(mapView, "bg/Button_1", () => { chainStageActive = true; showChapters = false; Render(); challenge(); Mark("WORLD-14-CHALLENGE"); });
-                SetButtonLabel(mapView, "bg/Button_1", "挑战");
+                SetButtonLabel(mapView, "bg/Button_1", "出征");
             }
             GameObject autoNode = Find(mapView, "bg/CheckBox_1");
             if (autoNode != null)
@@ -591,53 +453,39 @@ namespace ProjectX.UI
             }
         }
 
-        // 类型 1：全显；类型 2（chainMode）：Panel_1 只留 队伍(duiwu)/阵容(btn_zhenrong)，
-        // Panel_youxia / 章节下拉按钮 / Popup 隐藏；Panel_zuoshang 保留章节标题。
-        // C13：详情面板「扫荡 / 重置」类型 2 继续隐藏。
-        // bg/Panel_2/ListView_1 = 类型 1/2 共用的奖励条，两种模式都显示。
         private void ApplyChainEntryVisibility()
         {
-            bool normal = !chainMode && store.StarBoxes.Count > 0;
-            SetActive(mapView, "Layer/Panel_1/Box1", normal);
-            SetActive(mapView, "Layer/Panel_1/Box2", normal);
+            SetActive(mapView, "Layer/Panel_1/Box1", false);
+            SetActive(mapView, "Layer/Panel_1/Box2", false);
             // Chain rewards are previewed in the bottom bar and granted by the boss result.
-            SetActive(mapView, "Layer/Panel_1/Box3", normal);
-            SetActive(mapView, "Layer/Panel_1/xing_0", normal);
-            SetActive(mapView, "Layer/Panel_1/xingshu", normal);
-            SetActive(mapView, "Layer/Panel_1/xing", normal);
-            SetActive(mapView, "Layer/Panel_1/slider_bg", normal);
-            SetActive(mapView, "Layer/Panel_1/jindutiao", normal);
-            SetActive(mapView, "Layer/Panel_1/Button_paihangbang", normal);
-            SetActive(mapView, "Layer/Panel_youxia", normal);
+            SetActive(mapView, "Layer/Panel_1/Box3", false);
+            SetActive(mapView, "Layer/Panel_1/xing_0", false);
+            SetActive(mapView, "Layer/Panel_1/xingshu", false);
+            SetActive(mapView, "Layer/Panel_1/xing", false);
+            SetActive(mapView, "Layer/Panel_1/slider_bg", false);
+            SetActive(mapView, "Layer/Panel_1/jindutiao", false);
+            SetActive(mapView, "Layer/Panel_1/Button_paihangbang", false);
+            SetActive(mapView, "Layer/Panel_youxia", false);
             SetActive(mapView, "Layer/Panel_zuoshang", true);
-            SetActive(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_3", normal);
-            SetActive(detailView, $"{DetailRoot}/Image_bg/Panel_4/TimesBg/AddBtn", normal);
         }
 
         public void Render()
         {
-            // 布点层（kapaiguaiwuLayer）：类型 1 常显；类型 2 仅在连战进行中显示
-            stageView.GameObject.SetActive(!showChapters && (!chainMode || chainStageActive || showChapterRewards));
+            // 出征时展示行进地图，区域选择与奖励预览共用章节页。
+            stageView.GameObject.SetActive(!showChapters && chainStageActive);
             // chapterPage 常驻显示（prefab 默认关闭，这里恒定激活）：自带全屏章节底图 +
             // 章节按钮，大底图/连战态由上层（kapaiguaiwu / Dadituui）覆盖
             SetActive(worldView, "chapterPage", true);
-            SetActive(worldView, "ChapterNavigation", showChapters && !showDetail);
-            mapView.GameObject.SetActive(!showDetail);
+            SetActive(worldView, "ChapterNavigation", showChapters);
+            worldView.GameObject.GetComponent<UiVisitMarker>()?.SetShown(ShowingChapterSelection);
+            mapView.SetVisible(true);
             ApplyChainEntryVisibility();
-            SetActive(mapView, "bg", chainMode && !showChapterRewards);
-            detailView.GameObject.SetActive(DetailVisible);
+            SetActive(mapView, "bg", true);
             RefreshInteractionButtons();
             // Panel_1（宝箱/星星/排行/队伍/阵容）默认打开：类型 2 由 ApplyChainEntryVisibility
             // 只收起其子节点（Box/星星/排行），根节点常开
             SetActive(mapView, "Layer/Panel_1", true);
-            bool chapterDropdownAvailable = !chainMode && !chainStageActive && store.Chapters.Count > 0;
-            SetActive(mapView, "Layer/Panel_zuoshang/Button_xiala", chapterDropdownAvailable);
-            if (!chapterDropdownAvailable) showDropdown = false;
-            chapterDropdown.SetActive(!showDetail && showDropdown);
-            IReadOnlyList<ListEntry> entries = (showChapters || showDropdown)
-                ? store.Chapters.Select(ListEntry.ForChapter).ToArray()
-                : store.Stages.Select(ListEntry.ForStage).ToArray();
-            list.SetItems(entries);
+            SetActive(mapView, "Layer/Panel_zuoshang/Button_xiala", false);
             RenderWorldChapters();
             RenderStageMap();
             RenderStarBoxes();
@@ -647,7 +495,7 @@ namespace ProjectX.UI
                 && WorldVisualCatalog.TryGetChapter(store.SelectedChapterId, out WorldChapterVisualDefinition selectedVisual))
                 chapterName = selectedVisual.Name;
             SetText(mapView, "Layer/Panel_zuoshang/Image_bg2/guanqia",
-                showChapters && !chainMode ? "章节列表" : string.IsNullOrEmpty(chapterName) ? "关卡"
+                string.IsNullOrEmpty(chapterName) ? "关卡"
                     : $"{store.SelectedChapterId % 1000} {chapterName}");
             Text chapterTitle = Find(mapView, "Layer/Panel_zuoshang/Image_bg2/guanqia")?.GetComponent<Text>();
             if (chapterTitle != null)
@@ -657,7 +505,6 @@ namespace ProjectX.UI
                 if (titleRect != null) titleRect.sizeDelta = new Vector2(260f, titleRect.sizeDelta.y);
             }
             RenderCurrencies();
-            RenderDetail(store.SelectedStage);
         }
 
         public void Dispose()
@@ -666,26 +513,12 @@ namespace ProjectX.UI
             heroes.Changed -= Render;
             formation.Changed -= Render;
             currencies.Changed -= Render;
-            normalBoxButtons.Clear();
             interactionButtons.Clear();
-            list.Dispose();
         }
 
         private void ShowChapterList()
         {
-            showChapterRewards = false;
-            pendingChapterRewards = 0;
-            showDetail = false;
             showChapters = true;
-            showDropdown = false;
-            Render();
-        }
-
-        private void CloseDetail()
-        {
-            showDetail = false;
-            showChapters = false;
-            showDropdown = false;
             Render();
         }
 
@@ -698,6 +531,7 @@ namespace ProjectX.UI
         // 是否正停在章节选择页（showChapters）。供 ProjectXApp 在打开阵容等覆盖
         // 界面前快照，关闭覆盖界面后按原状态还原。
         public bool ShowingChapters => showChapters;
+        public bool ShowingChapterSelection => showChapters;
 
         // 当前页第一格在 Chapters 里的下标。
         public int ChapterPageStart => chapterPageStart;
@@ -723,7 +557,6 @@ namespace ProjectX.UI
 
         private void OpenChapterSlot(int slot)
         {
-            pendingChapterRewards = 0;
             int chapterIndex = chapterPageStart + slot;
             if (chapterIndex < 0 || chapterIndex >= store.Chapters.Count) return;
             WorldChapterRecord chapter = store.Chapters[chapterIndex];
@@ -746,41 +579,10 @@ namespace ProjectX.UI
             return true;
         }
 
-        private void OpenChapterRewardSlot(int slot)
-        {
-            if (chainMode) return;
-            int chapterIndex = chapterPageStart + slot;
-            if (chapterIndex < 0 || chapterIndex >= store.Chapters.Count) return;
-            WorldChapterRecord chapter = store.Chapters[chapterIndex];
-            if (!CanSelectChapter(chapter)) return;
-            if (chapter.ClaimedBoxes == 0) return;
-            pendingChapterRewards = chapter.Id;
-            requestChapter(chapter.Id);
-        }
-
-        public bool TryShowChapterRewards()
-        {
-            if (pendingChapterRewards == 0 || pendingChapterRewards != store.SelectedChapterId) return false;
-            pendingChapterRewards = 0;
-            showChapterRewards = true;
-            showDetail = false;
-            showDropdown = false;
-            showChapters = false;
-            Render();
-            return true;
-        }
-
         private void ClaimBoxSlot(int slot)
         {
-            if (chainMode)
-            {
-                if (slot == 2 && store.BossRewardId > 0)
-                    showStarBox?.Invoke(new WorldStarBoxRecord { RewardId = store.BossRewardId });
-                return;
-            }
-            WorldStarBoxRecord box = slot >= 0 && slot < store.StarBoxes.Count ? store.StarBoxes[slot] : null;
-            if (box == null) return;
-            showStarBox?.Invoke(box);
+            if (slot == 2 && store.BossRewardId > 0)
+                showStarBox?.Invoke(new WorldStarBoxRecord { RewardId = store.BossRewardId });
             Mark("WORLD-12-STAR-BOX");
         }
 
@@ -838,8 +640,8 @@ namespace ProjectX.UI
                 SetText(worldView, root + "/Text_xing", $"{chapter.OwnedStars}/{chapter.MaximumStars}");
                 SetText(worldView, root + "/suo/lock", string.Empty);
                 SetActive(worldView, root + "/Label", unlocked);
-                SetActive(worldView, root + "/Text_xing", !chainMode && unlocked);
-                if (chainMode) SetActive(worldView, root + "/Label/Image_bg", false);
+                SetActive(worldView, root + "/Text_xing", false);
+                SetActive(worldView, root + "/Label/Image_bg", false);
                 SetActive(worldView, root + "/suo", !unlocked);
                 SetActive(worldView, root + "/HeadBg", selected);
                 Image portrait = Find(worldView, root + "/HeadBg/Icon")?.GetComponent<Image>();
@@ -849,12 +651,10 @@ namespace ProjectX.UI
                     portrait.enabled = portrait.sprite != null;
                     portrait.preserveAspect = true;
                 }
-                SetActive(worldView, root + "/Finish", !chainMode && unlocked && !current
-                    && chapter.OwnedStars < chapter.MaximumStars);
-                SetActive(worldView, root + "/perfect", !chainMode && unlocked && chapter.MaximumStars > 0
-                    && chapter.OwnedStars >= chapter.MaximumStars);
-                SetActive(worldView, root + "/boxBg", !chainMode && chapter.ClaimedBoxes > 0);
-                SetActive(worldView, root + "/boxBg/Prompt", !chainMode && chapter.ClaimedBoxes > 0);
+                SetActive(worldView, root + "/Finish", false);
+                SetActive(worldView, root + "/perfect", false);
+                SetActive(worldView, root + "/boxBg", false);
+                SetActive(worldView, root + "/boxBg/Prompt", false);
             }
 
             SetActive(worldView, "Image_qipao_L", false);
@@ -976,257 +776,8 @@ namespace ProjectX.UI
 
         private void RenderStarBoxes()
         {
-            if (chainMode)
-            {
-                // Reuse only the final authored box. This previews the package;
-                // the authoritative boss result opens it on every successful run.
-                SetActive(mapView, "Layer/Panel_1/Box3/Button", false);
-                SetActive(mapView, "Layer/Panel_1/Box3/Button1", store.BossRewardId > 0);
-                SetActive(mapView, "Layer/Panel_1/Box3/Button1/Image_1", false);
-                SetActive(mapView, "Layer/Panel_1/Box3/effect_tuitu_1", false);
-                return;
-            }
-            WorldChapterRecord selectedChapter = store.Chapters.FirstOrDefault(
-                value => value.Id == store.SelectedChapterId);
-            if (selectedChapter != null)
-            {
-                SetText(mapView, "Layer/Panel_1/xingshu",
-                    $"{selectedChapter.OwnedStars}/{selectedChapter.MaximumStars}");
-                Image progress = Find(mapView, "Layer/Panel_1/jindutiao")?.GetComponent<Image>();
-                if (progress != null)
-                {
-                    progress.type = Image.Type.Filled;
-                    progress.fillMethod = Image.FillMethod.Horizontal;
-                    progress.fillOrigin = 0;
-                    progress.fillClockwise = true;
-                    progress.fillAmount = selectedChapter.MaximumStars == 0 ? 0f
-                        : Mathf.Clamp01((float)selectedChapter.OwnedStars / selectedChapter.MaximumStars);
-                }
-            }
-            for (int index = 0; index < 3; index++)
-            {
-                WorldStarBoxRecord box = index < store.StarBoxes.Count ? store.StarBoxes[index] : null;
-                bool open = box != null && box.State >= 2;
-                bool claimable = box != null && store.CanClaimBox(store.SelectedChapterId, box.RewardId);
-                SetActive(mapView, $"Layer/Panel_1/Box{index + 1}/Button", open);
-                SetActive(mapView, $"Layer/Panel_1/Box{index + 1}/Button1", !open && box != null);
-                SetActive(mapView, $"Layer/Panel_1/Box{index + 1}/Button1/Image_1", claimable);
-                SetActive(mapView, $"Layer/Panel_1/Box{index + 1}/effect_tuitu_1", claimable);
-            }
-        }
-
-        private void BindRow(RectTransform row, ListEntry entry, int index)
-        {
-            if (entry.IsChapter)
-            {
-                Image background = row.GetComponent<Image>();
-                if (background != null) background.type = Image.Type.Sliced;
-            }
-            SetNamedText(row, "zhangjie", entry.Title);
-            SetNamedText(row, "xing_num", entry.Subtitle);
-            Button button = row.GetComponent<Button>() ?? row.gameObject.AddComponent<Button>();
-            button.targetGraphic = row.GetComponent<Graphic>() ?? row.GetComponentInChildren<Graphic>(true);
-            button.interactable = entry.Enabled;
-            button.onClick.RemoveAllListeners();
-            button.onClick.AddListener(() =>
-            {
-                if (entry.IsChapter)
-                {
-                    WorldChapterRecord chapter = store.Chapters.FirstOrDefault(value => value.Id == entry.Id);
-                    if (chapter == null || !CanSelectChapter(chapter)) return;
-                    showChapterRewards = false;
-                    pendingChapterRewards = 0;
-                    showChapters = chainMode;
-                    if (chainMode) chapterPageIndex = ChapterPageIndexFor(entry.Id);
-                    showDetail = false;
-                    showDropdown = false;
-                    requestChapter(entry.Id);
-                    Render();
-                    Mark("WORLD-05-CHAPTER-QUICK-ROW");
-                }
-                else
-                {
-                    requestStage(entry.Id);
-                    showDetail = true;
-                    Render();
-                    Mark("WORLD-10-STAGE-NODE");
-                }
-            });
-        }
-
-        private void RenderDetail(WorldStageRecord stage)
-        {
-            if (stage == null) return;
-            string stageTitle = WorldVisualCatalog.TryGetStage(stage.Id, out WorldStageVisualDefinition visual)
-                && !string.IsNullOrWhiteSpace(visual.Name) ? visual.Name : stage.Name;
-            SetText(detailView, "Layer/Panel_1/Pane/Panel_left/TextPanel/Text_num", stageTitle);
-            for (int index = 1; index <= 3; index++)
-                SetActive(detailView, $"Layer/Panel_1/Pane/Panel_left/StarList/Star{index}/Star", stage.Stars >= index);
-            int maxAttempts = visual?.MaxAttempts > 0 ? visual.MaxAttempts : stage.RemainingAttempts;
-            SetText(detailView, $"{DetailRoot}/Image_bg/Panel_4/TimesBg/Icon/Num",
-                $"{stage.RemainingAttempts}/{maxAttempts}");
-            SetActive(detailView, $"{DetailRoot}/Image_bg/Panel_1/Tili", true);
-            SetText(detailView, $"{DetailRoot}/Image_bg/Panel_1/Tili/Value", stage.SpiritCost.ToString());
-            SetText(detailView, $"{DetailRoot}/Image_bg/Panel_1/Desc/Desc_0", FormationSummary());
-            GameObject challengeButton = Require(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_2");
-            Button challengeComponent = challengeButton.GetComponent<Button>();
-            if (challengeComponent != null) challengeComponent.interactable = stage.IsUnlocked && stage.RemainingAttempts > 0;
-            SetActive(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_1", false);
-            SetActive(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_3", stage.IsUnlocked && stage.Stars > 0);
-            int sweepCount = Math.Min(5, (int)stage.RemainingAttempts);
-            SetButtonLabel(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_3", $"扫荡{sweepCount}次");
-            Button sweepButton = Find(detailView, $"{DetailRoot}/Image_bg/Panel_4/Button_3")?.GetComponent<Button>();
-            if (sweepButton != null) sweepButton.interactable = stage.RemainingAttempts > 0;
-            Button resetButton = Find(detailView, $"{DetailRoot}/Image_bg/Panel_4/TimesBg/AddBtn")?.GetComponent<Button>();
-            if (resetButton != null) resetButton.interactable = stage.RemainingAttempts == 0 && stage.RemainingResets > 0;
-
-            BuildStagePreviewRewards(stage, out RewardRecord[] currencyRewards, out RewardRecord[] itemRewards);
-            RenderedRewardCount = currencyRewards.Length + itemRewards.Length;
-            for (int index = 0; index < 4; index++)
-            {
-                string root = $"{DetailRoot}/Image_bg/Panel_2/GoldIcon{index + 1}";
-                bool active = index < currencyRewards.Length;
-                SetActive(detailView, root, active);
-                if (!active) continue;
-                RewardRecord reward = currencyRewards[index];
-                SetText(detailView, root + "/Num", reward.Amount.ToString());
-                Image icon = Find(detailView, root + "/Icon")?.GetComponent<Image>();
-                if (icon != null)
-                {
-                    Sprite sprite = reward.Picture > 0 ? resources.LoadItemIcon(reward.Picture) : null;
-                    icon.sprite = sprite;
-                    icon.enabled = sprite != null;
-                    icon.preserveAspect = true;
-                }
-            }
-            RenderStageDrops(itemRewards);
-        }
-
-        private void BuildStagePreviewRewards(WorldStageRecord stage, out RewardRecord[] currencyRewards,
-            out RewardRecord[] itemRewards)
-        {
-            if (!WorldVisualCatalog.TryGetStage(stage.Id, out WorldStageVisualDefinition visual)
-                || visual.ShowRewards.Length == 0)
-            {
-                currencyRewards = stage.CurrencyRewards.Take(4).ToArray();
-                itemRewards = stage.ItemRewards.Take(4).ToArray();
-                return;
-            }
-
-            var currenciesFromConfig = new List<RewardRecord>();
-            var itemsFromConfig = new List<RewardRecord>();
-            foreach (WorldConfiguredReward configured in visual.ShowRewards)
-            {
-                uint amount = checked((uint)Math.Max(0, configured.Amount));
-                if (configured.Type == 60052 && amount == 0)
-                {
-                    amount = checked((uint)(Math.Max(1, visual.Hope) * Math.Max(1, CurrentPlayerLevel()) * 2));
-                }
-                RewardRecord reward;
-                if (configured.Type == 60005)
-                {
-                    EquipmentDefinition equipment = equipmentCatalog.GetEquipment(configured.Id);
-                    reward = new RewardRecord(configured.Type, checked((uint)Math.Max(0, configured.Id)), amount,
-                        equipment.Name, 0, equipment.Quality);
-                }
-                else reward = itemCatalog.DescribeReward(configured.Type, configured.Id, amount);
-                if (IsCocosSpecialItem(configured.Type)) currenciesFromConfig.Add(reward);
-                else itemsFromConfig.Add(reward);
-            }
-            currencyRewards = currenciesFromConfig
-                .OrderBy(value => CurrencyPreviewOrder(value.Type)).Take(4).ToArray();
-            itemRewards = itemsFromConfig.Take(4).ToArray();
-        }
-
-        private int CurrentPlayerLevel()
-        {
-            return Math.Max(1, (int)player.Level);
-        }
-
-        private static bool IsCocosSpecialItem(int type)
-        {
-            switch (type)
-            {
-                case 60000: case 60001: case 60003: case 60006: case 60007: case 60008:
-                case 60009: case 60010: case 60011: case 60014: case 60015: case 60021:
-                case 60025: case 60026: case 60027: case 60029: case 60030: case 60050:
-                case 60051: case 60052: case 60053:
-                    return true;
-                default:
-                    return false;
-            }
-        }
-
-        private static int CurrencyPreviewOrder(int type)
-        {
-            if (type == 60052) return 0;
-            if (type == 60000) return 1;
-            if (type == 60006) return 2;
-            return 3;
-        }
-
-        private void RenderStageDrops(IReadOnlyList<RewardRecord> values)
-        {
-            Transform host = Find(detailView, $"{DetailRoot}/Image_bg/Panel_3/ListView_1")?.transform;
-            GameObject template = Find(detailView, "Layer/IconBg1");
-            if (host == null || template == null) return;
-            foreach (Transform child in host)
-            {
-                if (!child.name.StartsWith("RuntimeStageDrop_", StringComparison.Ordinal)) continue;
-                child.gameObject.SetActive(false);
-                UnityEngine.Object.Destroy(child.gameObject);
-            }
-            for (int index = 0; index < values.Count; index++)
-            {
-                RewardRecord reward = values[index];
-                GameObject entry = UnityEngine.Object.Instantiate(template, host, false);
-                entry.name = "RuntimeStageDrop_" + index;
-                entry.SetActive(true);
-                RectTransform rect = entry.transform as RectTransform;
-                if (rect != null)
-                {
-                    rect.anchorMin = rect.anchorMax = new Vector2(0f, 0.5f);
-                    rect.pivot = new Vector2(0f, 0.5f);
-                    rect.anchoredPosition = new Vector2(index * 130f, 0f);
-                    rect.localScale = Vector3.one;
-                }
-                Transform iconHost = entry.transform.Find("Bg");
-                if (iconHost != null)
-                {
-                    Image qualityFrame = iconHost.GetComponent<Image>();
-                    if (qualityFrame != null)
-                    {
-                        qualityFrame.sprite = resources.LoadFirst(
-                            $"Art/Hero/common_quality_{Mathf.Clamp(reward.Quality, 1, 7):00}");
-                        qualityFrame.enabled = qualityFrame.sprite != null;
-                    }
-                    Image icon = iconHost.Find("Icon")?.GetComponent<Image>();
-                    if (icon != null)
-                    {
-                        icon.sprite = reward.Type == 60005
-                            ? resources.LoadEquipmentIcon(equipmentCatalog.GetEquipment(checked((int)reward.Id)).Picture)
-                            : itemCatalog.IsCocosHeroSoul(reward.Type)
-                                ? resources.LoadHeroPortrait(reward.Picture)
-                            : reward.Picture > 0 ? resources.LoadItemIcon(reward.Picture) : null;
-                        icon.enabled = icon.sprite != null;
-                    }
-                }
-                Text name = entry.transform.Find("Bg/TextBg/Name")?.GetComponent<Text>();
-                if (name != null) name.text = reward.Name;
-                Text amount = entry.transform.Find("Bg/Text")?.GetComponent<Text>();
-                if (amount != null) amount.text = reward.Amount.ToString();
-            }
-        }
-
-        private string FormationSummary()
-        {
-            var names = new List<string>();
-            foreach (int heroId in formation.CombatHeroes)
-            {
-                if (heroId <= 0) continue;
-                names.Add(heroes.TryGet(heroId, out HeroRecord hero) ? hero.Name : $"神将#{heroId}");
-            }
-            return names.Count == 0 ? "当前阵容：主角" : "当前阵容：" + string.Join("、", names);
+            SetActive(mapView, "Layer/Panel_1/Box3/Button", false);
+            SetActive(mapView, "Layer/Panel_1/Box3/Button1", store.BossRewardId > 0);
         }
 
         private static void ReparentOverlay(UnityUiView view, Transform parent, bool active)
@@ -1247,29 +798,6 @@ namespace ProjectX.UI
             }
             view.GameObject.SetActive(active);
         }
-
-        private void ConfigureDetailMask()
-        {
-            GameObject maskObject = Find(detailView, "Layer/Panel_1/Black");
-            if (maskObject == null) return;
-            RectTransform rect = maskObject.transform as RectTransform;
-            if (rect != null)
-            {
-                rect.anchorMin = Vector2.zero;
-                rect.anchorMax = Vector2.one;
-                rect.offsetMin = rect.offsetMax = Vector2.zero;
-            }
-            Image image = maskObject.GetComponent<Image>() ?? maskObject.AddComponent<Image>();
-            // Cocos blends this 0.8 black panel in gamma space.  The Unity project
-            // renders UI in linear space, so 0.55 gives the same captured darkness.
-            image.color = new Color(0f, 0f, 0f, 0.55f);
-            image.raycastTarget = false;
-            maskObject.SetActive(true);
-            maskObject.transform.SetAsFirstSibling();
-        }
-
-        // 大底图态的底图由 chapterPage 自带的全屏背景承载（原版行为），
-        // 不再动态创建 ChapterBackdrop / 使用 worldmap.png 兜底假图。
 
         private (ScrollRect scroll, RectTransform content) CreateStageMapScroll()
         {
@@ -1310,7 +838,7 @@ namespace ProjectX.UI
         {
             if (stageMapScroll == null || stageMapContent == null) return;
             // 详情弹出时隐藏；章节列表态不显示
-            bool visible = !showChapters && !showDetail;
+            bool visible = !showChapters;
             stageMapScroll.gameObject.SetActive(visible);
             if (!visible) return;
             WorldChapterVisualDefinition chapterVisual = null;
@@ -1347,13 +875,6 @@ namespace ProjectX.UI
             stageMapContent.sizeDelta = new Vector2(Math.Max(stageMapScroll.viewport.rect.width,
                 Math.Max(store.Stages.Count * width + 16f, backdropWidth)), stageMapScroll.viewport.rect.height);
             stageMapScroll.horizontalNormalizedPosition = 0f;
-        }
-
-        public Button FindStageButton(uint stageId)
-        {
-            int index = store.Stages.ToList().FindIndex(value => value.Id == stageId);
-            if (index < 0 || index >= 10) return null;
-            return Find(stageView, $"Layer/ScrollPanel/Node_{index + 1}/touchLayer")?.GetComponent<Button>();
         }
 
         private void RenderStageBackdrop(WorldMapVisualDefinition map)
@@ -1446,26 +967,7 @@ namespace ProjectX.UI
             }
 
             Transform touch = node.transform.Find("touchLayer");
-            if (touch != null)
-            {
-                Image hitSurface = touch.GetComponent<Image>() ?? touch.gameObject.AddComponent<Image>();
-                hitSurface.color = Color.clear;
-                hitSurface.raycastTarget = true;
-                Button button = touch.GetComponent<Button>() ?? touch.gameObject.AddComponent<Button>();
-                button.targetGraphic = hitSurface;
-                button.interactable = stage.IsUnlocked;
-                button.onClick.RemoveAllListeners();
-                uint stageId = stage.Id;
-                button.onClick.AddListener(() =>
-                {
-                    requestStage(stageId);
-                    showDetail = true;
-                    Render();
-                    Mark("WORLD-10-STAGE-NODE");
-                });
-            }
-
-            CreateNormalBox(node.transform, stage);
+            if (touch != null) touch.gameObject.SetActive(false);
             RenderMonsterModel(node.transform, stage.Id);
         }
 
@@ -1665,72 +1167,6 @@ namespace ProjectX.UI
             value.SetActive(loaded);
         }
 
-        private void CreateNormalBox(Transform stageNode, WorldStageRecord stage)
-        {
-            Transform existing = stageNode.Find("NormalBox_" + stage.Id);
-            if (stage.RewardBoxId == 0)
-            {
-                normalBoxButtons.Remove(stage.Id);
-                if (existing != null) existing.gameObject.SetActive(false);
-                Transform staleProxy = stageView.GameObject.transform.Find("RuntimeInteraction_NormalBox_" + stage.Id);
-                if (staleProxy != null) staleProxy.gameObject.SetActive(false);
-                return;
-            }
-            // FuBenDetailUI clones the hidden `Layer/Box` prototype, then applies
-            // the authoritative Cocos offset (+120, -50) inside the stage node.
-            GameObject template = Find(stageView, "Layer/Box");
-            if (template == null) return;
-            GameObject box = existing != null
-                ? existing.gameObject
-                : UnityEngine.Object.Instantiate(template, stageNode, false);
-            box.name = "NormalBox_" + stage.Id;
-            box.SetActive(true);
-            RectTransform rect = box.transform as RectTransform;
-            if (rect != null)
-            {
-                rect.anchorMin = rect.anchorMax = Vector2.zero;
-                rect.pivot = Vector2.zero;
-                rect.anchoredPosition = new Vector2(120f, -50f);
-                rect.localScale = Vector3.one;
-            }
-            bool opened = stage.RewardBoxState >= 2;
-            bool claimable = store.CanClaimBox(store.SelectedChapterId, stage.RewardBoxId);
-            Transform closed = box.transform.Find("Button1");
-            Transform openedButton = box.transform.Find("Button");
-            Action openNormalBox = () => { showNormalBox(stage); Mark("WORLD-11-NORMAL-BOX"); };
-            if (closed != null)
-            {
-                closed.gameObject.SetActive(!opened);
-                Button button = closed.GetComponent<Button>();
-                if (button != null)
-                {
-                    button.onClick.RemoveAllListeners();
-                    button.interactable = true;
-                    button.onClick.AddListener(() => openNormalBox());
-                    Button proxy = CreateCanvasProxy(stageView, closed.gameObject, "NormalBox_" + stage.Id, openNormalBox);
-                    proxy.gameObject.SetActive(!opened);
-                    normalBoxButtons[stage.Id] = proxy;
-                }
-                Transform prompt = closed.Find("Image_1");
-                if (prompt != null) prompt.gameObject.SetActive(claimable);
-            }
-            if (openedButton != null)
-            {
-                openedButton.gameObject.SetActive(opened);
-                Button button = openedButton.GetComponent<Button>();
-                if (button != null)
-                {
-                    button.onClick.RemoveAllListeners();
-                    button.interactable = true;
-                    button.onClick.AddListener(() => { showNormalBox(stage); Mark("WORLD-11-NORMAL-BOX"); });
-                }
-            }
-            if (opened && normalBoxButtons.ContainsKey(stage.Id))
-                normalBoxButtons.Remove(stage.Id);
-            Transform effect = box.transform.Find("effect_tuitu_1");
-            if (effect != null) effect.gameObject.SetActive(claimable);
-        }
-
         private void Bind(UnityUiView view, string path, Action action, bool createCanvasProxy = false,
             bool trackEmbeddedSurface = false)
         {
@@ -1919,31 +1355,6 @@ namespace ProjectX.UI
                 if (text.gameObject.name == name) text.text = value ?? string.Empty;
         }
 
-        private sealed class ListEntry
-        {
-            public uint Id;
-            public string Title;
-            public string Subtitle;
-            public bool Enabled;
-            public bool IsChapter;
 
-            public static ListEntry ForChapter(WorldChapterRecord value) => new ListEntry
-            {
-                Id = value.Id,
-                Title = $"{value.Id % 1000} {value.Name}",
-                Subtitle = $"{value.OwnedStars}/{value.MaximumStars}",
-                Enabled = true,
-                IsChapter = true
-            };
-
-            public static ListEntry ForStage(WorldStageRecord value) => new ListEntry
-            {
-                Id = value.Id,
-                Title = value.Name,
-                Subtitle = value.IsUnlocked ? $"{value.Stars}/3 星  剩余 {value.RemainingAttempts} 次" : "未解锁",
-                Enabled = value.IsUnlocked,
-                IsChapter = false
-            };
-        }
     }
 }

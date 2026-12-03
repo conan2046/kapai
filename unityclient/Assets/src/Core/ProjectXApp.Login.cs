@@ -157,8 +157,6 @@ namespace ProjectX.Core
             worldView?.SetVisible(false);
             worldStageView?.SetVisible(false);
             worldMapView?.SetVisible(false);
-            worldDetailView?.SetVisible(false);
-            worldSweepView?.SetVisible(false);
             worldBattleResultView?.SetVisible(false);
             worldBattleStatisticsView?.SetVisible(false);
             errorPresenter?.Hide();

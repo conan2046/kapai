@@ -1,6 +1,7 @@
 #include "user_guanqia.h"
 #include "story_unity.h"
 #include "global_event.h"
+#include "unity_currency_event_transaction.h"
 #include "chapter_reward_rules.h"
 #include "library_unity.h"
 #include "user.h"
@@ -17,6 +18,20 @@ extern const char *gConfigFile;
 
 namespace
 {
+	boost::recursive_mutex expeditionLock;
+
+	bool ApplyWorldAwards(CUser* user,const MultiAward& awards)
+	{
+		for(const auto& award:awards){
+			if(award.num<=0)continue;
+			if(award.type<HDAT_MONEY){if(!user->AddBangDingPackage(award.type,award.num,NULL,"关卡奖励：背包已满"))return false;}
+			else if(award.type==HDAT_MONEY)user->AddMoney(award.num);
+			else if(award.type==HDAT_EXP)user->AddPetExp(award.num);
+			else if(award.type==HDAT_BANG_YB||award.type==HDAT_YB){if(!user->AddTongBao(award.num))return false;}
+			else return false;
+		}
+		return true;
+	}
 	bool ApplyLocalTestFightSeed(uint32 nodeId)
 	{
 		if(gyu::util::CIniFile::GetValue("local_test", "server", gConfigFile) != "1")
@@ -668,7 +683,7 @@ void CUserGuanQia::MakeUserGuanQiaMsg(uint8 type, CNetMessage &msg)
 		msg << cfg->id << score.sumStar << (uint8)ChapterRewardRules::PendingCount(cfg->starFix, score.fixIds, score.sumStar);
 	}
 	// 龙崖改造：模式下发（方案甲）—— op=1 载荷末尾带回 fuben_AB，客户端据此切 UI
-	msg << (uint8)GetFubenMode();
+	msg << (uint8)FUBEN_MODE_LONGYA;
 }
 
 void CUserGuanQia::MakeSinggleGuanQiaMsg(uint8 type, uint32 mapId, CNetMessage &msg)
@@ -723,7 +738,7 @@ void CUserGuanQia::MakeSinggleGuanQiaMsg(uint8 type, uint32 mapId, CNetMessage &
 		msg << curCnt << ncfg.spiritCost << (uint8)(maxReset - curReset) << cost << ncfg.nextNodeId << (uint32)0;
         msg << (uint8)0; // No separate money/first-win list in the unified reward schema.
         MultiAward preview = ncfg.showAward;
-        uint32 packageId = ChapterRewardRules::BossPackage(GetFubenMode(), ncfg.type, cfg->bossRewardId);
+        uint32 packageId = ChapterRewardRules::BossPackage(FUBEN_MODE_LONGYA, ncfg.type, cfg->bossRewardId);
         if (packageId != 0) {
             MultiAward* package = sCGuanQiaCfgMgr.QueryFixAward(packageId);
             if (package != NULL) MergeAwardList(preview, *package);
@@ -732,7 +747,7 @@ void CUserGuanQia::MakeSinggleGuanQiaMsg(uint8 type, uint32 mapId, CNetMessage &
 	}
 	
 	msg << (uint8)0; // No star boxes; the final boss has one repeatable package.
-	msg << (uint32)(GetFubenMode() == FUBEN_MODE_LONGYA ? cfg->bossRewardId : 0);
+	msg << (uint32)cfg->bossRewardId;
 }
 
 int8_t CUserGuanQia::GetNodeStar(uint8 type, uint32 mapId, uint32 nodeId)
@@ -833,22 +848,6 @@ void CUserGuanQia::GetFixAward(CUser* pUser, uint8 type, uint32 mapId, uint32 fi
 	SendAndMakeAwardMsg(pUser, *aw, msg, false, MUT_GuanQiaFix);
 }
 
-void CUserGuanQia::EnterGuanQiaFight(CUser* pUser, uint8 type, uint32 mapId, uint32 nodeId, CNetMessage &msg)
-{
-	// op=5 是普通副本入口。龙崖模式必须由 op=28 显式进入，不能由全局开关
-	// 改写普通挑战的次数、体力和记录语义。
-	RunSingleNodeFight(pUser, type, mapId, nodeId, FUBEN_MODE_DEFAULT, 0, 0, msg);
-}
-
-// 龙崖副本模式开关：config.fuben_AB（1=默认副本模式 2=龙崖副本模式）
-uint8 CUserGuanQia::GetFubenMode()
-{
-	int mode = SingletonCParaMgr::instance().GetInt("fuben_AB");
-	if (mode == FUBEN_MODE_LONGYA)
-		return FUBEN_MODE_LONGYA;
-	return FUBEN_MODE_DEFAULT;
-}
-
 // 本章第一关：nodes 是 map<uint32, MapNodeCfg>（按 nodeId 升序），首项即第一关
 uint32 CUserGuanQia::GetChapterFirstNodeId(uint32 mapId)
 {
@@ -858,101 +857,27 @@ uint32 CUserGuanQia::GetChapterFirstNodeId(uint32 mapId)
 	return zcfg->nodes.begin()->first;
 }
 
-int CUserGuanQia::RunSingleNodeFight(CUser* pUser, uint8 type, uint32 mapId, uint32 nodeId,
-	uint8 mode, uint8 chainIndex, uint8 chainTotal, CNetMessage &msg)
+void CUserGuanQia::CancelExpedition()
 {
-	SingleGuanQiaScore* gqScore = GetUserGuanQia(type, mapId);
-	if (gqScore == NULL)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
-		return ENFR_Error;
-	}
-
-	if (gqScore->nodeStars.find(nodeId) == gqScore->nodeStars.end())
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
-		return ENFR_Error;
-	}
-	MapNodeCfg* cfg = sCGuanQiaCfgMgr.GetMapNodeCfg(mapId, nodeId);
-	if (cfg == NULL)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0151,TIPS_FAILURE_COLOR);
-		return ENFR_Error;
-	}
-	// 模式 2（龙崖）：豁免次数与体力门槛；模式 1 保持原样
-	if (mode != FUBEN_MODE_LONGYA)
-	{
-		uint8 curCnt = GetCurAttackCnt(nodeId);
-		if (cfg->maxTimes != 255 && curCnt >= cfg->maxTimes)
-		{
-			msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0163,TIPS_FAILURE_COLOR);
-			return ENFR_Error;
-		}
-		// 体力判断
-		CUserSpirit& sp = pUser->GetUserSpirit();
-		if (sp.GetCurSpirit() < cfg->spiritCost)
-		{
-			msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0150,TIPS_FAILURE_COLOR);
-			return ENFR_Error;
-		}
-	}
-
-    if(!CUnityStoryService::AllowsChapter(pUser,mapId)){msg<<PRO_ERROR<<"请先完成当前剧情与穿戴教学";return ENFR_Error;}
-	ApplyLocalTestFightSeed(nodeId);
-	ShareFightPtr pFight = SingletonFightManager::instance().CreateFight();
-	if (pFight.get() == NULL)
-		return ENFR_Error;
-
-	bool canSkip = (cfg->type == 1);
-	m_curType = type;
-	m_curMapId = mapId;
-	m_curNodeId = nodeId;
-	pFight->SetFightType(CFight::EFT_GuanQia);
-	pFight->SetFightChooseMode();
-	ShareUserPtr ptrUser = SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId());
-	pFight->AddUserGroupToFight(ptrUser);
-	pFight->AddMonsterWithFightId(cfg->fightId);
-	pFight->SetCanSkip(canSkip);
-//	pFight->SetPlaySpeed(1);
-
-	SFastFightResult result;
-    GlobalEvents().Publish(pUser,1010,1,mapId);
-	pFight->BeginFastFight(result, true, pUser->GetSock());
-	uint8 star = 0;
-	if (result.win)
-	{
-		star = pFight->CalculateFightStar(CFight::EGT_GROUP1, result.win);
-		// BOSS（type==3）视为本章通关 → 不下发下一关（chainNextNodeId = 0）
-		uint32 chainNextNodeId = (cfg->type == 3) ? 0 : cfg->nextNodeId;
-        if (!GuanQiaWin(pUser, star, mode, chainIndex, chainTotal, chainNextNodeId)) {
-            msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0151, TIPS_FAILURE_COLOR);
-            return ENFR_Error;
-        }
-		sCMissionManager.UpdateQuestState(pUser, EMQCT_13, 1, type);
-		UpdateUserRecord(pUser->GetRoleId(), ERT_GuanQia, nodeId, star);
-		return ENFR_Win;
-	}
-	// 模式 2 失败不写入记录；模式 1 保持现状（无条件写入）
-	if (mode != FUBEN_MODE_LONGYA)
-		UpdateUserRecord(pUser->GetRoleId(), ERT_GuanQia, nodeId, star);
-	return ENFR_Lose;
+	boost::recursive_mutex::scoped_lock lock(expeditionLock);
+	expedition.reset();
 }
 
 void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint32 nodeId, uint8 chainTotal, CNetMessage &msg)
 {
-	if (GetFubenMode() != FUBEN_MODE_LONGYA)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
-		return;
-	}
-
 	uint32 firstNodeId = GetChapterFirstNodeId(mapId);
 	if (firstNodeId == 0)
 	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
+		msg << (uint8)31 << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
 		return;
 	}
 	uint32 curNodeId = (nodeId == 0) ? firstNodeId : nodeId;
+	const auto& progress = type==1 ? m_guanQiaZhuScore : m_guanQiaZhiScore;
+	const bool frontier = progress.curMapId==mapId && progress.curNodeId==curNodeId;
+	const bool continuation = m_curType==type && m_curMapId==mapId && m_curNodeId==curNodeId;
+	if (curNodeId!=firstNodeId && !frontier && !continuation) {
+		msg << (uint8)31 << "请从区域起点或当前进度出征"; return;
+	}
 	// 本场序号：从本章第一关沿 nextNodeId 走到当前关（上限 255 防死循环）
 	uint8 chainIndex = 1;
 	uint32 walk = firstNodeId;
@@ -966,25 +891,77 @@ void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint
 	}
 	if (walk != curNodeId)
 	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
+		msg << (uint8)31 << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
 		return;
 	}
 
 	MapNodeCfg* cfg = sCGuanQiaCfgMgr.GetMapNodeCfg(mapId, curNodeId);
 	if (cfg == NULL)
 	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0151,TIPS_FAILURE_COLOR);
+		msg << (uint8)31 << MakeStringColor(LANGUAGE_ZQX_0151,TIPS_FAILURE_COLOR);
 		return;
 	}
 
-	int ret = RunSingleNodeFight(pUser, type, mapId, curNodeId, FUBEN_MODE_LONGYA, chainIndex, chainTotal, msg);
-	if (ret == ENFR_Error)
-		return;			// 硬前置失败，msg 已写入错误帧
-	if (ret == ENFR_Win)
-		return;			// 胜利：GuanQiaWin 已下发 op=8（含下一关）
+	auto score = GetUserGuanQia(type, mapId);
+	if (!score || !score->nodeStars.count(curNodeId) || !CUnityStoryService::AllowsChapter(pUser,mapId)) {
+		msg << (uint8)31 << "当前区域尚未解锁"; return;
+	}
+	ApplyLocalTestFightSeed(curNodeId);
+	auto starting = SingletonFightManager::instance().CreateFight();
+	{
+		boost::recursive_mutex::scoped_lock lock(expeditionLock);
+		if (expedition) { msg << (uint8)31 << "已有出征战斗进行中"; return; }
+		expedition = starting;
+	}
+	m_curType = type;
+	m_curMapId = mapId;
+	m_curNodeId = curNodeId;
+	expeditionIndex = chainIndex;
+	expeditionTotal = static_cast<uint8>(std::min<size_t>(255,sCGuanQiaCfgMgr.GetZhangJieCfg(mapId)->nodes.size()));
+	expeditionSequence = 0;
+	starting->SetFightType(CFight::EFT_GuanQia);
+	starting->SetFightChooseMode();
+	starting->AddUserGroupToFight(SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId()));
+	starting->AddMonsterWithFightId(cfg->fightId);
+	starting->SetCanSkip(cfg->type == 1);
+	GlobalEvents().Publish(pUser,1010,1,mapId);
+	starting->BeginExpedition(pUser->GetSock());
+}
 
-	// 失败：不弹结算，下发轻量回包 → 客户端等 2 秒后从本章第一关重跑
-	MakeChainLoseMsg(pUser, mapId, curNodeId, firstNodeId, chainIndex, chainTotal);
+void CUserGuanQia::AdvanceExpedition(CUser* user, uint32 id, uint32 sequence, uint8 slot, bool automatic, CNetMessage& msg)
+{
+	ShareFightPtr finished;
+	{
+		boost::recursive_mutex::scoped_lock lock(expeditionLock);
+		if (!expedition || expedition->GetId()!=id || expeditionSequence!=sequence) return;
+		finished = expedition;
+		++expeditionSequence;
+	}
+	SFastFightResult result;
+	if (!finished->StepExpedition(user->GetSock(), sequence+1, slot, automatic, result)) return;
+	{
+		boost::recursive_mutex::scoped_lock lock(expeditionLock);
+		if (expedition != finished) return;
+		expedition.reset();
+	}
+	const uint32 map = m_curMapId, node = m_curNodeId;
+	const uint8 type = m_curType;
+	if (!result.win) {
+		m_curNodeId = GetChapterFirstNodeId(map);
+		MakeChainLoseMsg(user,map,node,m_curNodeId,expeditionIndex,expeditionTotal);
+		return;
+	}
+	auto cfg = sCGuanQiaCfgMgr.GetMapNodeCfg(map,node);
+	const uint8 stars = finished->CalculateFightStar(CFight::EGT_GROUP1,true);
+	if (!cfg || !GuanQiaWin(user,stars,expeditionIndex,expeditionTotal,cfg->type==3 ? 0 : cfg->nextNodeId)) {
+		msg << (uint8)31 << "出征结算失败"; return;
+	}
+	// A cleared region still needs its own next encounter when farmed again.
+	m_curType=type; m_curMapId=map; m_curNodeId=cfg->type==3 ? 0 : cfg->nextNodeId;
+	CGetDbConnect probe;
+	auto db = probe.GetDbConnect();
+	if (db && !db->IsSqlite()) sCMissionManager.UpdateQuestState(user,EMQCT_13,1,type);
+	UpdateUserRecord(user->GetRoleId(), ERT_GuanQia,node,stars);
 }
 
 void CUserGuanQia::MakeChainLoseMsg(CUser* pUser, uint32 mapId, uint32 nodeId, uint32 nextNodeId,
@@ -1005,81 +982,6 @@ int CUserGuanQia::GetCurAttackCnt(uint32 nodeId)
 		return cIt->second;
 	}
 	return 0;
-}
-
-void CUserGuanQia::GuanQiaSaoDang(CUser* pUser, uint8 type, uint32 mapId, uint32 nodeId, CNetMessage &msg)
-{
-	SingleGuanQiaScore* gqScore = GetUserGuanQia(type, mapId);
-	if (gqScore == NULL)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0152,TIPS_FAILURE_COLOR);
-		return;
-	}
-	
-	NodeStarMapIt it = gqScore->nodeStars.find(nodeId);
-	if (it == gqScore->nodeStars.end() || it->second == 0)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0155, TIPS_FAILURE_COLOR);
-		return;
-	}
-	
-	MapNodeCfg* cfg = sCGuanQiaCfgMgr.GetMapNodeCfg(mapId, nodeId);
-	if (cfg == NULL)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0151,TIPS_FAILURE_COLOR);
-		return;		
-	}
-	
-	// 扫荡次数获取
-	int lessCnt = 0;
-	int curCnt = GetCurAttackCnt(nodeId);
-	if (cfg->maxTimes == 255)
-	{
-		lessCnt = 5;
-	}
-	else
-	{
-		lessCnt = cfg->maxTimes - curCnt;
-	}
-	if (lessCnt < 0)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0163,TIPS_FAILURE_COLOR);
-		return;
-	}
-	// 体力判断
-	CUserSpirit& sp = pUser->GetUserSpirit();
-	// 龙崖改造：模式 2 下体力消耗按 0 处理 → 这里必须防除零（原 R13 的坑）。
-	// 模式 1 的 `spiritCost` 恒 > 0，行为与改前完全一致。
-    const int affordable = cfg->spiritCost > 0 ? sp.GetCurSpirit() / cfg->spiritCost : lessCnt;
-    const uint8 realCnt = static_cast<uint8>(std::min(5, std::min(lessCnt, affordable)));
-    if (realCnt == 0) {
-        msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0150, TIPS_FAILURE_COLOR); return;
-    }
-    std::vector<MultiAward> results;
-    MultiAward awards;
-    for (uint8 ci = 0; ci < realCnt; ++ci) {
-        MultiAward one;
-        if (!sAwardManager.GetAwardById(cfg->rewardId, one)) {
-            msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0151, TIPS_FAILURE_COLOR); return;
-        }
-        CUnityLibraryService::AddSourceAward(pUser, "world_sweep", one);
-        if (!UnityRewards::MergeChecked(awards, one)) {
-            msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0151, TIPS_FAILURE_COLOR); return;
-        }
-        results.push_back(one);
-    }
-    if (!sp.SubSpirit(pUser, realCnt * cfg->spiritCost)) {
-        msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0150, TIPS_FAILURE_COLOR); return;
-    }
-    m_nodeBeAttackCnt[nodeId] = curCnt + realCnt;
-    msg << PRO_SUCCESS << realCnt;
-    for (uint8 ci = 0; ci < realCnt; ++ci) {
-        msg << ci << (uint8)0; // Preserve the empty legacy separate-money array.
-        MakeMultiAwardMsg(results[ci], msg);
-    }
-	SingletonSocket::instance().SendMsg(pUser->GetSock(), msg);
-	pUser->AddMultiAward(awards);
-	sCMissionManager.UpdateQuestState(pUser, EMQCT_13, realCnt, type);
 }
 
 uint32 CUserGuanQia::GetGuanQiaStar(uint8 type)
@@ -1114,33 +1016,6 @@ SingleGuanQiaScore* CUserGuanQia::GetUserGuanQia(uint8 type, uint32 mapId)
 		return &it->second;
 	
 	return NULL;
-}
-
-void CUserGuanQia::GuanQiaReset(CUser* pUser, uint32 nodeId, CNetMessage &msg)
-{
-	if (nodeId == 0) return;
-	uint8 resetCnt = 0;
-	NodeResetCntMapIt it = m_nodeResetCnt.find(nodeId);
-	if (it != m_nodeResetCnt.end())
-	{
-		resetCnt = it->second;
-	}	
-	uint16 cost = sCGuanQiaCfgMgr.GetResetCost(resetCnt);
-	if (cost == 0)
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0156,TIPS_FAILURE_COLOR);
-		return;
-	}
-	resetCnt++;
-	if (!pUser->SubMaterial(HDAT_YB, cost))
-	{
-		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0157,TIPS_FAILURE_COLOR);
-		return;
-	}
-	ItemCurrencyLog(pUser->GetRoleId(), nodeId, 1, HDAT_YB, cost, pUser->GetMaterial(HDAT_YB), MUT_ChongZhi);
-	m_nodeResetCnt[nodeId] = resetCnt;
-	m_nodeBeAttackCnt.erase(nodeId);
-	msg << PRO_SUCCESS << resetCnt << cost;
 }
 
 void CUserGuanQia::AddNewSinggleGuanQia(uint8 type, uint32 mapId, uint32 nodeId)
@@ -1178,8 +1053,17 @@ void CUserGuanQia::AddNewSinggleGuanQia(uint8 type, uint32 mapId, uint32 nodeId)
 	guanQia->curNodeId = nodeId;
 }
 
-bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 mode, uint8 chainIndex, uint8 chainTotal, uint32 chainNextNodeId)
+bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 chainTotal, uint32 chainNextNodeId)
 {
+	CGetDbConnect probe;CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb)return false;
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if(probeDb->IsSqlite()){
+		tx.reset(new CUnityCurrencyEventTransaction(pUser));
+		if(!tx->Ready()||!tx->IncludeInventory()||!tx->IncludeBattle())return false;
+	}
+	const uint32 completedMap=m_curMapId,completedNode=m_curNodeId;
+	const uint8 completedType=m_curType;
 	SingleZhangJieCfg* zcfg = sCGuanQiaCfgMgr.GetZhangJieCfg(m_curMapId);
 	if (zcfg == NULL)
 		return false;
@@ -1212,7 +1096,7 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 mode, uint8 chainI
         cout << "Missing/invalid map reward " << cfg->rewardId << endl; return false;
     }
     MultiAward chapterBoxAwards;
-    uint32 bossPackage = ChapterRewardRules::BossPackage(mode, cfg->type, zcfg->bossRewardId);
+    uint32 bossPackage = ChapterRewardRules::BossPackage(FUBEN_MODE_LONGYA, cfg->type, zcfg->bossRewardId);
     if (bossPackage != 0) {
         MultiAward* package = sCGuanQiaCfgMgr.QueryFixAward(bossPackage);
         if (package == NULL || package->empty()) return false;
@@ -1223,7 +1107,8 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 mode, uint8 chainI
 	uint8 curCnt = 1;
 	if (it != m_nodeBeAttackCnt.end())
 	{
-		curCnt = ++it->second;
+		if (it->second < 255) ++it->second;
+		curCnt = it->second;
 	}
 	else
 	{
@@ -1264,20 +1149,19 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 mode, uint8 chainI
 		if (m_curType == 1)
 		{
 			m_guanQiaZhuScore.allStar += addStar;
-			SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhu, pUser->GetRoleId(), m_guanQiaZhuScore.allStar);
-			SendCJHotPointStatus(pUser);
+			if(!tx){SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhu, pUser->GetRoleId(), m_guanQiaZhuScore.allStar);SendCJHotPointStatus(pUser);}
 		}
 		else if (m_curType == 2)
 		{
 			m_guanQiaZhiScore.allStar += addStar;
-			SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhi, pUser->GetRoleId(), m_guanQiaZhiScore.allStar);
+			if(!tx)SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhi, pUser->GetRoleId(), m_guanQiaZhiScore.allStar);
 		}
 	}
 	msg << curCnt << m_curNodeId << nextMapId << nextNodeId << fixId << starFixId;
     CUnityLibraryService::AddSourceAward(pUser, "world", awards);
     if (firstClear) AddNewSinggleGuanQia(m_curType, nextMapId, nextNodeId);
 
-	sCMissionManager.UpdateQuestState(pUser, EMQCT_40, 1, m_curNodeId);
+	if(!tx)sCMissionManager.UpdateQuestState(pUser, EMQCT_40, 1, m_curNodeId);
 	// Open the final box for every authoritative boss win. Historical star-box
 	// claim states do not grant packages or suppress repeat wins.
 	// 主角经验：按产品口径从副本产出中移除（改由后续「修炼系统」供给）
@@ -1286,19 +1170,35 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 mode, uint8 chainI
 	MultiAward displayedAwards = awards;
 	MergeAwardList(displayedAwards, chapterBoxAwards);
 	MakeMultiAwardMsg(displayedAwards, msg);
-	LogLocalTestMessageFingerprint("guanqia-result", msg);
+	if(!tx)LogLocalTestMessageFingerprint("guanqia-result", msg);
 	m_curNodeId = 0;
 	m_curMapId = 0;
 	m_curType = 0;
-	SingletonSocket::instance().SendMsg(pUser->GetSock(), msg);
+	if(!tx)SingletonSocket::instance().SendMsg(pUser->GetSock(), msg);
 	CUserSpirit& sp = pUser->GetUserSpirit();
-	// 龙崖改造：**模式 2 仍然扣除体力**（不清调用），只是扣除数量在模式 2 下取 0
-	// —— 等价于把配置表 `maplist.Hope` 在模式 2 下按 0 处理；模式 1 保持原值。
-	uint32 realSpiritCost = (mode == FUBEN_MODE_LONGYA) ? 0 : cfg->spiritCost;
-	sp.SubSpirit(pUser, (uint16)realSpiritCost);
-	pUser->AddMultiAward(awards, true, false, MUT_GuanQiaNode);
-	if (!chapterBoxAwards.empty())
-		pUser->AddMultiAward(chapterBoxAwards, true, false, MUT_GuanQiaFix);
+	const uint32 realSpiritCost = 0;
+	if(tx){
+		bool ok=false;
+		try{ok=sp.SubSpirit(pUser,(uint16)realSpiritCost)&&ApplyWorldAwards(pUser,awards)&&ApplyWorldAwards(pUser,chapterBoxAwards)
+			&&tx->Queue("chapter_node_win",EMQCT_40,1,completedNode)
+			&&tx->Queue("chapter_win_legacy",EMQCT_13,1,completedType)
+			&&(cfg->type!=3||tx->Queue("chapter_boss_win",ChapterBossWin,1,completedMap))
+			&&tx->Commit("chapter_win_batch",0,0,0);}
+		catch(const std::exception& e){cout<<"[Chapter] win: "<<e.what()<<endl;}
+		if(!ok)return false;
+		if(addStar>0){
+			if(completedType==1){SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhu,pUser->GetRoleId(),m_guanQiaZhuScore.allStar);SendCJHotPointStatus(pUser);}
+			else if(completedType==2)SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhi,pUser->GetRoleId(),m_guanQiaZhiScore.allStar);
+		}
+		for(const auto& reward:awards)if(reward.type>=HDAT_MONEY)ItemCurrencyLog(pUser->GetRoleId(),MUT_GuanQiaNode,1,reward.type,reward.num,pUser->GetMaterial(reward.type),MUT_GuanQiaNode);
+		for(const auto& reward:chapterBoxAwards)if(reward.type>=HDAT_MONEY)ItemCurrencyLog(pUser->GetRoleId(),MUT_GuanQiaFix,1,reward.type,reward.num,pUser->GetMaterial(reward.type),MUT_GuanQiaFix);
+		LogLocalTestMessageFingerprint("guanqia-result",msg);
+		SingletonSocket::instance().SendMsg(pUser->GetSock(),msg);
+	}else{
+		sp.SubSpirit(pUser,(uint16)realSpiritCost);
+		pUser->AddMultiAward(awards,true,false,MUT_GuanQiaNode);
+		if(!chapterBoxAwards.empty())pUser->AddMultiAward(chapterBoxAwards,true,false,MUT_GuanQiaFix);
+	}
 
     return true;
 }
@@ -1469,6 +1369,14 @@ void CUserGuanQia::TiaoZhanLieZhuan(CUser* pUser, CNetMessage &msg)
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0150, TIPS_FAILURE_COLOR);
 		return;
 	}
+	CGetDbConnect probe; CDatabaseSql* probeDb=probe.GetDbConnect();
+	if(!probeDb){msg<<PRO_ERROR<<"列传数据读取失败，请重试";return;}
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if(probeDb->IsSqlite()){
+		tx.reset(new CUnityCurrencyEventTransaction(pUser));
+		if(!tx->Ready()||!tx->IncludeInventory()||!tx->IncludeBattle()){msg<<PRO_ERROR<<"列传数据同步失败，请重试";return;}
+	}
+	const uint32 completedNode=m_lzGuanQia.curNodeId;
 
 	ShareFightPtr pFight = SingletonFightManager::instance().CreateFight();
 	if (pFight.get() == NULL)
@@ -1485,39 +1393,55 @@ void CUserGuanQia::TiaoZhanLieZhuan(CUser* pUser, CNetMessage &msg)
 	// op=25 is a request/ack pair.  The battle result and chapter reward are
 	// separate op=10/op=26 pushes, but the original request still needs its
 	// success byte or DealGuanQia will send an op-only packet to the client.
-	msg << PRO_SUCCESS;
+	if(!tx) msg << PRO_SUCCESS;
 	int star = 0;
 	if (result.win)
 	{
 		star = pFight->CalculateFightStar(CFight::EGT_GROUP1, result.win);
-		CNetMessage msg;
-		msg.ReWrite();
-		msg.SetType(MSG_GUANQIA);
-		msg << (uint8)10 << m_lzGuanQia.curMapIdx << m_lzGuanQia.curNodeId;
+		CNetMessage resultMsg;
+		resultMsg.SetType(MSG_GUANQIA);
+		resultMsg << (uint8)10 << m_lzGuanQia.curMapIdx << m_lzGuanQia.curNodeId;
 		MapNodeCfg* cfg = mgr.GetMapNodeCfg(m_lzGuanQia.curNodeId);
 		if (cfg == NULL)
-			return;
+		{if(tx)msg<<PRO_ERROR<<"列传关卡配置缺失";return;}
 		MultiAward awards;
-        if (!sAwardManager.GetAwardById(cfg->rewardId, awards)) return;
+        if (!sAwardManager.GetAwardById(cfg->rewardId, awards)) {if(tx)msg<<PRO_ERROR<<"列传奖励配置缺失";return;}
 		m_lzGuanQia.cnt--;
-		msg << m_lzGuanQia.cnt;
+		resultMsg << m_lzGuanQia.cnt;
 		m_lzGuanQia.curNodeId = cfg->nextNodeId;
 		MapNodeCfg* ncfg = mgr.GetMapNodeCfg(m_lzGuanQia.curNodeId);
 		if (ncfg != NULL && cfg->mapId != ncfg->mapId)
 		{
 			m_lzGuanQia.curMapIdx++;
 		}
-		msg << m_lzGuanQia.curMapIdx << m_lzGuanQia.curNodeId;
+		resultMsg << m_lzGuanQia.curMapIdx << m_lzGuanQia.curNodeId;
 
 
 		// 主角经验：按产品口径从副本产出中移除（改由后续「修炼系统」供给）
         CUnityLibraryService::AddSourceAward(pUser,"liezhuan",awards);
-		MakeFightEndMsg(pUser, 3, msg, &awards, MUT_GuanQiaLieZhuan);
-		SingletonSocket::instance().SendMsg(pUser->GetSock(), msg);
-
-
-		sp.SubSpirit(pUser, cfg->spiritCost);
-		sCMissionManager.UpdateQuestState(pUser, EMQCT_12, 1);
+		if(tx){
+			resultMsg << (uint8)3; MakeMultiAwardMsg(awards,resultMsg);
+			bool ok=false;
+			try{ok=sp.SubSpirit(pUser,cfg->spiritCost)&&ApplyWorldAwards(pUser,awards)
+				&&tx->Queue("biography_attempt",BiographyAttempt,1,completedNode)
+				&&tx->Queue("biography_win_legacy",EMQCT_12,1,0)
+				&&tx->Queue("biography_win",BiographyWin,1,completedNode)
+				&&(awards.empty()||tx->Queue("biography_reward",BiographyReward,1,completedNode))
+				&&tx->Commit("biography",0,0,0);}
+			catch(const std::exception& e){cout<<"[Biography] win: "<<e.what()<<endl;}
+			if(!ok){msg<<PRO_ERROR<<"列传结果保存失败，请重试";return;}
+			for(const auto& award:awards)if(award.type>=HDAT_MONEY)ItemCurrencyLog(pUser->GetRoleId(),MUT_GuanQiaLieZhuan,1,award.type,award.num,pUser->GetMaterial(award.type),MUT_GuanQiaLieZhuan);
+			msg<<PRO_SUCCESS;
+		}else{
+			MakeFightEndMsg(pUser,3,resultMsg,&awards,MUT_GuanQiaLieZhuan);
+			sp.SubSpirit(pUser,cfg->spiritCost);
+			sCMissionManager.UpdateQuestState(pUser,EMQCT_12,1);
+		}
+		SingletonSocket::instance().SendMsg(pUser->GetSock(),resultMsg);
+	}
+	else if(tx){
+		if(!tx->Commit("biography_attempt",BiographyAttempt,1,completedNode)){msg<<PRO_ERROR<<"列传结果保存失败，请重试";return;}
+		msg<<PRO_SUCCESS;
 	}
 }
 

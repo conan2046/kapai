@@ -144,7 +144,7 @@ namespace ProjectX.Core
                 worldBattleStatisticsView?.SetVisible(false);
                 GetBattlePlaybackRuntime(context).PendingResult = false;
                 worldBattleInFlight = false;
-                if (worldChainMode && worldChainNextStageId == 0
+                if (worldChainNextStageId == 0
                     && (worldChainAuto || worldChainAutoNext))
                     ContinueBattleOutcomeControl();
                 SetStatus("World battle completed in background because the current chapter view is not active.");
@@ -159,11 +159,11 @@ namespace ProjectX.Core
                 worldPresenter?.ReleaseStageWalkHold();
                 worldPresenter?.EndChainStage();
             }
-            worldOutcomePresenter.ShowBattle(stars, !fengShenStory && !worldChainMode);
+            worldOutcomePresenter.ShowBattle(stars, false);
             SetStatus($"{(fengShenStory ? "FengShenStory" : "World")} battle result active: stars={stars}, rewards={services.Rewards.Count}.");
             // 龙崖 Boss 胜利：任一自动流程开启时，结算面板展示 2 秒后自动执行“继续”。
             // 普通关和失败不走这里；两个自动开关都关闭时必须等待玩家点击。
-            if (!fengShenStory && worldChainMode && worldChainNextStageId == 0
+            if (!fengShenStory && worldChainNextStageId == 0
                 && (worldChainAuto || worldChainAutoNext))
             {
                 int autoSettlementToken = ++worldChainAutoSettlementToken;
@@ -177,6 +177,64 @@ namespace ProjectX.Core
             GetBattlePlaybackRuntime(context).PendingResult = false;
             if (context == BattlePlaybackContext.World)
                 worldBattleInFlight = false;
+        }
+
+        private bool expeditionAutomatic = true, expeditionWaiting;
+        private float expeditionSentAt;
+
+        private void ReceiveExpeditionFrame(LegacyTcpMessage message)
+        {
+            var fight = services.WorldBattleReplay;
+            if (!fight.AppendExpeditionFrame(message)) return;
+            expeditionWaiting = false;
+            if (fight.Sequence == 0)
+            {
+                battlePlaybackContext = BattlePlaybackContext.World;
+                BeginWorldBattlePlayback();
+            }
+            RefreshExpeditionControls();
+        }
+
+        private void RefreshExpeditionControls()
+        {
+            worldBattleWorldPresenter?.RefreshExpeditionControls(expeditionAutomatic, expeditionWaiting,
+                SendExpeditionStep, ToggleExpeditionTactics);
+        }
+
+        private void ToggleExpeditionTactics()
+        {
+            expeditionAutomatic = !expeditionAutomatic;
+            RefreshExpeditionControls();
+        }
+
+        private void SendExpeditionStep(byte slot)
+        {
+            var fight = services.WorldBattleReplay;
+            if (expeditionWaiting || !fight.Live || fight.Finished) return;
+            var request = LegacyTcpMessage.New();
+            request.WriteWord(320);
+            request.WriteByte(30);
+            request.WriteUInt(fight.FightId);
+            request.WriteUInt(fight.Sequence);
+            request.WriteByte(slot);
+            request.WriteByte((byte)(expeditionAutomatic ? 1 : 0));
+            expeditionWaiting = true;
+            expeditionSentAt = Time.realtimeSinceStartup;
+            try { services.Network.Send(request); }
+            catch (Exception e) { StopExpedition(e.Message); return; }
+            RefreshExpeditionControls();
+        }
+
+        public void StopExpedition(string reason)
+        {
+            if (worldBattlePlaybackCoroutine != null) StopCoroutine(worldBattlePlaybackCoroutine);
+            worldBattlePlaybackCoroutine = null;
+            worldBattleInFlight = expeditionWaiting = false;
+            worldBattleWorldPresenter?.Hide();
+            services.WorldBattleReplay.Clear();
+            CancelWorldChain();
+            worldPresenter?.ShowChapterPage();
+            ShowToast(reason, 3f);
         }
 
         private void BeginWorldBattlePlayback()
@@ -229,7 +287,6 @@ namespace ProjectX.Core
             worldBattleWorldPresenter?.Hide();
             fengShenBattlePlaybackPresenter?.Hide();
             monopolyBattlePlaybackPresenter?.Hide();
-            worldSweepView?.SetVisible(false);
             worldBattleResultView?.SetVisible(false);
             worldBattleStatisticsView?.SetVisible(false);
             monopolyView?.SetVisible(false);
@@ -245,6 +302,7 @@ namespace ProjectX.Core
             monopolyBattleRuntime.PendingResult = false;
             monopolyBattleRuntime.PendingStars = 0;
             monopolyBattleRuntime.SuppressSettlementForSkippedPlayback = false;
+            expeditionWaiting = false;
             services.WorldBattleReplay.Clear();
             services.FengShenBattleReplay.Clear();
             services.MonopolyBattleReplay.Clear();
@@ -337,7 +395,7 @@ namespace ProjectX.Core
             // and look like a direct jump to settlement.  Preserve every /22
             // action while guaranteeing a readable action phase at normal speed;
             // the explicit x3 control still accelerates it.
-            float normalActionDuration = Mathf.Max(1.35f, 4.2f / Mathf.Max(1, replay.Actions.Count));
+            float normalActionDuration = replay.Live ? .8f : Mathf.Max(1.35f, 4.2f / Mathf.Max(1, replay.Actions.Count));
             int actionIndex = 0;
             bool shakeFrameCaptured = false;
             bool normalAttackFrameCaptured = false;
@@ -353,9 +411,22 @@ namespace ProjectX.Core
             bool fengStatusFrameCaptured = false;
             bool fengDeathFrameCaptured = false;
             bool preservePassiveDamage = false;
-            foreach (WorldBattleActionRecord action in replay.Actions)
+            while (actionIndex < replay.Actions.Count || (replay.Live && !replay.Finished))
             {
-                actionIndex++;
+                if (replay.Live && (actionIndex >= replay.Actions.Count || worldBattlePlaybackPresenter.SkipRequested))
+                {
+                    if (worldBattlePlaybackPresenter.SkipRequested) actionIndex = replay.Actions.Count;
+                    if (replay.Finished) break;
+                    if (expeditionWaiting && Time.realtimeSinceStartup - expeditionSentAt > 15f)
+                    {
+                        StopExpedition("出征连接超时，请重新出征");
+                        yield break;
+                    }
+                    SendExpeditionStep(0);
+                    yield return null;
+                    continue;
+                }
+                WorldBattleActionRecord action = replay.Actions[actionIndex++];
                 if (worldBattlePlaybackPresenter.SkipRequested)
                 {
                     ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayInterruptedBeforeAction index={actionIndex} skip=true");
@@ -517,6 +588,7 @@ namespace ProjectX.Core
                     stableDeathCaptureRound = Mathf.Max(stableDeathCaptureRound, action.Round + 1);
                 if (worldBattlePlaybackPresenter.SkipRequested)
                 {
+                    if (replay.Live) continue;
                     ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayInterruptedAfterAction index={actionIndex} skip=true");
                     break;
                 }
@@ -618,16 +690,7 @@ namespace ProjectX.Core
             GetBattlePlaybackRuntime(context).PendingResult = false;
             GetBattlePlaybackPresenter(context)?.Hide();
             EnsureWorldPresenter();
-            if (worldChainMode)
-            {
-                worldPresenter.ShowChapterPage();
-                SetStatus("World chain replay control returned to the current Cocos chapter-selection page.");
-            }
-            else
-            {
-                worldPresenter.ShowStages();
-                SetStatus("World replay control entered the current Cocos transient chapter-map state.");
-            }
+            worldPresenter.ShowChapterPage();
             StartCoroutine(ReplayWorldBattleAfterCocosDelay(context));
         }
 
@@ -660,7 +723,7 @@ namespace ProjectX.Core
             worldBattleRuntime.PendingResult = false;
             worldBattleWorldPresenter?.Hide();
             // 本章内逐关续战由 Lua 在存在下一关时处理；结算层区分 Boss 胜利与失败。
-            if (worldChainMode && worldChainNextStageId != 0)
+            if (worldChainNextStageId != 0)
             {
                 // 失败时服务端下发本章第一关作为 nextNodeId；自动挑战未勾选时停止，
                 // 不能因为 CheckBox_2 勾选就把普通关失败误判成 Boss 胜利并切下一章。
@@ -668,11 +731,13 @@ namespace ProjectX.Core
                 StartCoroutine(RefreshWorldInteractionsAfterVisibilityChange());
                 SetStatus("World chain stopped after defeat: returned to chapter page.");
             }
-            else if (worldChainMode && worldChainAutoNext && !StoryBlocksAutoNext)
+            else if (worldChainAutoNext && !StoryBlocksAutoNext)
             {
                 // nextNodeId == 0 表示本章 Boss 胜利；此时才允许「自动挑战下一章」切章。
-                uint nextChapter = services.World.CurrentChapterId;
-                bool hasChapter = nextChapter > 0 && services.World.Chapters.Any(value => value.Id == nextChapter);
+                uint completed = expeditionChapterId;
+                uint nextChapter = services.World.Chapters.Where(c => c.Id > completed && c.Id <= services.World.CurrentChapterId
+                        && c.OpenLevel <= services.Player.Level).OrderBy(c => c.Id).Select(c => c.Id).FirstOrDefault();
+                bool hasChapter = nextChapter != 0;
                 if (hasChapter)
                 {
                     pendingAutoNextChapter = nextChapter;
@@ -683,21 +748,22 @@ namespace ProjectX.Core
                 else
                 {
                     pendingAutoNextChapter = 0;
-                    SetStatus("World chain auto next chapter: no further chapter, staying put.");
+                    if (worldChainAuto)
+                    {
+                        worldPresenter?.BeginChainStage();
+                        worldBattleInFlight = true;
+                        InvokeLuaOrFail(onWorldRestartChain, "World.RestartChain");
+                    }
+                    else worldPresenter?.ShowChapterPage();
                 }
             }
-            else if (worldChainMode && worldChainAuto && !StoryBlocksAutoNext)
+            else if (worldChainAuto && !StoryBlocksAutoNext)
             {
                 // Boss 胜利、只勾「自动挑战」：从本章第一关重新开始，不切下一章。
                 worldPresenter?.BeginChainStage();
                 worldBattleInFlight = true;
                 InvokeLuaOrFail(onWorldRestartChain, "World.RestartChain");
                 SetStatus("World chain auto challenge: restarting current chapter.");
-            }
-            else if (!worldChainMode)
-            {
-                // 类型 1：保持原刷新行为（结算确认 → op=1 刷新章节状态）
-                InvokeLuaOrFail(onWorldRefresh, "World.Continue");
             }
             else
             {

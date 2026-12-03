@@ -4,6 +4,13 @@
 
 ## 当前客户端链路
 
+### 界面 ID 与首次进入
+
+- `excel/ui_config.xlsx / ui_registry` 维护界面 ID、既有 Prefab Key、来源和父级；ID 一旦分配不得重用。此表与功能开放表 `function.xlsx` 用途不同。
+- 表中保留当前 UI Prefab Catalog 的 145 个 Key 与既有 ID。`kind` 和 `remark` 区分功能页面、非页面、登录前界面、未接入及已屏蔽功能；只有 `kind=页面` 的条目允许 `track_first=1`。弹窗、共享框架及页内组件不记录首次进入，已屏蔽功能的预制体只保留备注。
+- 公共事件类型 `1011` 的 `param1` 填已接入的界面 ID，按角色在当前单机 SQLite 的 `unity_ui_visits` 表记录，可查询既有状态；不是每次打开事件，也不推断旧角色更新前的进入历史。
+- 导表使用 `& .\unitydata\tools\Export-UnityOwnedTables.ps1 -Group UiRegistry -Mode Both`；追加 `-ValidateOnly` 校验维护源和客户端、服务端输出一致。剧情和公共事件另用 `-Group Story`。
+
 ### 境界 Spine 展示
 
 - `excel/jingjie_config.xlsx` 的 `icon` 填 `role_{sex}_01`～`role_{sex}_14`；`{sex}` 按角色存档中 `0=男、1=女` 替换为 `m/w`。创角按钮选项 `1/2` 已由登录协议转为存档值，展示层不要再次转换。

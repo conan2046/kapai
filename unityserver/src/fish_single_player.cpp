@@ -3,6 +3,9 @@
 #include "singleton.h"
 #include "init.h"
 #include "script_call.h"
+#include "global_event.h"
+#include "global_event_journal.h"
+#include "library_unity.h"
 #include <sstream>
 #include <vector>
 
@@ -127,8 +130,14 @@ namespace
 		CDatabaseSql* pDb = getDb.GetDbConnect();
 		if(pDb == NULL || !pDb->IsSqlite()) return false;
 		std::ostringstream sql;
-		sql << "BEGIN IMMEDIATE; UPDATE role_info SET money=" << newMoney << " WHERE id=" << pUser->GetRoleId() << "; COMMIT;";
-		return pDb->ExecuteScript(sql.str().c_str());
+		if(!GlobalEventJournal::Ensure(pDb) || !pDb->Query("BEGIN IMMEDIATE")) return false;
+		sql << "UPDATE role_info SET money=" << newMoney << " WHERE id=" << pUser->GetRoleId();
+		if(!pDb->Query(sql.str().c_str()) || !GlobalEventJournal::EnqueueGenerated(pDb,pUser->GetRoleId(),"fish_cast",FishCast,1,0) || !pDb->Query("COMMIT"))
+		{
+			pDb->Query("ROLLBACK");
+			return false;
+		}
+		return true;
 	}
 
 	bool ChargeCast(CUser* pUser, const FishSettings& settings)
@@ -182,44 +191,52 @@ namespace
 		result.itemId = fishId;
 		std::vector<BasketSlot> slots;
 		if(!LoadBasket(roleId, slots)) return false;
+		CGetDbConnect getDb;
+		CDatabaseSql* pDb = getDb.GetDbConnect();
+		if(pDb == NULL || !pDb->IsSqlite() || !GlobalEventJournal::Ensure(pDb) || !pDb->Query("BEGIN IMMEDIATE")) return false;
+		std::ostringstream sql;
 		for(size_t i = 0; i < slots.size(); ++i)
 		{
 			if(slots[i].itemId != fishId || slots[i].quantity >= settings.stackLimit) continue;
 			result.slotIndex = slots[i].slotIndex;
 			result.quantity = slots[i].quantity + 1;
-			CGetDbConnect getDb;
-			CDatabaseSql* pDb = getDb.GetDbConnect();
-			if(pDb == NULL || !pDb->IsSqlite()) return false;
-			std::ostringstream sql;
 			sql << "update fish_basket_slots set quantity=" << result.quantity << " where role_id=" << roleId
 				<< " and slot_index=" << result.slotIndex << " and item_id=" << fishId
 				<< " and quantity=" << slots[i].quantity;
-			return pDb->Query(sql.str().c_str());
+			break;
 		}
-		if(slots.size() >= settings.capacity)
+		if(result.slotIndex == 0xffff && slots.size() >= settings.capacity)
 		{
 			result.discarded = true;
-			return true;
 		}
 		std::vector<bool> occupied(settings.capacity, false);
 		for(size_t i = 0; i < slots.size(); ++i)
 			if(slots[i].slotIndex < settings.capacity) occupied[slots[i].slotIndex] = true;
 		uint16 slotIndex = 0;
 		while(slotIndex < settings.capacity && occupied[slotIndex]) ++slotIndex;
-		if(slotIndex >= settings.capacity)
+		if(result.slotIndex == 0xffff && slotIndex >= settings.capacity)
 		{
 			result.discarded = true;
-			return true;
 		}
-		CGetDbConnect getDb;
-		CDatabaseSql* pDb = getDb.GetDbConnect();
-		if(pDb == NULL || !pDb->IsSqlite()) return false;
-		std::ostringstream sql;
-		sql << "insert into fish_basket_slots(role_id,slot_index,item_id,quantity) values("
-			<< roleId << ',' << slotIndex << ',' << fishId << ",1)";
-		if(!pDb->Query(sql.str().c_str())) return false;
-		result.slotIndex = slotIndex;
-		result.quantity = 1;
+		if(result.slotIndex == 0xffff && !result.discarded)
+		{
+			sql << "insert into fish_basket_slots(role_id,slot_index,item_id,quantity) values("
+				<< roleId << ',' << slotIndex << ',' << fishId << ",1)";
+			result.slotIndex = slotIndex;
+			result.quantity = 1;
+		}
+		bool ok = true;
+		if(!result.discarded)
+		{
+			ok = pDb->Query(sql.str().c_str()) && pDb->Query("SELECT changes()");
+			char** changed = ok ? pDb->GetRow() : NULL;
+			ok = changed && changed[0] && atoi(changed[0]) == 1;
+		}
+		if(!ok || !GlobalEventJournal::EnqueueGenerated(pDb,roleId,"fish_catch",FishCatch,1,fishId) || !pDb->Query("COMMIT"))
+		{
+			pDb->Query("ROLLBACK");
+			return false;
+		}
 		return true;
 	}
 }
@@ -276,13 +293,16 @@ void CFishSinglePlayerService::SendBasket(CUser* pUser)
 void CFishSinglePlayerService::Start(CUser* pUser, uint8 face)
 {
 	if(pUser == NULL) return;
+	boost::recursive_mutex::scoped_lock userLock(pUser->m_mutex);
+	if(!GlobalEvents().DrainJournal(pUser)) { SendError(pUser, FISH_OP_START, "任务事件同步失败，请重试"); return; }
 	FishSettings settings;
 	if(!LoadSettings(settings)) { SendError(pUser, FISH_OP_START, "钓鱼配置缺失"); return; }
-	boost::mutex::scoped_lock lock(m_mutex);
+	boost::unique_lock<boost::mutex> lock(m_mutex);
 	Session& session = m_sessions[pUser->GetRoleId()];
 	if(!session.joined) { SendError(pUser, FISH_OP_START, "请先进入钓鱼点"); return; }
 	if(session.fishing) { SendError(pUser, FISH_OP_START, "正在垂钓中"); return; }
-	if(!ChargeCast(pUser, settings)) { SendError(pUser, FISH_OP_START, "金币不足"); return; }
+	if(pUser->GetMoney() < (int)settings.goldCost) { SendError(pUser, FISH_OP_START, "金币不足"); return; }
+	if(!ChargeCast(pUser, settings)) { SendError(pUser, FISH_OP_START, "钓鱼保存失败"); return; }
 	session.face = face == 0 ? settings.direction : face;
 	session.duration = RollDuration(settings);
 	session.finishAt = GetSysTime() + session.duration;
@@ -291,29 +311,63 @@ void CFishSinglePlayerService::Start(CUser* pUser, uint8 face)
 	response.SetType(MSG_FISH);
 	response << FISH_OP_START << PRO_SUCCESS << session.duration << session.face << (uint32)pUser->GetMoney();
 	SingletonSocket::instance().SendMsg(pUser->GetSock(), response);
+	lock.unlock();
+	if(!GlobalEvents().DrainJournal(pUser)) cout << "[GlobalEventJournal] fish cast delivery pending role=" << pUser->GetRoleId() << endl;
 }
 
 void CFishSinglePlayerService::Collect(CUser* pUser, uint16 slotIndex)
 {
 	if(pUser == NULL) return;
+	boost::recursive_mutex::scoped_lock userLock(pUser->m_mutex);
+	if(!GlobalEvents().DrainJournal(pUser)) { SendError(pUser, FISH_OP_COLLECT, "任务事件同步失败，请重试"); return; }
+	boost::unique_lock<boost::mutex> lock(m_mutex);
 	CGetDbConnect getDb;
 	CDatabaseSql* pDb = getDb.GetDbConnect();
-	if(pDb == NULL || !pDb->IsSqlite()) { SendError(pUser, FISH_OP_COLLECT, "鱼篓读取失败"); return; }
+	if(pDb == NULL || !pDb->IsSqlite() || !GlobalEventJournal::Ensure(pDb) || !pDb->Query("BEGIN IMMEDIATE")) { SendError(pUser, FISH_OP_COLLECT, "鱼篓读取失败"); return; }
 	std::ostringstream query;
 	query << "select item_id,quantity from fish_basket_slots where role_id=" << pUser->GetRoleId() << " and slot_index=" << slotIndex;
-	if(!pDb->Query(query.str().c_str())) { SendError(pUser, FISH_OP_COLLECT, "鱼篓读取失败"); return; }
+	if(!pDb->Query(query.str().c_str())) { pDb->Query("ROLLBACK"); SendError(pUser, FISH_OP_COLLECT, "鱼篓读取失败"); return; }
 	char** row = pDb->GetRow();
-	if(row == NULL || row[0] == NULL || row[1] == NULL) { SendError(pUser, FISH_OP_COLLECT, "该鱼篓格为空"); return; }
+	if(row == NULL || row[0] == NULL || row[1] == NULL) { pDb->Query("ROLLBACK"); SendError(pUser, FISH_OP_COLLECT, "该鱼篓格为空"); return; }
 	const uint16 itemId = (uint16)atoi(row[0]);
 	const uint16 quantity = (uint16)atoi(row[1]);
-	if(itemId == 0 || quantity == 0 || !pUser->AddBangDingPackage(itemId, quantity)) { SendError(pUser, FISH_OP_COLLECT, "背包空间不足"); return; }
+	std::string before;
+	pUser->GetPackage(before);
+	const uint32 beforeMoney = pUser->m_money;
+	const SUnityLibraryState beforeLibrary = pUser->m_unityLibrary;
+	GlobalEventJournal::ScopedConnection<gyu::db::CDatabaseSql> eventConnection(pUser->m_unityEventTransactionDb);
+	eventConnection.Enter(pDb);
 	std::ostringstream remove;
 	remove << "delete from fish_basket_slots where role_id=" << pUser->GetRoleId() << " and slot_index=" << slotIndex;
-	if(!pDb->Query(remove.str().c_str())) { SendError(pUser, FISH_OP_COLLECT, "鱼篓保存失败"); return; }
+	bool ok = false;
+	try {
+		ok = itemId && quantity && !before.empty() && pUser->AddBangDingPackage(itemId,quantity,NULL,"钓鱼奖励：背包已满");
+		std::string after;
+		if(ok) pUser->GetPackage(after);
+		const std::string save = "UPDATE role_info SET package=" + GlobalEventJournal::Quote(after) + " WHERE id=" + std::to_string(pUser->GetRoleId());
+		ok = ok && !after.empty() && pDb->Query(save.c_str()) && pDb->Query(remove.str().c_str()) && pDb->Query("SELECT changes()");
+		char** changed = ok ? pDb->GetRow() : NULL;
+		ok = changed && changed[0] && atoi(changed[0]) == 1;
+		ok = ok && GlobalEventJournal::EnqueueGenerated(pDb,pUser->GetRoleId(),"fish_collect",FishCollect,quantity,itemId) && pDb->Query("COMMIT");
+	} catch(const std::exception& e) { cout << "[Fish] collect: " << e.what() << endl; ok = false; }
+	eventConnection.Reset();
+	if(!ok) {
+		pDb->Query("ROLLBACK");
+		if(!before.empty()) { pUser->m_unityLibrary.ready = false; pUser->SetPackage(&before[0]); }
+		pUser->m_unityLibrary = beforeLibrary;
+		pUser->m_money = beforeMoney;
+		CNetMessage pack; pack.SetType(PRO_ROLE_PACKAGE); pUser->MakePack(pack); SingletonSocket::instance().SendMsg(pUser->GetSock(),pack);
+		pUser->SendUpdateInfo(EUUT_Money);
+		SendError(pUser, FISH_OP_COLLECT, "鱼篓保存失败"); return;
+	}
 	CNetMessage response;
 	response.SetType(MSG_FISH);
 	response << FISH_OP_COLLECT << PRO_SUCCESS << slotIndex << itemId << quantity;
 	SingletonSocket::instance().SendMsg(pUser->GetSock(), response);
+	lock.unlock();
+	if(beforeMoney != pUser->m_money) pUser->SendUpdateInfo(EUUT_Money);
+	if(beforeLibrary.revision != pUser->m_unityLibrary.revision) CUnityLibraryService::Sync(pUser);
+	if(!GlobalEvents().DrainJournal(pUser)) cout << "[GlobalEventJournal] fish collect delivery pending role=" << pUser->GetRoleId() << endl;
 }
 
 void CFishSinglePlayerService::SyncTime(CUser* pUser)
@@ -334,9 +388,11 @@ void CFishSinglePlayerService::SyncTime(CUser* pUser)
 void CFishSinglePlayerService::Stop(CUser* pUser)
 {
 	if(pUser == NULL) return;
+	boost::recursive_mutex::scoped_lock userLock(pUser->m_mutex);
+	if(!GlobalEvents().DrainJournal(pUser)) { SendError(pUser, FISH_OP_STOP, "任务事件同步失败，请重试"); return; }
 	FishSettings settings;
 	if(!LoadSettings(settings)) { SendError(pUser, FISH_OP_STOP, "钓鱼配置缺失"); return; }
-	boost::mutex::scoped_lock lock(m_mutex);
+	boost::unique_lock<boost::mutex> lock(m_mutex);
 	Session& session = m_sessions[pUser->GetRoleId()];
 	if(!session.fishing)
 	{
@@ -387,6 +443,8 @@ void CFishSinglePlayerService::Stop(CUser* pUser)
 	response << FISH_OP_SUCCESS << PRO_SUCCESS << result.itemId << result.slotIndex << result.quantity
 		<< (uint8)(result.discarded ? 1 : 0) << (uint16)0 << (uint32)pUser->GetMoney();
 	SingletonSocket::instance().SendMsg(pUser->GetSock(), response);
+	lock.unlock();
+	if(settled && !GlobalEvents().DrainJournal(pUser)) cout << "[GlobalEventJournal] fish catch delivery pending role=" << pUser->GetRoleId() << endl;
 }
 
 void CFishSinglePlayerService::Exit(CUser* pUser)
@@ -405,9 +463,16 @@ void CFishSinglePlayerService::Exit(CUser* pUser)
 void CFishSinglePlayerService::Tick(CUser* pUser)
 {
 	if(pUser == NULL) return;
+	{
+		boost::mutex::scoped_lock lock(m_mutex);
+		std::map<uint32, Session>::const_iterator it = m_sessions.find(pUser->GetRoleId());
+		if(it == m_sessions.end() || !it->second.joined || !it->second.fishing || it->second.finishAt > GetSysTime()) return;
+	}
+	boost::recursive_mutex::scoped_lock userLock(pUser->m_mutex);
+	if(!GlobalEvents().DrainJournal(pUser)) return;
 	FishSettings settings;
 	if(!LoadSettings(settings)) return;
-	boost::mutex::scoped_lock lock(m_mutex);
+	boost::unique_lock<boost::mutex> lock(m_mutex);
 	std::map<uint32, Session>::iterator it = m_sessions.find(pUser->GetRoleId());
 	if(it == m_sessions.end() || !it->second.joined || !it->second.fishing || it->second.finishAt > GetSysTime()) return;
 	uint16 fishId = 0;
@@ -438,4 +503,6 @@ void CFishSinglePlayerService::Tick(CUser* pUser)
 	response << FISH_OP_SUCCESS << PRO_SUCCESS << result.itemId << result.slotIndex << result.quantity
 		<< (uint8)(result.discarded ? 1 : 0) << nextDuration << (uint32)pUser->GetMoney();
 	SingletonSocket::instance().SendMsg(pUser->GetSock(), response);
+	lock.unlock();
+	if(!GlobalEvents().DrainJournal(pUser)) cout << "[GlobalEventJournal] fish delivery pending role=" << pUser->GetRoleId() << endl;
 }

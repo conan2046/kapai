@@ -1,4 +1,6 @@
 #include "global_event.h"
+#include "global_event_journal.h"
+#include "unity_currency_event_transaction.h"
 #include "user.h"
 #include "jingjie_unity.h"
 #include "arena.h"
@@ -11,6 +13,7 @@
 #include "award_manager.h"
 #include <algorithm>
 #include <functional>	  // For greater<int>( )
+#include <stdexcept>
 #include <boost/format.hpp>
 #include <time.h>
 #include <vector>
@@ -630,12 +633,13 @@ int CUser::GetAllZhenFaPower()
 	return allPower;
 }
 
-void CUser::SetZhaDanHistory(vector<string> &history)
+bool CUser::SetZhaDanHistory(vector<string> &history)
 {
 	CGetDbConnect getDb;
-	CDatabaseSql *pDb = getDb.GetDbConnect();
+	CDatabaseSql *pDb = m_unityEventTransactionDb != nullptr ? m_unityEventTransactionDb : getDb.GetDbConnect();
 	if(pDb == NULL)
-		return;
+		return false;
+	if(history.empty())return true;
 
 	char sql[40960];
 	uint32 historyLimit = 10;
@@ -643,7 +647,7 @@ void CUser::SetZhaDanHistory(vector<string> &history)
 	{
 		SHappyWheelConfig happyWheelConfig;
 		if (!SingletonCHuoDongAwardManager::instance().GetHappyWheelConfig(happyWheelConfig))
-			return;
+			return false;
 		historyLimit = happyWheelConfig.historyLimit;
 		snprintf(sql, sizeof(sql), "insert INTO `happy_wheel_log` (`role_id`, `data`, `created_at`) values ");
 	}
@@ -659,7 +663,7 @@ void CUser::SetZhaDanHistory(vector<string> &history)
 			snprintf(sql + size, sizeof(sql) - size, " (NULL, '%d','%d','%s'),", 0, GetRoleId(), history[i].c_str());
 	}
 	sql[strlen(sql) - 1] = ';';
-	pDb->Query(sql);
+	if(!pDb->Query(sql) && m_unityEventTransactionDb != nullptr)return false;
 	if (pDb->IsSqlite())
 	{
 		char trimSql[512];
@@ -667,7 +671,7 @@ void CUser::SetZhaDanHistory(vector<string> &history)
 			"delete from happy_wheel_log where role_id=%d and id not in "
 			"(select id from happy_wheel_log where role_id=%d order by id desc limit %u);",
 			GetRoleId(), GetRoleId(), historyLimit);
-		pDb->Query(trimSql);
+		if(!pDb->Query(trimSql) && m_unityEventTransactionDb != nullptr)return false;
 	}
 
 	uint32 size = history.size();
@@ -695,7 +699,7 @@ void CUser::SetZhaDanHistory(vector<string> &history)
 		for (uint32 i = 0; i < history.size(); i++)
 			m_zhaDanHistory.push_back(history[i]);
 	}
-
+	return true;
 }
 
 void CUser::GetZhaDanHistory(vector<string> &history)
@@ -4227,7 +4231,7 @@ bool CUser::NoLockAddPackage(SItemInstance &item,const char *mailMsg)
 	// 背包满发邮件
 	SMailData mdata;
 	mdata.AddAward(item.tmplId, 0, addNum);
-	if(m_unityAlchemyDb != nullptr)
+	if(m_unityAlchemyDb != nullptr || m_unityEventTransactionDb != nullptr)
 		return CUnityAlchemyService::OverflowMail(this,item.tmplId,addNum,mailMsg);
 	if(mailMsg == NULL)
 		SendSystemMail(m_roleId,LANGUAGE_TRANSFORM_1998,&mdata);
@@ -6670,7 +6674,6 @@ bool CUser::PetLevelUp(uint16 petId,uint16 costItemId,uint8 costItemNum,CNetMess
 	SItemTemplate *pItem = SingletonItemManager::instance().GetItem(costItemId);
 	if(pItem == NULL)
 		return false;
-
 	bool isLevelUp = false;
 	bool updatePower = false;
 	SPet *pPet = NULL;
@@ -7399,6 +7402,15 @@ int64 CUser::AddExp(int64 exp, bool isSend, bool fightEnd, int shuangbei/* = 0*/
 
 int CUser::AddPetExp(int64 exp)
 {
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (!m_unityEventTransactionDb) {
+		CGetDbConnect probe; CDatabaseSql* db = probe.GetDbConnect();
+		if (!db) return -1;
+		if (db->IsSqlite()) {
+			tx.reset(new CUnityCurrencyEventTransaction(this));
+			if (!tx->Ready() || !tx->IncludeBattle()) return -1;
+		}
+	}
 	CNetMessage msg;
 	msg.SetType(PRO_UPDATE_CHAR);
 	// Count only serialized pet records; the formation can contain empty slots.
@@ -7413,6 +7425,7 @@ int CUser::AddPetExp(int64 exp)
 		SPet* pPet = GetPet(petId).get();
 		if (pPet != NULL)
 		{
+			const uint16 oldLevel = pPet->level;
 			pPet->exp += exp;
 			uint32 levelUpExp = petMgr.GetLevelUpExp(pPet->level);
 			bool isLevelUp = false;
@@ -7426,12 +7439,19 @@ int CUser::AddPetExp(int64 exp)
 			if (isLevelUp)
 			{
 				pPet->Init(this);
+				if (m_unityEventTransactionDb) {
+					if (!GlobalEventJournal::EnqueueGenerated(m_unityEventTransactionDb, GetRoleId(), "hero_battle_level", HeroLevelGain, pPet->level - oldLevel, petId)) {
+						if (tx) return -1;
+						throw std::runtime_error("hero level event write failed");
+					}
+				} else GlobalEvents().Publish(this, HeroLevelGain, pPet->level - oldLevel, petId);
 				UpdatePet(petId);
 			}
 			msg << petId << pPet->exp;
 			num++;
 		}
 	}
+	if (tx && !tx->Commit("hero_experience", 0, 0, 0)) return -1;
 	if (num > 0)
 	{
 		msg.WriteData(pos, &num, sizeof(num));
@@ -8542,10 +8562,10 @@ void CUser::SaveDataSimple()
 	pDb->Query(fmt.str().c_str());
 }
 
-void CUser::NoLockSaveData(CDatabaseSql *pDb)
+bool CUser::NoLockSaveData(CDatabaseSql *pDb, bool preserveOnlineState)
 {
 	if(m_roleId == 0)
-		return;
+		return false;
 	CUnityJingJieService::Instance().Flush(this);
 	SingletonCSimpleRoleDataMgr::instance().UpdateLastLoginTime(m_roleId);
 
@@ -8706,10 +8726,24 @@ void CUser::NoLockSaveData(CDatabaseSql *pDb)
 		% m_roleId		// 1
 		;
 
-	if(pDb != NULL)
-	{
-		pDb->Query(fmt.str().c_str());
+	std::string statement=fmt.str();
+	if(preserveOnlineState){
+		const std::string oldState="state=~1&state";const size_t pos=statement.find(oldState);
+		if(pos==std::string::npos)return false;
+		statement.replace(pos,oldState.size(),"state=state");
 	}
+	return pDb != NULL && pDb->Query(statement.c_str());
+}
+
+bool CUser::EnsureDailyResetSaved()
+{
+	boost::recursive_mutex::scoped_lock lock(m_mutex);
+	if(!m_dailyResetPending)return true;
+	CGetDbConnect connection;CDatabaseSql* db=connection.GetDbConnect();
+	if(!db)return false;
+	if(!db->IsSqlite()){m_dailyResetPending=false;return true;}
+	if(!NoLockSaveData(db,true))return false;
+	m_dailyResetPending=false;return true;
 }
 
 void CUser::SaveData(CDatabaseSql *pDb,bool lock)
@@ -9489,6 +9523,7 @@ void CUser::TimeOutUpdateUserData()
 	HuanLeShengYanClearData();
 #endif
 
+	bool dailyReset=false;
 	if(m_shortArray[MAX_SAVE_NUM-2] != (uint32)day)
 	{
 		SetBitSet(806);
@@ -9498,6 +9533,7 @@ void CUser::TimeOutUpdateUserData()
 		NoticeClientToQueryNewData(1);
 		m_shortArray[MAX_SAVE_NUM-2] = day;
 		InitAndUpdate();
+		dailyReset=true;
 	}
 
 	if(m_shortArray[MAX_SAVE_NUM-1] < (uint32)GetClearWeekTime())
@@ -9522,6 +9558,8 @@ void CUser::TimeOutUpdateUserData()
 	    m_loginHuoYueSign = false;
 	}
 #endif
+	if(dailyReset)m_dailyResetPending=true;
+	if(m_dailyResetPending&&!EnsureDailyResetSaved())cout<<"[GlobalEventJournal] daily reset save pending role="<<m_roleId<<endl;
 }
 
 void CUser::SendXianShiChouAward()
@@ -11340,6 +11378,12 @@ bool CUser::ReadData(uint32 roleId)
 		LoadKuaFu1vs1SaveEnemy(row[47]);
 		LoadXianYuan(row[48]);
 		InitJingJie();
+		// Replay business events only after mission, inventory, formation,
+		// chapter and Unity-owned states have all been loaded for this role.
+		if (pDb->IsSqlite() && !GlobalEvents().DrainJournal(this)) {
+			cout << "[GlobalEventJournal] login replay failed role=" << m_roleId << endl;
+			return false;
+		}
 		SetExtData32(0,GetSysTime());
 		// Keep validation queries after all role_info row fields are consumed:
 		// querying through the same DB handle invalidates the current row buffer.
@@ -13355,7 +13399,7 @@ bool CUser::AddTongBao(int tongbao,uint8 type,int serverId,bool huodongAdd)
 {
 	char sqlBuf[128];
 	CGetDbConnect getDb;
-	CDatabaseSql *pDb = getDb.GetDbConnect();
+	CDatabaseSql *pDb = m_unityEventTransactionDb != nullptr ? m_unityEventTransactionDb : getDb.GetDbConnect();
 	if(pDb == NULL)
 		return false;
 	int sid = serverId;
@@ -21974,7 +22018,10 @@ void CUser::AddHuoYue(int huoyue)
 		if(p != NULL)
 			p->UpdateMemberHuoYue(m_roleId, h);
 	}
-	sCMissionManager.UpdateQuestState(this, EMQCT_39, h);
+	if(m_unityEventTransactionDb != nullptr){
+		if(!GlobalEventJournal::EnqueueGenerated(m_unityEventTransactionDb,GetRoleId(),"activity_points",EMQCT_39,h,0))
+			throw std::runtime_error("活跃度任务事件保存失败");
+	}else sCMissionManager.UpdateQuestState(this, EMQCT_39, h);
 }
 
 void CUser::AddBangExp(int value)
@@ -22083,6 +22130,13 @@ bool CUser::HeroLevelUp(CNetMessage &msg)
 	SItemTemplate *pItem = SingletonItemManager::instance().GetItem(costItemId);
 	if(pItem == NULL)
 		return false;
+	CGetDbConnect probe; CDatabaseSql* probeDb = probe.GetDbConnect();
+	if (!probeDb) { msg << PRO_ERROR << "神将数据读取失败，请重试"; return true; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (probeDb->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(this));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeBattle()) { msg << PRO_ERROR << "神将数据同步失败，请重试"; return true; }
+	}
 
 	bool isLevelUp = false;
 	bool updatePower = false;
@@ -22101,7 +22155,8 @@ bool CUser::HeroLevelUp(CNetMessage &msg)
 			msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0426,TIPS_FAILURE_COLOR);
 			return true;
 		}
-		NoLockDelPackageById(costItemId,costItemNum);
+		const uint16 oldLevel = pPet->level;
+		if (!NoLockDelPackageById(costItemId,costItemNum)) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0425,TIPS_FAILURE_COLOR); return true; }
 		
 		uint32 addexp = pItem->subValue * costItemNum;
 		pPet->exp += addexp;
@@ -22117,17 +22172,15 @@ bool CUser::HeroLevelUp(CNetMessage &msg)
 		if(isLevelUp)
 		{
 			pPet->Init(this);
-			char buf[256];
-			snprintf(buf,sizeof(buf),LANGUAGE_SSJ_0428,PetQualityColor[pPet->quality],pPet->name.c_str(),GGCT_GREEN,pPet->level);
-			SendSysInfo(this,buf);
-
 			if (pPet->chuzhanFlag == 1)
 			{
 				updatePower = true;
 			}
 		}
+		if (tx && !tx->Commit("hero_level", isLevelUp ? HeroLevelGain : 0, pPet->level - oldLevel, petId)) { msg << PRO_ERROR << "神将升级保存失败，请重试"; return true; }
  		msg<<PRO_SUCCESS;
 	}
+	if (isLevelUp) { char buf[256]; snprintf(buf,sizeof(buf),LANGUAGE_SSJ_0428,PetQualityColor[pPet->quality],pPet->name.c_str(),GGCT_GREEN,pPet->level); SendSysInfo(this,buf); }
 	UpdatePet(petId);
 	if(updatePower)
 	{
@@ -22172,6 +22225,13 @@ bool CUser::HeroAutoLevelUp(CNetMessage &msg)
 	msg.ReWrite();
 	msg.SetType(PRO_PET);
 	msg << (uint8)4;
+	CGetDbConnect probe; CDatabaseSql* probeDb = probe.GetDbConnect();
+	if (!probeDb) { msg << PRO_ERROR << "神将数据读取失败，请重试"; return true; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (probeDb->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(this));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeBattle()) { msg << PRO_ERROR << "神将数据同步失败，请重试"; return true; }
+	}
 	bool updatePower = false;
 	SPet *pPet = NULL;
  	{
@@ -22187,7 +22247,8 @@ bool CUser::HeroAutoLevelUp(CNetMessage &msg)
 			msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0426,TIPS_FAILURE_COLOR);
 			return true;
 		}
-		if (level == pPet->level) return true;
+		if (level <= pPet->level) return true;
+		const uint16 oldLevel = pPet->level;
 		double needExp = 0.0;
 		for (size_t i = pPet->level; i < level; i++)
 		{
@@ -22222,7 +22283,7 @@ bool CUser::HeroAutoLevelUp(CNetMessage &msg)
 		pPet->exp = 0 - needExp;
 		for (U16tU32MapIt uit = userCost.begin(); uit !=  userCost.end(); ++uit)
 		{
-			NoLockDelPackageById(uit->first,uit->second);
+			if (!NoLockDelPackageById(uit->first,uit->second)) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0179,TIPS_FAILURE_COLOR); return true; }
 		}
 		
 		pPet->Init(this);
@@ -22230,6 +22291,7 @@ bool CUser::HeroAutoLevelUp(CNetMessage &msg)
 		{
 			updatePower = true;
 		}
+		if (tx && !tx->Commit("hero_auto_level", HeroLevelGain, pPet->level - oldLevel, petId)) { msg << PRO_ERROR << "神将升级保存失败，请重试"; return true; }
  		msg << PRO_SUCCESS << petId;
 	}
 	UpdatePet(petId);
@@ -22253,6 +22315,13 @@ bool CUser::HeroBreak(CNetMessage &msg)
 	{
 		msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0424,TIPS_FAILURE_COLOR);
 		return true;
+	}
+	CGetDbConnect probe; CDatabaseSql* probeDb = probe.GetDbConnect();
+	if (!probeDb) { msg << PRO_ERROR << "神将数据读取失败，请重试"; return true; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (probeDb->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(this));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeBattle()) { msg << PRO_ERROR << "神将数据同步失败，请重试"; return true; }
 	}
 	CHeroCfgManager& mgr = sCHeroCfgManager;
 	bool updatePower = false;
@@ -22288,10 +22357,16 @@ bool CUser::HeroBreak(CNetMessage &msg)
 		for (uint8 ci = 0; ci < costs->size(); ++ci)
 		{
 			SCostData& cost = (*costs)[ci];
-			AddMaterial(cost.costType, 0 - cost.costValue);
+			if (tx) {
+				if (cost.costValue < 0 || (cost.costType >= HDAT_MONEY && cost.costType != HDAT_MONEY && cost.costType != HDAT_YB && cost.costType != HDAT_BANG_YB)
+					|| !((cost.costType == HDAT_YB || cost.costType == HDAT_BANG_YB) ? AddTongBao(-cost.costValue) : SubMaterial(cost.costType, cost.costValue))) {
+					msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0179,TIPS_FAILURE_COLOR); return true;
+				}
+			} else AddMaterial(cost.costType, 0 - cost.costValue);
 		}
 		pPet->breakLevel++;
 		pPet->Init(this, true);
+		if (tx && (!tx->Queue("hero_break_state", EMQCT_20, 1, 0) || !tx->Commit("hero_break", HeroBreakSuccess, 1, petId))) { msg << PRO_ERROR << "神将突破保存失败，请重试"; return true; }
 		NoLockUpdatePet(petId);
  		msg<<PRO_SUCCESS;
 
@@ -22309,7 +22384,7 @@ bool CUser::HeroBreak(CNetMessage &msg)
 		SendUpdateInfo(EUUT_TotalZhanDouLi);
 		SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_Pet, m_roleId, pPet->zhanDouli, 0, pPet->id);
 	}
-	sCMissionManager.UpdateQuestState(this, EMQCT_20);
+	if (!tx) sCMissionManager.UpdateQuestState(this, EMQCT_20);
 	return true;
 }
 
@@ -22524,9 +22599,17 @@ bool CUser::HeroStarUp(CNetMessage &msg)
 	{
 		return false;
 	}
+	CGetDbConnect probe; CDatabaseSql* probeDb = probe.GetDbConnect();
+	if (!probeDb) { msg << PRO_ERROR << "神将数据读取失败，请重试"; return true; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (probeDb->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(this));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeBattle()) { msg << PRO_ERROR << "神将数据同步失败，请重试"; return true; }
+	}
 	{
 		boost::recursive_mutex::scoped_lock lk(m_mutex);
 		pPet = NoLockGetPet(petId).get();
+		if (!pPet) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0424,TIPS_FAILURE_COLOR); return true; }
 		HeroStarCfg* cfg = sCHeroCfgManager.GetHeroStarCfg(pPet->star + 1);
 		if (cfg == NULL)
 		{
@@ -22554,6 +22637,7 @@ bool CUser::HeroStarUp(CNetMessage &msg)
 		for (int i = 0; i < PET_MAX_SKILL_NUM; i++)
 			pPet->skillLevel[i] = cfg->skillLevel;
 		pPet->Init(this);
+		if (tx && (!tx->Queue("hero_star_state", EMQCT_21, 1, 0) || !tx->Commit("hero_star", HeroStarSuccess, 1, petId))) { msg << PRO_ERROR << "神将升星保存失败，请重试"; return true; }
 		if (pPet->chuzhanFlag == 1)
 		{
 			updatePower = true;
@@ -22573,7 +22657,7 @@ bool CUser::HeroStarUp(CNetMessage &msg)
 	ResetPower();
 	SendUpdateInfo(EUUT_TotalZhanDouLi);
 	SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_Pet, m_roleId, pPet->zhanDouli, 0, pPet->id);
-	sCMissionManager.UpdateQuestState(this, EMQCT_21);
+	if (!tx) sCMissionManager.UpdateQuestState(this, EMQCT_21);
 	return true;
 }
 

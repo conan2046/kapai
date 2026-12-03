@@ -8,6 +8,7 @@ using ProjectX.Network;
 using ProjectX.UI;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.Events;
 
 namespace ProjectX.Core
 {
@@ -22,11 +23,16 @@ namespace ProjectX.Core
         bool storyPending,storyFinishing,storyWasWorld,storySuppressOfflineNotice;
         string storyUiSurface;
         string storyText;
+        Button storyRequiredButton;
+        readonly List<Button> storyRequiredClickButtons=new List<Button>();
+        UnityAction storyRequiredListener;
+        int storyRequiredStep;
         public int CurrentStoryStep => storyState?.Value<int>("step") ?? -1;
         public bool IsStoryDialogueOpen => storyDialog?.GameObject.activeInHierarchy==true;
         void ResetStory()
         {
             storyPlacementErrors.Clear();
+            ClearStoryRequiredButton();
             storyAppliedLayouts.Clear();
             storySuppressOfflineNotice=false;
             storyState=null;storyRole=0;storyPending=false;storyShownStep=0;storyFinishing=false;storyUiSurface=null;storyWasWorld=false;
@@ -44,13 +50,22 @@ namespace ProjectX.Core
             if(storyState==null||!storyState.Value<bool>("enabled")||CurrentStoryStep==0)return;
             if(storySteps==null)LoadStoryCatalog();
             if(!storySteps.TryGetValue(CurrentStoryStep,out JObject step))return;
+            // Playback flags can clear while the result, statistics or chapter
+            // completion notice is still covering the world map.
+            if(worldBattleInFlight||IsBattlePresentationActive||worldChapterUnlockNoticeView?.GameObject.activeInHierarchy==true)
+            {
+                ClearStoryRequiredButton();storyGuide?.SetVisible(false);storyDialog?.SetVisible(false);return;
+            }
             bool started=storyState.Value<bool>("started");
+            if(!started || step.Value<int>("force_click")!=1)ClearStoryRequiredButton();
             int expected=step.Value<int>(started?"complete_event_id":"trigger_event_id");
             GlobalEventDefinition e=services.GlobalEvents.Get(expected);
             bool atMain=mainView?.GameObject.activeInHierarchy==true&&services.UiStack.Current==mainView;
             if(!storyPending&&((e.Type==1002&&atMain)||(e.Type==1003&&e.Parameter1==22&&IsJingJieOpen)))
             {RequestStory(1,expected);return;}
             if(!started){ShowStoryGuide(step);return;}
+            if(step.Value<int>("action_type")==7 && worldMapView?.GameObject.activeInHierarchy!=true && storySteps.TryGetValue(step.Value<int>("pre_id"),out JObject entry))
+            {ShowStoryGuide(entry);return;}
             if(step.Value<int>("dialogid")>0)
             {
                 if(worldBattleInFlight||worldBattlePlaybackCoroutine!=null||worldBattleRuntime.PendingResult)return;
@@ -64,7 +79,7 @@ namespace ProjectX.Core
         void ReportStoryUiSurface()
         {
             bool main=mainView?.GameObject.activeInHierarchy==true&&services.UiStack.Current==mainView;
-            bool world=worldView?.GameObject.activeInHierarchy==true||worldMapView?.GameObject.activeInHierarchy==true||worldDetailView?.GameObject.activeInHierarchy==true;
+            bool world=worldView?.GameObject.activeInHierarchy==true||worldMapView?.GameObject.activeInHierarchy==true;
             if(world)storyWasWorld=true;
             string surface=main?"main":IsJingJieOpen?"realm":IsHeroOpen?"hero":"";
             if(surface==storyUiSurface)return;
@@ -95,7 +110,9 @@ namespace ProjectX.Core
         }
         void ApplyStoryPacket(LegacyTcpMessage packet)
         {
-            if(packet.ReadByte()!=128)throw new InvalidOperationException("剧情回包版本错误");
+            byte kind=packet.ReadByte();
+            if(kind==129){ApplyUiVisitAck(JObject.Parse(packet.ReadString()));return;}
+            if(kind!=128)throw new InvalidOperationException("剧情回包版本错误");
             var next=JObject.Parse(packet.ReadString());
             if(storyRole!=services.Player.RoleId||storySession!=services.Network.SessionVersion)return;
             storyPending=false;storyNextRead=Time.realtimeSinceStartup+1f;
@@ -104,7 +121,8 @@ namespace ProjectX.Core
             if(!string.IsNullOrEmpty(error)){storyFinishing=false;ShowToast(error,4);storyNextRead=Time.realtimeSinceStartup+3;}
             if(CurrentStoryStep!=old)
             {
-                storyFinishing=false;storyDialog?.SetVisible(false);storyShownStep=0;
+                ClearStoryRequiredButton();
+                storyFinishing=false;storyDialog?.SetVisible(false);storyGuide?.SetVisible(false);storyShownStep=0;
                 // Refresh authoritative hero/formation data without navigating away.
                 InvokeLuaOrFail(onHeroRedDotRefresh,"Story.HeroSnapshot");
             }
@@ -118,8 +136,25 @@ namespace ProjectX.Core
                 if(prefab==null)throw new InvalidOperationException("剧情预制体缺失："+key);
                 view=new UnityUiView(Instantiate(prefab,GetDynamicUiRoot(),false));
                 view.GameObject.name=prefab.name;
+                // Story guidance and dialogue always render above ordinary UI,
+                // even when their configured anchor belongs to a nested panel.
+                ConfigureStoryOverlay(view.GameObject);
             }
             return view;
+        }
+        static void ConfigureStoryOverlay(GameObject obj)
+        {
+            var canvas=obj.GetComponent<Canvas>();
+            if(canvas==null)canvas=obj.AddComponent<Canvas>();
+            canvas.overrideSorting=true;
+            var sortingLayers=SortingLayer.layers;
+            if(sortingLayers.Length>0)canvas.sortingLayerID=sortingLayers[sortingLayers.Length-1].id;
+            canvas.sortingOrder=short.MaxValue;
+            if(obj.GetComponent<GraphicRaycaster>()==null)obj.AddComponent<GraphicRaycaster>();
+        }
+        static void AlignStoryGuideCenter(RectTransform effect,RectTransform target)
+        {
+            effect.position+=target.TransformPoint(target.rect.center)-effect.TransformPoint(effect.rect.center);
         }
         // Wait for this login's story snapshot, then suppress this session's notice if dialogue takes priority.
         bool TryResolveOfflineStoryPriority(out bool suppress)
@@ -223,9 +258,10 @@ namespace ProjectX.Core
             if(float.IsNaN(x)||float.IsInfinity(x)||float.IsNaN(y)||float.IsInfinity(y))
                 return FailStoryPlacement(view,scope,"offset must be finite");
             string layoutKey=CurrentStoryStep+"|"+scope+"@"+parent.GetInstanceID();
-            if(!storyAppliedLayouts.TryGetValue(view,out string applied)||applied!=layoutKey||root.parent!=parent)
+            Transform overlayParent=GetDynamicUiRoot();
+            if(!storyAppliedLayouts.TryGetValue(view,out string applied)||applied!=layoutKey||root.parent!=overlayParent)
             {
-                if(root.parent!=parent)root.SetParent(parent,false);
+                root.SetParent(parent,false);
                 if(guide)
                 {
                     // story_event coordinates belong to the StoryGuide root, using its authored anchors/pivot.
@@ -239,6 +275,9 @@ namespace ProjectX.Core
                     root.anchorMin=root.anchorMax=new Vector2(.5f,.5f);
                     root.anchoredPosition=new Vector2(x-displacement.x,y-displacement.y);
                 }
+                // Preserve the configured anchor position but escape the anchor's
+                // sibling order and masks so the complete guide is always on top.
+                if(root.parent!=overlayParent)root.SetParent(overlayParent,true);
                 storyAppliedLayouts[view]=layoutKey;
                 configurationChanged=true;
             }
@@ -255,6 +294,17 @@ namespace ProjectX.Core
         void ShowStoryGuide(JObject step)
         {
             if(IsErrorVisible){storyGuide?.SetVisible(false);return;}
+            bool forced=step.Value<int>("force_click")==1 && storyState.Value<bool>("started");
+            GameObject required=forced?FindStoryRequiredTarget(step.Value<string>("target_node")):null;
+            if(forced && (required==null || !required.activeInHierarchy))
+            {ClearStoryRequiredButton();storyGuide?.SetVisible(false);return;}
+            if(forced && !BindStoryRequiredButton(required,step.Value<int>("id")))
+            {storyGuide?.SetVisible(false);return;}
+            if(step.Value<int>("action_type")==8){storyGuide?.SetVisible(false);return;}
+            if(step.Value<int>("action_type")==2 &&
+               (worldView?.GameObject.activeInHierarchy==true || worldStageView?.GameObject.activeInHierarchy==true ||
+                worldMapView?.GameObject.activeInHierarchy==true))
+            {storyGuide?.SetVisible(false);return;}
             if(worldBattleInFlight||worldBattlePlaybackCoroutine!=null||worldBattleRuntime.PendingResult){storyGuide?.SetVisible(false);return;}
             StoryView(ref storyGuide,"UI/StoryGuide");
             var effect=storyGuide.FindNode("SelectImage");
@@ -269,24 +319,96 @@ namespace ProjectX.Core
             int visible=step.Value<int>("select_visible"),side=step.Value<int>("hint_side");
             if((visible!=0&&visible!=1)||(side!=1&&side!=2))
             {FailStoryPlacement(storyGuide,scope,"select_visible must be 0/1 and hint_side must be 1/2");return;}
-            var effectPosition=new Vector2(step.Value<float>("select_offset_x"),step.Value<float>("select_offset_y"));
             var hintPosition=new Vector2(step.Value<float>("hint_offset_x"),step.Value<float>("hint_offset_y"));
-            if(!IsFiniteStoryPoint(effectPosition)||!IsFiniteStoryPoint(hintPosition))
+            if(!IsFiniteStoryPoint(hintPosition))
             {FailStoryPlacement(storyGuide,scope,"child offsets must be finite");return;}
-            // A running step keeps Inspector adjustments; a new step/view/parent reapplies the table.
-            if(!PlaceStoryView(storyGuide,step,true,out bool configurationChanged)||!configurationChanged)return;
-            // Positions are the existing RectTransform Pos X/Y; keep authored anchors, pivots, size and inner layout.
-            effect.GetComponent<RectTransform>().anchoredPosition=effectPosition;
+            // Preserve Inspector adjustments until the step or visible surface changes.
+            if(!PlaceStoryView(storyGuide,step,true,out bool configurationChanged))return;
+            bool aimWorld=forced || step.Value<int>("select_visible")==1;
+            var worldTarget=forced?required:aimWorld?FindStoryRequiredTarget(step.Value<string>("parent_node")):null;
+            aimWorld=worldTarget!=null && worldTarget.activeInHierarchy;
+            if(aimWorld)
+            {
+                var targetRect=worldTarget.transform as RectTransform;
+                var effectRect=effect.transform as RectTransform;
+                if(targetRect==null || effectRect==null){FailStoryPlacement(storyGuide,scope,"guide target must have a RectTransform");return;}
+                // The effect's pivot is not its visual centre; align centres in world space.
+                AlignStoryGuideCenter(effectRect,targetRect);
+            }
+            if(!configurationChanged)return;
             bg.GetComponent<RectTransform>().anchoredPosition=hintPosition;
-            effect.SetActive(visible==1);
+            effect.SetActive(visible==1 && aimWorld);
             bg.SetActive(true);
             leftImage.SetActive(side==1);leftText.SetActive(side==1);
             rightImage.SetActive(side==2);rightText.SetActive(side==2);
             string hint=step.Value<string>("hint");
             leftText.GetComponent<Text>().text=hint;rightText.GetComponent<Text>().text=hint;
             var button=bg.GetComponent<Button>();
-            button.onClick.RemoveAllListeners();button.onClick.AddListener(()=>NavigateStory(step));
+            button.onClick.RemoveAllListeners();
+            button.enabled=!forced;
+            foreach(var graphic in bg.GetComponentsInChildren<Graphic>(true))graphic.raycastTarget=!forced;
+            foreach(var graphic in effect.GetComponentsInChildren<Graphic>(true))graphic.raycastTarget=false;
+            if(!forced)button.onClick.AddListener(()=>NavigateStory(step));
 
+        }
+        GameObject FindStoryRequiredTarget(string path)
+        {
+            if(string.IsNullOrWhiteSpace(path))return null;
+            foreach(string alternative in path.Split('|'))
+            {
+                GameObject target=FindStoryRequiredTargetSingle(alternative);
+                if(target!=null && target.activeInHierarchy)return target;
+            }
+            return null;
+        }
+        GameObject FindStoryRequiredTargetSingle(string path)
+        {
+            string[] parts=path.Split('/');
+            GameObject root=services.UiAssets.FindExisting(parts[0]);
+            if(root==null || !root.activeInHierarchy)
+            {
+                var matches=Resources.FindObjectsOfTypeAll<UiPrefabKey>().Where(x=>x.Key==parts[0]&&x.gameObject.scene.IsValid()&&x.gameObject.activeInHierarchy).ToArray();
+                if(matches.Length!=1)return null;
+                root=matches[0].gameObject;
+            }
+            Transform node=root.transform;
+            for(int i=1;i<parts.Length && node!=null;i++)node=node.Find(parts[i]);
+            return node==null?null:node.gameObject;
+        }
+        bool BindStoryRequiredButton(GameObject target,int stepId)
+        {
+            var button=target.GetComponent<Button>();
+            if(button==null){Debug.LogError("[Story guide] Required target has no Button: "+target.name);return false;}
+            if(storyRequiredButton!=button || storyRequiredStep!=stepId)
+            {
+                ClearStoryRequiredButton();storyRequiredButton=button;storyRequiredStep=stepId;
+                storyRequiredListener=()=>{
+                    if(storyState?.Value<bool>("started")!=true||CurrentStoryStep!=stepId||services?.Network.IsConnected!=true)return;
+                    var packet=LegacyTcpMessage.New();packet.WriteWord(328);packet.WriteByte(4);
+                    packet.WriteString(new JObject{["step"]=stepId,["revision"]=storyState.Value<int>("revision")}.ToString(Newtonsoft.Json.Formatting.None));
+                    services.Network.Send(packet);
+                };
+            }
+            // WorldPresenter places the actual clickable surface on a child
+            // Button; Unity does not bubble that click to the configured Button.
+            var surface=target.transform.Find("RuntimeHitSurface");
+            var surfaceButton=surface!=null?surface.GetComponent<Button>():null;
+            BindStoryClickButton(button);
+            if(surfaceButton!=null)BindStoryClickButton(surfaceButton);
+            return true;
+        }
+        void BindStoryClickButton(Button button)
+        {
+            if(!storyRequiredClickButtons.Contains(button))storyRequiredClickButtons.Add(button);
+            button.onClick.RemoveListener(storyRequiredListener);button.onClick.AddListener(storyRequiredListener);
+        }
+        void ClearStoryRequiredButton()
+        {
+            if(storyRequiredListener!=null)
+                foreach(var button in storyRequiredClickButtons)
+                    if(button!=null)button.onClick.RemoveListener(storyRequiredListener);
+            storyRequiredClickButtons.Clear();
+            storyRequiredButton=null;storyRequiredListener=null;storyRequiredStep=0;
         }
         static bool IsFiniteStoryPoint(Vector2 point)
             =>!float.IsNaN(point.x)&&!float.IsInfinity(point.x)&&!float.IsNaN(point.y)&&!float.IsInfinity(point.y);
@@ -318,7 +440,21 @@ namespace ProjectX.Core
             }
         }
         void HandleStoryRealm(){if(!IsJingJieOpen)InvokeLuaOrFail(onJingJieClicked,"Story.JingJie.Open");}
-        bool StoryBlocksAutoNext => storyState?.Value<bool>("enabled")==true&&CurrentStoryStep>0&&storySteps!=null&&
-            storySteps.Values.Any(s=>s.Value<int>("action_type")==6&&s.Value<int>("id")>=CurrentStoryStep);
+        bool StoryBlocksAutoNext
+        {
+            get
+            {
+                if(storyState?.Value<bool>("enabled")!=true||CurrentStoryStep<=0||storySteps==null)return false;
+                JObject equip=storySteps.Values.FirstOrDefault(s=>s.Value<int>("action_type")==6);
+                int cursor=equip?.Value<int>("id")??0;
+                for(int guard=0;cursor>0&&guard<=storySteps.Count;guard++)
+                {
+                    if(cursor==CurrentStoryStep)return true;
+                    if(!storySteps.TryGetValue(cursor,out JObject row))return false;
+                    cursor=row.Value<int>("pre_id");
+                }
+                return false;
+            }
+        }
     }
 }

@@ -1,4 +1,6 @@
 #include "library_unity.h"
+#include "global_event.h"
+#include "global_event_journal.h"
 #include "library_rules.h"
 #include "user.h"
 #include "init.h"
@@ -89,36 +91,43 @@ void CUnityLibraryService::Load(CUser* u) {
         Revision(u,db);SQL(db,"RELEASE library_load");transaction=false;
     }catch(const std::exception& e){if(transaction){db->Query("ROLLBACK TO library_load");db->Query("RELEASE library_load");}u->m_unityLibrary=SUnityLibraryState();cout<<"[UnityLibrary] load: "<<e.what()<<endl;}
 }
+void CUnityLibraryService::Sync(CUser* u) {
+    if(!u||!u->m_unityLibrary.ready)return;
+    try{const auto& c=Definitions();Send(u,&c);}catch(const std::exception& e){cout<<"[UnityLibrary] sync: "<<e.what()<<endl;}
+}
 void CUnityLibraryService::Obtained(CUser* u,int itemId,int count) {
     boost::recursive_mutex::scoped_lock lock(u->m_mutex);
     if(count<1||!u->m_unityLibrary.ready)return;const auto& c=Definitions();auto book=c.itemBooks.find(itemId);if(book==c.itemBooks.end()||u->m_unityLibrary.obtained.count(book->second))return;
-    CGetDbConnect connection;auto* db=connection.GetDbConnect();bool transaction=false;auto before=u->m_unityLibrary;
-    try{SQL(db,"SAVEPOINT library_obtained");transaction=true;SQL(db,"INSERT OR IGNORE INTO unity_library_book(role_id,book_id,obtained_ms) VALUES("+std::to_string(u->GetRoleId())+","+std::to_string(book->second)+","+std::to_string(Now())+")");u->m_unityLibrary.obtained.insert(book->second);++u->m_unityLibrary.revision;Revision(u,db);SaveInventory(u,db);SQL(db,"RELEASE library_obtained");transaction=false;Send(u,&c);}
-    catch(const std::exception& e){if(transaction){db->Query("ROLLBACK TO library_obtained");db->Query("RELEASE library_obtained");}u->m_unityLibrary=before;cout<<"[UnityLibrary] obtained: "<<e.what()<<endl;}
+    CGetDbConnect connection;auto* parent=u->m_unityEventTransactionDb;auto* db=parent?parent:connection.GetDbConnect();if(!db||!db->IsSqlite())return;bool transaction=false;auto before=u->m_unityLibrary;
+    try{if(!GlobalEventJournal::Ensure(db))throw std::runtime_error("藏书事件初始化失败");SQL(db,"SAVEPOINT library_obtained");transaction=true;SQL(db,"INSERT OR IGNORE INTO unity_library_book(role_id,book_id,obtained_ms) VALUES("+std::to_string(u->GetRoleId())+","+std::to_string(book->second)+","+std::to_string(Now())+")");SQL(db,"SELECT changes()");char** insertedRow=db->GetRow();if(!insertedRow)throw std::runtime_error("藏书获得状态读取失败");bool inserted=atoi(insertedRow[0])==1;u->m_unityLibrary.obtained.insert(book->second);++u->m_unityLibrary.revision;Revision(u,db);SaveInventory(u,db);if(inserted&&!GlobalEventJournal::Enqueue(db,u->GetRoleId(),"library_obtain",std::to_string(book->second),0,LibraryObtain,1,book->second))throw std::runtime_error("藏书获得事件保存失败");SQL(db,"RELEASE library_obtained");transaction=false;if(!parent){Send(u,&c);if(inserted&&!GlobalEvents().DrainJournal(u))cout<<"[GlobalEventJournal] book delivery pending role="<<u->GetRoleId()<<endl;}}
+    catch(const std::exception& e){if(transaction){db->Query("ROLLBACK TO library_obtained");db->Query("RELEASE library_obtained");}u->m_unityLibrary=before;cout<<"[UnityLibrary] obtained: "<<e.what()<<endl;if(parent)throw;}
 }
 bool CUnityLibraryService::AutoSell(CUser* u,int itemId,int count) {
     boost::recursive_mutex::scoped_lock lock(u->m_mutex);
     if(!u->m_unityLibrary.ready)return false;const auto& c=Definitions();auto b=c.itemBooks.find(itemId);if(b==c.itemBooks.end()||!u->m_unityLibrary.activated.count(b->second))return false;
-    auto* item=SingletonItemManager::instance().GetItem(itemId);if(!item)throw std::runtime_error("藏书出售道具配置缺失");int64 sale=library::Sale(item->jiage,count);CGetDbConnect connection;auto* db=connection.GetDbConnect();uint32 before=u->m_money;bool transaction=false;
-    try{SQL(db,"SAVEPOINT library_sale");transaction=true;u->m_money=static_cast<int>(std::min<int64>(CUser::MAX_MONEY,static_cast<int64>(u->m_money)+sale));SaveInventory(u,db);SQL(db,"RELEASE library_sale");transaction=false;u->SendUpdateInfo(EUUT_Money);Send(u,&c);return true;}
+    auto* item=SingletonItemManager::instance().GetItem(itemId);if(!item)throw std::runtime_error("藏书出售道具配置缺失");int64 sale=library::Sale(item->jiage,count);CGetDbConnect connection;auto* parent=u->m_unityEventTransactionDb;auto* db=parent?parent:connection.GetDbConnect();uint32 before=u->m_money;bool transaction=false;
+    try{SQL(db,"SAVEPOINT library_sale");transaction=true;u->m_money=static_cast<int>(std::min<int64>(CUser::MAX_MONEY,static_cast<int64>(u->m_money)+sale));SaveInventory(u,db);SQL(db,"RELEASE library_sale");transaction=false;if(!parent){u->SendUpdateInfo(EUUT_Money);Send(u,&c);}return true;}
     catch(...){if(transaction){db->Query("ROLLBACK TO library_sale");db->Query("RELEASE library_sale");}u->m_money=before;throw;}
 }
 std::vector<SAttrData> CUnityLibraryService::CombatAttributes(CUser* u) { return u&&u->m_unityLibrary.ready?u->m_unityLibrary.attributes:std::vector<SAttrData>(); }
 void CUnityLibraryService::Handle(CUser* u,unsigned char op,const std::string& payload) {
     boost::recursive_mutex::scoped_lock lock(u->m_mutex);
-    CGetDbConnect connection;auto* db=connection.GetDbConnect();if(!db||!db->IsSqlite())return;const Config* config=nullptr;std::string request,bag;auto before=u->m_unityLibrary;bool transaction=false,mutated=false,committed=false;
-    try{if(op>1||payload.size()>2048)throw std::runtime_error("不支持的藏书阁操作");config=&Definitions();rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject())throw std::runtime_error("藏书阁请求错误");request=T(input,"request_id");if(request.empty()||request.size()>64)throw std::runtime_error("藏书请求标识错误");Ensure(db);SQL(db,"SAVEPOINT library_command");transaction=true;u->m_unityLibrary=State(u,db,*config);before=u->m_unityLibrary;
+    CGetDbConnect connection;auto* db=connection.GetDbConnect();if(!db||!db->IsSqlite())return;const Config* config=nullptr;std::string request,bag;auto before=u->m_unityLibrary;bool transaction=false,mutated=false,committed=false;int eventType=0,eventParameter=0;
+    try{if(op>1||payload.size()>2048)throw std::runtime_error("不支持的藏书阁操作");rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject())throw std::runtime_error("藏书阁请求错误");request=T(input,"request_id");if(request.empty()||request.size()>64)throw std::runtime_error("藏书请求标识错误");config=&Definitions();if(!GlobalEvents().DrainJournal(u)||!GlobalEventJournal::Ensure(db))throw std::runtime_error("任务事件同步失败，请重试");Ensure(db);SQL(db,"SAVEPOINT library_command");transaction=true;u->m_unityLibrary=State(u,db,*config);before=u->m_unityLibrary;
         if(op){SQL(db,"SELECT payload FROM unity_library_request WHERE role_id="+std::to_string(u->GetRoleId())+" AND request_id="+Q(request));char** replay=db->GetRow();if(replay){if(payload!=replay[0])throw std::runtime_error("重复请求内容不一致");SQL(db,"RELEASE library_command");transaction=false;committed=true;Send(u,config,op,request);return;}
             if(config->open<1||u->GetLevel()<config->open)throw std::runtime_error("藏书阁尚未开放");int id=N(input,"reward_id");auto found=config->rewards.find(id);if(found==config->rewards.end())throw std::runtime_error("藏书奖励不存在");const auto& reward=found->second;const auto& set=config->sets.at(reward.set);
             if(!u->m_unityLibrary.rewards.count(id)){
                 if(T(input,"revision")!=std::to_string(u->m_unityLibrary.revision))throw std::runtime_error("藏书状态已变化，请重新同步");if(Realm(u,*config)<set.realm||u->GetLevel()<set.level)throw std::runtime_error("尚未达到该书套境界");
                 if(reward.kind=="book"){int book=reward.required.at(0),item=config->books.at(book).item;if(u->m_unityLibrary.activated.count(book))throw std::runtime_error("该书籍已激活");if(u->GetMaterial(item)<1)throw std::runtime_error("当前背包没有该书籍");u->GetPackage(bag);mutated=true;if(!u->DelPackageById(item,1))throw std::runtime_error("书籍扣除失败");SQL(db,"INSERT OR IGNORE INTO unity_library_book(role_id,book_id,obtained_ms) VALUES("+std::to_string(u->GetRoleId())+","+std::to_string(book)+","+std::to_string(Now())+")");SQL(db,"UPDATE unity_library_book SET activated_ms="+std::to_string(Now())+" WHERE role_id="+std::to_string(u->GetRoleId())+" AND book_id="+std::to_string(book));u->m_unityLibrary.obtained.insert(book);u->m_unityLibrary.activated.insert(book);}
                 else if(!library::Satisfied(reward.kind,reward.count,reward.required,set.books,u->m_unityLibrary.activated))throw std::runtime_error("请先激活所需书籍");
+                eventType=reward.kind=="book"?LibraryActivate:LibraryReward;eventParameter=reward.kind=="book"?reward.required.at(0):id;
                 SQL(db,"INSERT INTO unity_library_reward VALUES("+std::to_string(u->GetRoleId())+","+std::to_string(id)+","+std::to_string(Now())+")");u->m_unityLibrary.rewards.insert(id);u->m_unityLibrary.attributes=Attributes(*config,u->m_unityLibrary.rewards);++u->m_unityLibrary.revision;Revision(u,db);SaveInventory(u,db);
             }
             SQL(db,"INSERT INTO unity_library_request VALUES("+std::to_string(u->GetRoleId())+","+Q(request)+","+Q(payload)+")");
+            if(eventType&&!GlobalEventJournal::Enqueue(db,u->GetRoleId(),"library",request,0,static_cast<uint16>(eventType),1,eventParameter))throw std::runtime_error("藏书任务事件保存失败");
         }
         SQL(db,"RELEASE library_command");transaction=false;committed=true;if(op){Package(u);Refresh(u);}Send(u,config,op,request);
+        if(eventType&&!GlobalEvents().DrainJournal(u))cout<<"[GlobalEventJournal] library delivery pending role="<<u->GetRoleId()<<endl;
     }catch(const std::exception& e){if(transaction){db->Query("ROLLBACK TO library_command");db->Query("RELEASE library_command");}if(!committed){if(mutated&&!bag.empty()){u->m_unityLibrary.ready=false;u->SetPackage(&bag[0]);}u->m_unityLibrary=before;}Package(u);Send(u,config,op,request,e.what());}
 }
 void CUnityLibraryService::AddSourceAward(CUser* u,const std::string& kind,MultiAward& awards) {

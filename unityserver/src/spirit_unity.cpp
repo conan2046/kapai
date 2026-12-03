@@ -1,4 +1,6 @@
 #include "spirit_unity.h"
+#include "global_event.h"
+#include "global_event_journal.h"
 #include "user.h"
 #include "init.h"
 #include "singleton.h"
@@ -131,7 +133,7 @@ void CUnitySpiritService::Handle(CUser* u,unsigned char op,const std::string& pa
     if(!u)return;boost::recursive_mutex::scoped_lock lock(u->m_mutex);CGetDbConnect connection;auto* db=connection.GetDbConnect();if(!db||!db->IsSqlite())return;
     bool transaction=false,mutated=false,committed=false;Config config;std::string request,before;uint32 money=u->GetMoney();int tongbao=u->GetTongBao();int oldRecord=u->m_unitySpiritRecord;int64 oldRevision=u->m_unitySpiritRevision;auto oldBonus=u->m_unitySpiritBonus;auto oldRoots=u->m_unitySpiritRoots;auto oldWallet=u->m_unitySpiritWallet;
     try{
-        if(op>2||payload.size()>2048)throw std::runtime_error("不支持的聚灵阵操作");config=ReadConfig();rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject()||!input.HasMember("request_id")||!input["request_id"].IsString())throw std::runtime_error("聚灵阵请求格式错误");request=input["request_id"].GetString();if(request.empty()||request.size()>64)throw std::runtime_error("请求标识错误");
+        if(op>2||payload.size()>2048)throw std::runtime_error("不支持的聚灵阵操作");rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject()||!input.HasMember("request_id")||!input["request_id"].IsString())throw std::runtime_error("聚灵阵请求格式错误");request=input["request_id"].GetString();if(request.empty()||request.size()>64)throw std::runtime_error("请求标识错误");config=ReadConfig();if(!GlobalEvents().DrainJournal(u)||!GlobalEventJournal::Ensure(db))throw std::runtime_error("任务事件同步失败，请重试");
         SQL(db,"BEGIN IMMEDIATE");transaction=true;ReadState(u,db,config);oldRecord=u->m_unitySpiritRecord;oldRevision=u->m_unitySpiritRevision;oldBonus=u->m_unitySpiritBonus;oldRoots=u->m_unitySpiritRoots;oldWallet=u->m_unitySpiritWallet;
         if(op){
             SQL(db,"SELECT payload,operation FROM unity_spirit_request WHERE role_id="+std::to_string(u->GetRoleId())+" AND request_id="+Q(request));char** replay=db->GetRow();if(replay){if(payload!=replay[0]||op!=atoi(replay[1]))throw std::runtime_error("重复请求内容不一致");SQL(db,"COMMIT");transaction=false;Send(u,Envelope(u,config,op,request,""));Refresh(u);return;}
@@ -144,8 +146,10 @@ void CUnitySpiritService::Handle(CUser* u,unsigned char op,const std::string& pa
             else{u->m_unitySpiritRoots[type]=next;SQL(db,"UPDATE unity_spirit_root SET record_id="+std::to_string(next)+" WHERE role_id="+std::to_string(u->GetRoleId())+" AND root_type="+std::to_string(type));}
             ++u->m_unitySpiritRevision;u->m_unitySpiritBonus=BuildBonus(config,u->m_unitySpiritRoots);SQL(db,"UPDATE unity_spirit SET revision="+std::to_string(u->m_unitySpiritRevision)+" WHERE role_id="+std::to_string(u->GetRoleId()));SaveWallet(u,db);
             std::string bag;u->GetPackage(bag);SQL(db,"UPDATE role_info SET package="+Q(bag)+",money="+std::to_string(u->GetMoney())+" WHERE id="+std::to_string(u->GetRoleId()));SQL(db,"UPDATE "+GetUserInfoTab(u->GetServerId())+" SET money="+std::to_string(u->GetTongBao())+" WHERE id="+std::to_string(u->GetUserId()));SQL(db,"INSERT INTO unity_spirit_request(role_id,request_id,payload,operation) VALUES("+std::to_string(u->GetRoleId())+","+Q(request)+","+Q(payload)+","+std::to_string(op)+")");
+            if(!GlobalEventJournal::Enqueue(db,u->GetRoleId(),"spirit",request,0,op==1?SpiritArrayUpgrade:SpiritRootUpgrade,1,op==1?next:type))throw std::runtime_error("聚灵任务事件保存失败");
         }
         SQL(db,"COMMIT");transaction=false;committed=true;
         if(op){u->SendUpdateInfo(EUUT_YB);u->SendUpdateInfo(EUUT_Money);Package(u);Refresh(u);}Send(u,Envelope(u,config,op,request,""));
+        if(op&&!GlobalEvents().DrainJournal(u))cout<<"[GlobalEventJournal] spirit delivery pending role="<<u->GetRoleId()<<endl;
     }catch(const std::exception& e){if(transaction)db->Query("ROLLBACK");if(!committed){if(mutated){u->SetPackage(&before[0]);u->m_money=money;u->SetTongBao(tongbao);u->SendUpdateInfo(EUUT_YB);Package(u);u->SendUpdateInfo(EUUT_Money);}u->m_unitySpiritRecord=oldRecord;u->m_unitySpiritRevision=oldRevision;u->m_unitySpiritBonus=oldBonus;u->m_unitySpiritRoots=oldRoots;u->m_unitySpiritWallet=oldWallet;}Send(u,Envelope(u,config,op,request,e.what()));}
 }

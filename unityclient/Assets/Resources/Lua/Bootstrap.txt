@@ -194,11 +194,7 @@ function OnGuildLeave() GuildController.leave() end
 function OnWorldClicked() WorldController.onClick() end
 function OnWorldRedDotRefresh() WorldController.preload() end
 function OnWorldRequestChapter(chapterId) WorldController.requestChapter(chapterId) end
-function OnWorldRequestStage(stageId) WorldController.requestStage(stageId) end
-function OnWorldOpenPreferredStage() WorldController.openPreferredStage() end
 function OnWorldChallenge() WorldController.challengeSelected() end
-function OnWorldSweep() WorldController.sweepSelected() end
-function OnWorldReset(stageId) WorldController.resetStage(stageId) end
 function OnWorldClaimBox(boxId) WorldController.claimBox(boxId) end
 function OnWorldAchievementRequest() WorldController.requestAchievement() end
 function OnWorldAchievementClaim(index) WorldController.claimAchievement(index) end

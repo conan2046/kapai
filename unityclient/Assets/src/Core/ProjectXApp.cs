@@ -157,11 +157,7 @@ namespace ProjectX.Core
         private LuaFunction onGuildLeave;
         private LuaFunction onWorldClicked;
         private LuaFunction onWorldRequestChapter;
-        private LuaFunction onWorldRequestStage;
-        private LuaFunction onWorldOpenPreferredStage;
         private LuaFunction onWorldChallenge;
-        private LuaFunction onWorldSweep;
-        private LuaFunction onWorldReset;
         private LuaFunction onWorldClaimBox;
         private LuaFunction onWorldAchievementRequest;
         private LuaFunction onWorldAchievementClaim;
@@ -173,7 +169,6 @@ namespace ProjectX.Core
         private LuaFunction onWorldContinueChain;
         private LuaFunction onWorldCancelChain;
         private LuaFunction onWorldRestartChain;
-        private bool worldChainMode;
         // CheckBox_2「自动挑战下一章」：BOSS 结算确认后自动进入下一章并发起连战
         private bool worldChainAutoNext;
         private uint pendingAutoNextChapter;
@@ -292,7 +287,6 @@ namespace ProjectX.Core
         private float lastBagUseRewardAt;
         private float bagUseRewardCaptureUntil;
         private Coroutine bagUseRewardRoutine;
-        private readonly List<List<RewardRecord>> pendingWorldSweepGroups = new List<List<RewardRecord>>();
         private UnityUiView heroListView;
         private UnityUiView heroDetailView;
         private UnityUiView heroBagView;
@@ -644,8 +638,7 @@ namespace ProjectX.Core
         public bool IsGuildOpen => guildView != null && services?.UiStack.Current == guildView;
         public bool IsWorldOpen => worldView != null &&
             (services?.UiStack.Current == worldView || worldView.GameObject.activeInHierarchy ||
-             worldStageView?.GameObject.activeInHierarchy == true || worldMapView?.GameObject.activeInHierarchy == true ||
-             worldDetailView?.GameObject.activeInHierarchy == true);
+             worldStageView?.GameObject.activeInHierarchy == true || worldMapView?.GameObject.activeInHierarchy == true);
         public bool IsWelfareOpen => welfareView != null && services?.UiStack.Current == welfareView;
         public int WorldChapterCount => services?.World.ChapterCount ?? 0;
         public int WorldStageCount => services?.World.StageCount ?? 0;
@@ -4178,6 +4171,12 @@ namespace ProjectX.Core
                 // authoritative owner; UI visibility is only presentation state
                 // and can still point at Monopoly while a World fight runs in the
                 // background.
+                if (operation == 6)
+                {
+                    try { ReceiveExpeditionFrame(message); }
+                    catch (Exception e) { StopExpedition("出征数据异常：" + e.Message); }
+                    return;
+                }
                 if (operation == 5)
                 {
                     try

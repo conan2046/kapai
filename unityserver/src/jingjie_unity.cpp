@@ -1,4 +1,6 @@
 #include "jingjie_unity.h"
+#include "global_event.h"
+#include "global_event_journal.h"
 #include "user.h"
 #include "init.h"
 #include "singleton.h"
@@ -63,10 +65,10 @@ bool CUnityJingJieService::Create(uint32 roleId,gyu::db::CDatabaseSql* db,int64 
     return db->Query(sql.str().c_str());
 }
 
-bool CUnityJingJieService::Persist(CUser* user,const State& state)
+bool CUnityJingJieService::Persist(CUser* user,const State& state,bool recordAttempt,uint16 previousId,bool big,bool success)
 {
     CGetDbConnect connection;CDatabaseSql* db=connection.GetDbConnect();
-    if(!Sqlite(db) || !db->Query("BEGIN IMMEDIATE"))return false;
+    if(!Sqlite(db) || (recordAttempt&&!GlobalEventJournal::Ensure(db)) || !db->Query("BEGIN IMMEDIATE"))return false;
     std::ostringstream sql;
     sql<<"INSERT INTO unity_jingjie_state(role_id,version,current_id,experience,failure_count,last_ms,cycle_ms,fraction,revision,attempt,entered,pending,last_request,last_result,offline,legacy_level,legacy_id,legacy_experience,alchemy_rate_fraction) VALUES("
        <<user->GetRoleId()<<",2,"<<state.id<<","<<Quote(std::to_string(state.experience))<<","<<state.failures<<","<<state.lastMs<<","<<state.cycleMs<<","<<state.fraction<<","<<state.revision<<","<<state.attempt<<","<<(state.entered?1:0)
@@ -74,6 +76,8 @@ bool CUnityJingJieService::Persist(CUser* user,const State& state)
        <<") ON CONFLICT(role_id) DO UPDATE SET version=2,current_id=excluded.current_id,experience=excluded.experience,failure_count=excluded.failure_count,last_ms=excluded.last_ms,cycle_ms=excluded.cycle_ms,fraction=excluded.fraction,revision=excluded.revision,attempt=excluded.attempt,entered=excluded.entered,pending=excluded.pending,last_request=excluded.last_request,last_result=excluded.last_result,offline=excluded.offline,alchemy_rate_fraction=excluded.alchemy_rate_fraction";
     bool ok=db->Query(sql.str().c_str());
     if(ok){sql.str("");sql.clear();sql<<"UPDATE role_info SET level="<<state.id<<",exp="<<Quote(std::to_string(state.experience))<<" WHERE id="<<user->GetRoleId();ok=db->Query(sql.str().c_str());}
+    if(ok&&recordAttempt&&success)ok=GlobalEventJournal::Enqueue(db,user->GetRoleId(),"realm",state.lastRequest,0,RealmUpgrade,1,state.id);
+    if(ok&&recordAttempt&&big)ok=GlobalEventJournal::Enqueue(db,user->GetRoleId(),"realm",state.lastRequest,success?1:0,success?GreatRealmSuccess:GreatRealmFailure,1,success?state.id:previousId);
     if(ok)ok=db->Query("COMMIT");
     if(!ok)db->Query("ROLLBACK");
     return ok;
@@ -216,6 +220,7 @@ void CUnityJingJieService::Upgrade(CUser* user,const std::string& requestId,int 
     if(user==NULL || user->GetRoleId()==0)return;
     boost::recursive_mutex::scoped_lock userLock(user->m_mutex),serviceLock(m_mutex);
     State* current=Find(user);if(current==NULL)return;
+    if(!GlobalEvents().DrainJournal(user)){Send(user,*current,"upgrade",0,"","任务事件同步失败，请重试");return;}
     if(!current->pending.empty()){Send(user,*current,"upgrade",0,current->lastResult);return;}
     if(!requestId.empty() && current->lastRequest==requestId){Send(user,*current,"upgrade",0,current->lastResult);return;}
     if(requestId.empty() || requestId.size()>64 || expectedId!=current->id){Send(user,*current,"upgrade",0,"","境界状态已变化，请重新操作");return;}
@@ -259,10 +264,11 @@ void CUnityJingJieService::Upgrade(CUser* user,const std::string& requestId,int 
     if(success){next.experience-=config.needExp;next.id=config.nextId;next.failures=0;}
     else{int64 penalty=config.needExp/10000*config.failPenalty+(config.needExp%10000)*config.failPenalty/10000;next.experience=std::max<int64>(0,next.experience-penalty);++next.failures;}
     next.lastRequest=requestId;next.lastResult=Encode(outcome);if(big)next.pending=next.lastResult;++next.revision;
-    if(!Persist(user,next)){Send(user,*current,"upgrade",0,"","境界存档失败，请重试");return;}
+    if(!Persist(user,next,true,current->id,big,success)){Send(user,*current,"upgrade",0,"","境界存档失败，请重试");return;}
     *current=next;Apply(user,next);
     if(success){user->InitChuZhanPet();user->ResetPower();user->SendUpdateInfo(EUUT_TotalZhanDouLi);}
     Send(user,next,"upgrade",0,next.lastResult);
+    if(!GlobalEvents().DrainJournal(user))cout<<"[GlobalEventJournal] realm delivery pending role="<<user->GetRoleId()<<endl;
 }
 
 void CUnityJingJieService::Acknowledge(CUser* user,const std::string& id,bool offlineNotice)

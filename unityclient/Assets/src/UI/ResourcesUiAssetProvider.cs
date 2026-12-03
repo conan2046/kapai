@@ -141,6 +141,8 @@ namespace ProjectX.UI
             GameObject instance = UnityEngine.Object.Instantiate(reference.Prefab, parent, false);
             instance.name = $"DynamicUi_{key}";
             instance.SetActive(active);
+            var visitMarker = instance.AddComponent<UiVisitMarker>();
+            visitMarker.Initialize(key);
             UiViewSetup.Initialize(instance);
             NormalizeFixedRootOrder(key, instance.transform);
             ProjectX.Foundation.ResourceLoader.Unload(reference);

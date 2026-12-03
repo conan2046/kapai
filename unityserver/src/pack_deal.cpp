@@ -5,6 +5,8 @@
 #include "spirit_unity.h"
 #include "library_unity.h"
 #include "alchemy_unity.h"
+#include "global_event.h"
+#include "unity_currency_event_transaction.h"
 #include "hero_build_selection.h"
 #include "singleton.h"
 #include "protocol.h"
@@ -122,18 +124,6 @@ static bool GetUnityAnswerUsedCount(uint32 roleId, int& usedCount)
 	if(row != NULL && row[0] != NULL)
 		usedCount = atoi(row[0]);
 	return true;
-}
-
-static bool AddUnityAnswerUsedCount(uint32 roleId)
-{
-	CGetDbConnect getDb;
-	CDatabaseSql *pDb = getDb.GetDbConnect();
-	if(pDb == NULL || !pDb->IsSqlite())
-		return false;
-	std::ostringstream sql;
-	sql << "insert into answer_daily_progress(role_id,day_key,used_count) values("
-		<< roleId << ",date('now','localtime'),1) on conflict(role_id,day_key) do update set used_count=used_count+1";
-	return pDb->Query(sql.str().c_str());
 }
 
 static bool RepairLocalRoleNullFields(CDatabaseSql *pDb, uint32 roleId)
@@ -5742,6 +5732,14 @@ void CPackageDeal::AnswerQuestionOption(CNetMessage *pMsg,int sock)
 			msg.ReWrite();
 			msg.SetType(MSG_ANSWER_QUESION);
 			msg<<op;
+			if(unitySettings.isUnitySqlite && pUser->m_isInDaTi)
+			{
+				// Re-entering after closing the UI replaces the unanswered question;
+				// it must not count as an answered question or use the daily round.
+				const uint8 current=pUser->GetExtData8(ED8_35);
+				if(current>0)pUser->SetExtData8(ED8_35,current-1);
+				pUser->m_isInDaTi=false;
+			}
 			int usedAnswerCount = pUser->GetExtData8(ED8_6);
 			if(unitySettings.isUnitySqlite && !GetUnityAnswerUsedCount(pUser->GetRoleId(), usedAnswerCount))
 			{
@@ -5784,12 +5782,7 @@ void CPackageDeal::AnswerQuestionOption(CNetMessage *pMsg,int sock)
 				pUser->SetExtData32(ED32_6,GetSysTime()); // 记录当前答题时间
 				if (pUser->GetExtData8(ED8_35) >= MaxTiMuCnt)
 				{
-					if(unitySettings.isUnitySqlite)
-					{
-						if(!AddUnityAnswerUsedCount(pUser->GetRoleId()))
-							std::cout << "Unity Answer daily progress update failed role=" << pUser->GetRoleId() << std::endl;
-					}
-					else
+					if(!unitySettings.isUnitySqlite)
 						pUser->AddExtData8(ED8_6, 1); // Cocos/MySQL保留原每日计数
 				}
 				pUser->SetBitSet(433);
@@ -5816,15 +5809,34 @@ void CPackageDeal::AnswerQuestionOption(CNetMessage *pMsg,int sock)
 				m_socketServer.SendMsg(pUser->GetSock(),msg);
 				return;
 			}
-			pUser->m_isInDaTi = false; // 重置答题状态
+			bool quizCorrect = pUser->GetVal(1) == answer;
+			bool quizRoundComplete = false;
+			MultiAward quizAwards;
+			if(unitySettings.isUnitySqlite)
+			{
+				if (pUser->GetExtData8(ED8_35) >= MaxTiMuCnt) {
+					sAwardManager.GetRankAward(CRankMgr::ERT_DaTiZhengQueShu, pUser->GetExtData8(ED8_683) + (quizCorrect ? 1 : 0), quizAwards);
+					if (quizAwards.empty() && unitySettings.valid) {
+						SAwardData fallback; fallback.type=unitySettings.fallbackRewardType; fallback.typeId=0; fallback.num=unitySettings.fallbackRewardAmount;
+						quizAwards.push_back(fallback);
+					}
+				}
+				if(!GlobalEvents().AcceptQuizAnswer(pUser,answer,MaxTiMuCnt,quizAwards,quizCorrect,quizRoundComplete))
+				{
+					msg<<PRO_ERROR<<(uint8)1<<0<<"答题记录保存失败，请重试";
+					m_socketServer.SendMsg(pUser->GetSock(),msg);
+					return;
+				}
+			}
+			else pUser->m_isInDaTi = false; // Cocos/MySQL 保持旧流程
 
 			int useTime = GetSysTime() - pUser->GetExtData32(ED32_6); // 答题使用时间
 			if ((useTime > 13) || (useTime < 0))
 				useTime = 13;
-			if (pUser->GetVal(1) == answer) // 回答正确
+			if (quizCorrect) // 回答正确
 			{
 				msg << PRO_SUCCESS << (int)0;
-				pUser->AddExtData8(ED8_683, 1);
+				if (!unitySettings.isUnitySqlite) pUser->AddExtData8(ED8_683, 1);
 			}
 			else // 回答错误
 			{
@@ -5834,20 +5846,16 @@ void CPackageDeal::AnswerQuestionOption(CNetMessage *pMsg,int sock)
 
 			if (pUser->GetExtData8(ED8_35) >= MaxTiMuCnt)
 			{
-				MultiAward rad;
-				sAwardManager.GetRankAward(CRankMgr::ERT_DaTiZhengQueShu, pUser->GetExtData8(ED8_683), rad);
-				if (rad.empty() && unitySettings.isUnitySqlite && unitySettings.valid)
-				{
-					SAwardData fallback;
-					fallback.type = unitySettings.fallbackRewardType;
-					fallback.typeId = 0;
-					fallback.num = unitySettings.fallbackRewardAmount;
-					rad.push_back(fallback);
-					std::cout << "Unity Answer reward config missing; fallback gold role="
-						<< pUser->GetRoleId() << " correct=" << (int)pUser->GetExtData8(ED8_683)
-						<< " amount=" << unitySettings.fallbackRewardAmount << std::endl;
+				if (unitySettings.isUnitySqlite) {
+					msg << static_cast<uint8>(quizAwards.size());
+					for (auto& award : quizAwards) {
+						MakeAwardMsg(award, msg);
+						if (award.type >= HDAT_MONEY) ItemCurrencyLog(pUser->GetRoleId(), MUT_DaTi, 1, award.type, award.num, pUser->GetMaterial(award.type), MUT_DaTi);
+					}
+				} else {
+					sAwardManager.GetRankAward(CRankMgr::ERT_DaTiZhengQueShu, pUser->GetExtData8(ED8_683), quizAwards);
+					SendAndMakeAwardMsg(pUser, quizAwards, msg, false, MUT_DaTi);
 				}
-				SendAndMakeAwardMsg(pUser, rad, msg, false, MUT_DaTi);
 			}
 			m_socketServer.SendMsg(pUser->GetSock(), msg);
 			break;
@@ -15649,6 +15657,13 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 				msg>>type;
 				if(type == 0 || type > 2)
 					return;
+				CUnityCurrencyEventTransaction currencyTransaction(pUser);
+				if(!currencyTransaction.Ready())
+				{
+					msg<<PRO_ERROR<<"摇钱树数据同步失败，请重试";
+					m_socketServer.SendMsg(sock,msg);
+					return;
+				}
 
 				uint8 joinNum = pUser->GetExtData8(type == 1 ? 377 : 378);
 				uint8 freeNum = G_VipConfig[pUser->GetVipLevel()].yaoqianshuNum[type == 1 ? 0 : 1];
@@ -15702,7 +15717,7 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 						m_socketServer.SendMsg(sock,msg);
 						return;
 					}
-					pUser->AddTongBao(-data.cost_value,1);
+					if(!pUser->AddTongBao(-data.cost_value,1)) {msg<<PRO_ERROR<<"摇钱树扣费失败";m_socketServer.SendMsg(sock,msg);return;}
 				}
 				else if(data.cost_type == HDAT_YB)
 				{
@@ -15712,7 +15727,7 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 						m_socketServer.SendMsg(sock,msg);
 						return;
 					}
-					pUser->AddTongBao(-data.cost_value);
+					if(!pUser->AddTongBao(-data.cost_value)) {msg<<PRO_ERROR<<"摇钱树扣费失败";m_socketServer.SendMsg(sock,msg);return;}
 				}
 				else
 				{
@@ -15720,23 +15735,25 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 				}
 
 				char buf[256];
+				const char* rewardLog=NULL;
+				const uint32 rewardAmount=data.get_value;
 				if(data.get_type == HDAT_MONEY)
 				{
 					pUser->AddMoney(data.get_value);
 					snprintf(buf,sizeof(buf),"%s%u",LANGUAGE_SSJ_0421,data.get_value);
-					SaveDate(pUser,24,data.get_value,LANGUAGE_LLD_0106);
+					rewardLog=LANGUAGE_LLD_0106;
 				}
 				else if(data.get_type == HDAT_BANG_YB)
 				{
-					pUser->AddTongBao(data.get_value,1);
+					if(!pUser->AddTongBao(data.get_value,1)) {msg<<PRO_ERROR<<"摇钱树奖励保存失败";m_socketServer.SendMsg(sock,msg);return;}
 					snprintf(buf,sizeof(buf),"%s%u",LANGUAGE_SSJ_0422,data.get_value);
-					SaveDate(pUser,24,data.get_value,LANGUAGE_LLD_0107);
+					rewardLog=LANGUAGE_LLD_0107;
 				}
 				else if(data.get_type == HDAT_YB)
 				{
-					pUser->AddTongBao(data.get_value);
+					if(!pUser->AddTongBao(data.get_value)) {msg<<PRO_ERROR<<"摇钱树奖励保存失败";m_socketServer.SendMsg(sock,msg);return;}
 					snprintf(buf,sizeof(buf),"%s%u",LANGUAGE_SSJ_0423,data.get_value);
-					SaveDate(pUser,24,data.get_value,LANGUAGE_LLD_0108);
+					rewardLog=LANGUAGE_LLD_0108;
 				}
 				else
 					return;
@@ -15772,6 +15789,13 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 						data.cost_value = 0;
 					}
 				}
+				if(!currencyTransaction.Commit("money_tree",MoneyTreeShake,1,type))
+				{
+					msg<<PRO_ERROR<<"摇钱树保存失败，请重试";
+					m_socketServer.SendMsg(sock,msg);
+					return;
+				}
+				if(rewardLog)SaveDate(pUser,24,rewardAmount,rewardLog);
 				msg<<PRO_SUCCESS<<joinNum<<freeNum<<maxNum<<data.cost_type<<data.cost_value<<data.get_type<<data.get_value;
 				m_socketServer.SendMsg(sock,msg);
 				SingletonCMissionManager::instance().UpdateDCMissionComplate(pUser, EMISS_DC_58);
@@ -17817,6 +17841,25 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 				uint32 count = op_type == 0
 					? (isStandaloneHappyWheel ? happyWheelConfig.singleDrawCount : 1)
 					: (isStandaloneHappyWheel ? happyWheelConfig.multiDrawCount : 10);
+				std::unique_ptr<CUnityCurrencyEventTransaction> wheelTransaction;
+				if(isStandaloneHappyWheel)
+				{
+					vector<SZhaDanInfo> configured;
+					awardManager.GetZhaDanShowInfo(configured,awardType);
+					for(const auto& reward:configured)
+					{
+						if(reward.notice || (reward.award>=60000 && reward.award!=HDAT_MONEY && reward.award!=HDAT_BANG_YB && reward.award!=HDAT_YB)
+							|| (reward.award<60000 && !SingletonItemManager::instance().GetItem(reward.award)))
+						{
+							msg<<PRO_ERROR<<"转盘奖励配置不支持事务保存";m_socketServer.SendMsg(pUser->GetSock(),msg);return;
+						}
+					}
+					wheelTransaction.reset(new CUnityCurrencyEventTransaction(pUser));
+					if(!wheelTransaction->Ready()||!wheelTransaction->IncludeInventory())
+					{
+						msg<<PRO_ERROR<<"转盘数据同步失败，请重试";m_socketServer.SendMsg(pUser->GetSock(),msg);return;
+					}
+				}
 
 				int needNum = 0;
 				if (op_type == 0)
@@ -17844,29 +17887,50 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 				vector<string> myHistory, publicHistory;
 				vector<uint8> awardIndexes;
 				int awardIdx = 0;
-				if (!awardManager.AddZhaDanAward(pUser, count, awardType, myHistory, publicHistory,
-					costYB, awardIdx, isStandaloneHappyWheel ? &awardIndexes : NULL))
+				bool drawSucceeded=false;
+				try{drawSucceeded=awardManager.AddZhaDanAward(pUser,count,awardType,myHistory,publicHistory,
+					costYB,awardIdx,isStandaloneHappyWheel ? &awardIndexes : NULL);}
+				catch(const std::exception& e){std::cout<<"[HappyWheel] draw: "<<e.what()<<std::endl;}
+				if (!drawSucceeded)
 				{
 					msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1607, TIPS_FAILURE_COLOR);
 					m_socketServer.SendMsg(pUser->GetSock(), msg);
 					return;
 				}
 
-				pUser->DelPackageById(YAO_SHI, needNum);
-				pUser->AddTongBao(-costYB);
+				const bool keysRemoved=pUser->DelPackageById(YAO_SHI,needNum);
+				const bool currencyRemoved=pUser->AddTongBao(-costYB);
+				if(isStandaloneHappyWheel && (!keysRemoved || !currencyRemoved))
+				{
+					msg<<PRO_ERROR<<"转盘扣费失败";m_socketServer.SendMsg(pUser->GetSock(),msg);return;
+				}
 				pUser->SetExtData32(ext32Idx,pUser->GetExtData32(ext32Idx)
 					+ count * (isStandaloneHappyWheel ? happyWheelConfig.scorePerDraw : 10));
-				msg<<PRO_SUCCESS<<pUser->GetExtData32(ext32Idx)<<(uint8)awardIdx;
-
+				const vector<string> drawHistory=myHistory;
 				if (myHistory.size() > 0)
 				{
-					pUser->SetZhaDanHistory(myHistory);
+					if(!pUser->SetZhaDanHistory(myHistory) && isStandaloneHappyWheel)
+					{
+						msg<<PRO_ERROR<<"转盘记录保存失败";m_socketServer.SendMsg(pUser->GetSock(),msg);return;
+					}
 					if (isStandaloneHappyWheel)
 					{
 						myHistory.clear();
 						pUser->GetZhaDanHistory(myHistory);
 					}
 				}
+				if(wheelTransaction && !wheelTransaction->Commit("happy_wheel",HappyWheelDraw,count,0))
+				{
+					msg<<PRO_ERROR<<"转盘保存失败，请重试";m_socketServer.SendMsg(pUser->GetSock(),msg);return;
+				}
+				if(wheelTransaction)
+					for(size_t i=0;i<awardIndexes.size() && i<drawHistory.size();++i)
+					{
+						const SZhaDanInfo& reward=zhaDanInfo[awardIndexes[i]];
+						SaveDate(pUser,CHuoDongAwardManager::ZHA_DAN+500,reward.award,drawHistory[i].c_str());
+						ItemCurrencyLog(pUser->GetRoleId(),reward.award,reward.num,0,costYB,pUser->GetTongBao(),YBL_ZADAN_CHUIZI);
+					}
+				msg<<PRO_SUCCESS<<pUser->GetExtData32(ext32Idx)<<(uint8)awardIdx;
 				
 				uint8 size = (uint8)myHistory.size();
 				uint8 index;
@@ -26175,33 +26239,9 @@ void CPackageDeal::DealGuanQia(CNetMessage *pMsg, int sock)
 		msg >> type >> mapId >> fixId;
 		gq.GetFixAward(pUser, type, mapId, fixId, msg);
 		break;
-	case 5: // 挑战关卡
-		msg >> type >> mapId >> nodeId;
-		if (type == 1)
-		{
-			CHECK_SYSTEM_OPEN(SOT_4)
-		}
-		else
-		{
-			CHECK_SYSTEM_OPEN(SOT_5)
-		}
-		gq.EnterGuanQiaFight(pUser, type, mapId, nodeId, msg);
-		break;
-	case 6: // 扫荡
-		msg >> type >> mapId >> nodeId;
-		if (type == 1)
-		{
-			CHECK_SYSTEM_OPEN(SOT_4)
-		}
-		else
-		{
-			CHECK_SYSTEM_OPEN(SOT_5)
-		}
-		gq.GuanQiaSaoDang(pUser, type, mapId, nodeId, msg);
-		return;
-	case 7: // 重置关卡
-		msg >> nodeId;
-		gq.GuanQiaReset(pUser, nodeId, msg);
+	case 5: case 6: case 7:
+		msg.ReWrite(); msg.SetType(MSG_GUANQIA);
+		msg << (uint8)31 << "请从章节出征";
 		break;
 	case 11: // 成就
 		gq.GetChengJiuMsg(pUser, msg);
@@ -26245,12 +26285,23 @@ void CPackageDeal::DealGuanQia(CNetMessage *pMsg, int sock)
 			{
 				CHECK_SYSTEM_OPEN(SOT_5)
 			}
-			gq.GuanQiaAutoChain(pUser, type, mapId, nodeId, chainTotal, msg);
-			// 与 case 6 一致：结果帧（op=8 胜利 / op=28 失败）由副本模块自行下发，
-			// 此处 return，避免函数末尾再补发一个空帧。
+			CNetMessage reply;
+			reply.SetType(MSG_GUANQIA);
+			gq.GuanQiaAutoChain(pUser,type,mapId,nodeId,chainTotal,reply);
+			if (reply.GetDataLenExceptHead()) m_socketServer.SendMsg(sock,reply);
 			return;
 		}
-	case 29: // 连战中断（龙崖模式）：服务端无会话状态（每场独立），客户端停发即可
+	case 30: {
+		uint32 id, sequence; uint8 slot, automatic;
+		msg >> id >> sequence >> slot >> automatic;
+		CNetMessage reply;
+		reply.SetType(MSG_GUANQIA);
+		gq.AdvanceExpedition(pUser,id,sequence,slot,automatic != 0,reply);
+		if (reply.GetDataLenExceptHead()) m_socketServer.SendMsg(sock,reply);
+		return;
+	}
+	case 29:
+		gq.CancelExpedition();
 		return;
 	}
 	m_socketServer.SendMsg(sock, msg);

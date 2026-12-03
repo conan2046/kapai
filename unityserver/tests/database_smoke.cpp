@@ -1,4 +1,5 @@
 #include "gyu/g_database.h"
+#include "global_event_journal.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -137,6 +138,43 @@ static int RunDialectSmoke(const char *databasePath)
 
 int main(int argc, char **argv)
 {
+    if(argc == 2 && std::strcmp(argv[1], "--journal") == 0)
+    {
+        CDatabaseSql db;
+        if(!db.ConnectSqlite(":memory:") ||
+           !db.Query("CREATE TABLE role_info(id INTEGER PRIMARY KEY,mission TEXT NOT NULL)") ||
+           !db.Query("INSERT INTO role_info VALUES(1,'old')") || !GlobalEventJournal::Ensure(&db) ||
+           !db.Query("BEGIN") || !GlobalEventJournal::Enqueue(&db,1,"test","request",0,1100,1,42) ||
+           !db.Query("COMMIT")) return Fail(db,"journal setup failed");
+        GlobalEventJournal::Entry event;
+        if(GlobalEventJournal::Next(&db,1,event)!=GlobalEventJournal::ReadResult::Found ||
+           event.type!=1100 || event.parameter!=42) return Fail(db,"journal read failed");
+        if(!db.Query("SAVEPOINT task_test") || !db.Query("UPDATE role_info SET mission='new' WHERE id=1") ||
+           !GlobalEventJournal::Acknowledge(&db,1,event.id,GlobalEventJournal::Consumer::Task) ||
+           !db.Query("ROLLBACK TO task_test") || !db.Query("RELEASE task_test"))
+            return Fail(db,"journal task rollback failed");
+        if(GlobalEventJournal::Next(&db,1,event)!=GlobalEventJournal::ReadResult::Found || event.taskDone)
+            return Fail(db,"rolled-back journal receipt persisted");
+        if(!db.Query("SELECT mission FROM role_info WHERE id=1")) return Fail(db,"mission query failed");
+        char** row=db.GetRow();
+        if(!row || !row[0] || std::strcmp(row[0],"old")!=0) return Fail(db,"rolled-back mission persisted");
+        if(!db.Query("SAVEPOINT task_test") || !db.Query("UPDATE role_info SET mission='new' WHERE id=1") ||
+           !GlobalEventJournal::Acknowledge(&db,1,event.id,GlobalEventJournal::Consumer::Task) ||
+           !db.Query("RELEASE task_test")) return Fail(db,"journal task commit failed");
+        if(GlobalEventJournal::Next(&db,1,event)!=GlobalEventJournal::ReadResult::Found || !event.taskDone || event.storyDone)
+            return Fail(db,"journal consumer receipts are not independent");
+        if(!GlobalEventJournal::Acknowledge(&db,1,event.id,GlobalEventJournal::Consumer::Story) ||
+           GlobalEventJournal::Next(&db,1,event)!=GlobalEventJournal::ReadResult::Empty)
+            return Fail(db,"journal completion failed");
+        if(!db.Query("SAVEPOINT generated_test") ||
+           !GlobalEventJournal::EnqueueGenerated(&db,1,"fish",1119,1,0) ||
+           !GlobalEventJournal::EnqueueGenerated(&db,1,"fish",1119,1,0) ||
+           !db.Query("ROLLBACK TO generated_test") || !db.Query("RELEASE generated_test") ||
+           GlobalEventJournal::Next(&db,1,event)!=GlobalEventJournal::ReadResult::Empty)
+            return Fail(db,"generated event rollback failed");
+        std::cout << "database_journal_smoke=passed driver=sqlite" << std::endl;
+        return EXIT_SUCCESS;
+    }
     if(argc == 4 && std::strcmp(argv[1], "--schema") == 0)
         return RunSchemaSmoke(argv[2], argv[3]);
     if(argc == 3 && std::strcmp(argv[1], "--dialect") == 0)

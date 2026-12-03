@@ -49,7 +49,6 @@ namespace ProjectX.Core
             if (!battleActive) worldBattleInFlight = false;
             worldBattleForegroundRequested = false;
             worldFormationReturnPending = false;
-            worldFormationReturnToDetail = false;
             worldFormationReturnToChapters = false;
             worldYouLiReturnPending = false;
             worldPresenter.ShowWorld();

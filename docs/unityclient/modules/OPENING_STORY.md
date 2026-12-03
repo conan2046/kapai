@@ -7,15 +7,15 @@
 | 顺序 | 玩家流程 | 权威条件或动作 |
 |---|---|---|
 | 1 | 创角进入主界面，播放开场对白 | 实际主界面事件1004 |
-| 2 | 点击提示打开境界 | 功能22实际打开 |
-| 3 | 挂机积累修为，首次小境界突破 | 境界1→2；对白100002 |
+| 2、17 | 点击主角入口打开境界，再点击升级 | 必须点击各自配置的按钮，且功能实际打开、境界达到2 |
+| 3 | 播放突破后对白 | 对白100002完成 |
 | 4 | 伙伴对白结束或跳过 | 奖励包40004：苏全忠57×1 |
 | 5 | 苏全忠自动上阵1号位 | 读取真实阵容 |
-| 6 | 点击提示前往第一章 | 通关Boss10006 |
+| 15、6、13、14 | 点击返回主界面、进入第一章、点击挑战 | 对应按钮实际点击，记录首次进入副本，挑战第一章并等待Boss10006通关 |
 | 7 | 首次流程通关奖励 | 奖励包40005：装备1001绿武器×1 |
 | 8 | 结算后按提示返回主界面 | 暂停章节自动循环/跨章，原勾选值不改 |
 | 9 | 播放穿戴教学对白 | 对白100003 |
-| 10 | 打开神将，选择1号位并穿戴武器 | 记录本次奖励UID；必须实际穿戴给目标神将 |
+| 16、10 | 点击神将入口，点击武器栏并穿戴武器 | 必须点击配置的入口和武器栏；记录本次奖励UID并实际穿戴给目标神将 |
 | 11 | 前往第二章并发起挑战 | 服务端接受章节1002挑战后完成 |
 
 **57的赠送时机是首次小境界突破后的剧情对话完成，不在创角或首次登录时赠送。** 本版三段对白为测试稿，可以直接修改正式表文案。跳过对白仍推进；不能跳过突破、通关或实际穿戴条件。
@@ -23,7 +23,8 @@
 ## 维护源与导出
 
 - unitydata/excel/story_config.xlsx：story_dialog对白、story_event步骤、action_type动作说明。触发和完成只填写公共事件ID；本版只支持一条无分支的开局链。
-- unitydata/excel/event_config.xlsx：唯一公共事件条件定义，当前162条启用，1015/1017为禁用任务示例。任务与剧情独立保存进度。
+- unitydata/excel/event_config.xlsx：唯一公共事件条件定义，1015/1017为禁用任务示例。任务与剧情独立保存进度。
+- story_event 的 `force_click` 为1时，`target_node` 填实际按钮路径；多个可替代路径以 `|` 分隔。必须收到该按钮的真实点击及完成事件，两者都满足才推进；为0时按原事件自动推进。
 - unitydata/excel/reward_fixed.xlsx：正式包40004/40005。本版剧情包仅支持单神将或单装备×1，包内容必须与完成事件的类型和对象一致。
 - 导出入口：Export-UnityOwnedTables.ps1 -Group Story -Mode Both；附加-ValidateOnly校验维护源与输出。Story同时导出公共事件/任务；新增或修改奖励包时还须先运行WorldRewards定向组。
 - 四份运行副本统一生成至server/generated/json_server、unityserver/config/json、client/source/Configs与Resources/ProjectXData/Configs。禁止手改JSON；authoritative旧快照不覆盖新数据。
@@ -42,7 +43,7 @@
 
 - 原对白美术：Assets/Prefabs/Retained/DialogLayer.prefab。
 - 正式复用副本：Assets/Prefabs/Story/StoryDialog.prefab；内容DialogUI/Content、名字DialogUI/bg_Name/Name、立绘DialogUI/NPC、跳过DialogUI/Image_1/btn_Skip。
-- 操作提示：Assets/Prefabs/Story/StoryGuide.prefab，复用Retained/GuideLayer；点击Panel/GuideBg执行引导入口。
+- 操作提示：Assets/Prefabs/Story/StoryGuide.prefab，复用Retained/GuideLayer；强制步骤只提示目标按钮，提示框本身不代替点击目标。
 - 字体、尺寸、内部排版和资源引用留在Prefab；本轮按策划明确要求，挂载节点和XY位置改由Excel逐行控制。原Retained预制体不覆盖，现有正式Story副本也不会被准备工具重新生成覆盖。资源键为UI/StoryDialog和UI/StoryGuide，由项目原生引用索引维护。
 
 ## 验证与测试
@@ -74,16 +75,16 @@
 | 列 | 字段 | 规则 |
 |---|---|---|
 | P | select_visible | 0隐藏SelectImage，1显示；不关闭文字提示。 |
-| Q/R | select_offset_x / select_offset_y | SelectImage的RectTransform Pos X/Pos Y，使用预制体原有锚点。 |
-| S | hint_side | 1：Image_1和Text_1同时显示；2：Image_2和Text_2同时显示，两组互斥。 |
-| T/U | hint_offset_x / hint_offset_y | GuideBg的RectTransform Pos X/Pos Y，使用预制体原有锚点。 |
+| Q | hint_side | 1：Image_1和Text_1同时显示；2：Image_2和Text_2同时显示，两组互斥。 |
+| R/S | hint_offset_x / hint_offset_y | GuideBg的RectTransform Pos X/Pos Y，使用预制体原有锚点。 |
+| T/U | force_click / target_node | 是否必须点击，及对应按钮路径；多个等效目标用 `|` 分隔。 |
 
 两个Text都同步hint正文，显隐按hint_side切换，防止切换后出现旧文字。所有新偏移允许有限小数和负数；非法开关、方向、NaN/Infinity由导出器拦截。SelectImage的Image/Finger使用用户预制体资源和布局，不新增或强制覆盖动画、射线、尺寸。
 
-本版步骤2示范右提示、关闭效果；步骤3示范左提示、开启效果，SelectImage中心对齐升级按钮。新字段的默认子节点位置按用户预制体的325/0填入，原有parent_node和offset_x/y数值保留。正式导出后重新导入story_event客户端资源再测试。
+手势不再配置 X/Y；显示时其中心每帧自动对齐目标按钮的几何中心。引导和对白使用最高排序层，配置挂点仍决定提示文本布局，但不再让引导受挂点的遮挡或裁切影响。
 
 ## Play中手调坐标（2026-10-28）
 
-运行时坐标在进入步骤/对白句子、实例重新创建或挂载父节点变化时应用一次，不再每帧写回。当前步骤内可在Inspector/Scene调整StoryGuide、SelectImage、GuideBg的Pos X/Pos Y，弹窗暂时隐藏再恢复也保留这些临时值。切换步骤、切句、重新挂载或重新进入游戏时恢复表中配置。
+提示框坐标在进入步骤/对白句子、实例重新创建或挂载父节点变化时应用一次。手势持续跟随按钮中心，不支持独立手调坐标。
 
-记录到story_event：StoryGuide对应N/O的offset_x/y；SelectImage对应Q/R的select_offset_x/y；GuideBg对应T/U的hint_offset_x/y。Play中的值不会自动回写Excel，调好后手动填写正式表并保存、导出。
+记录到story_event：StoryGuide对应N/O的offset_x/y；GuideBg对应R/S的hint_offset_x/y。Play中的值不会自动回写Excel，调好后手动填写正式表并保存、导出。

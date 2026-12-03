@@ -1526,6 +1526,116 @@ void CFight::BeginFight(CScene *pScene)
 	BroadcastMsg(msg);
 }
 
+// The client acknowledges one displayed action at a time. Only this live
+// expedition owns these unit states, cooldowns, gauges and the final outcome.
+void CFight::BeginExpedition(int sock)
+{
+	expeditionLive = true;
+	InitActionFirstGroup();
+	InitTeamBuff();
+	RecoverAllUserHp(true);
+	NoLockInitUnitsBeforeFight();
+	CNetMessage enter;
+	NoLockMakeEnterFight(enter);
+	m_fightMsgList.push_back(enter);
+	SendExpeditionFrame(sock,0,false);
+}
+
+bool CFight::ExpeditionTactic(uint8 pos,uint16& skill,int& cost,int& cooldown)
+{
+	skill=0; cost=0; cooldown=0;
+	if (pos==0 || pos>GROUP2_BEGIN || IsEmpty(pos)) return false;
+	auto role=SingletonCSkillMgr::instance().GetHeroSkillRoleCfg(GetHeroId(pos));
+	if (!role || !role->tacticSkillId) return false;
+	auto member=GetFightMember(pos);
+	for (const auto& s:member->GetUnitSkillList()) {
+		if (s.id!=role->tacticSkillId) continue;
+		skill=s.id; cost=GetTacticCost(pos,*role); cooldown=s.leftCD;
+		return IsAlive(pos) && !cooldown && GetTeamRage(pos)>=cost
+			&& !HaveBuff(pos,ESBUFF_NOT_MOVE) && !HaveBuff(pos,ESBUFF_WaitForTurn)
+			&& !HaveBuff(pos,ESBUFF_HunShui) && !HaveBuff(pos,ESBUFF_ChenMo)
+			&& !HaveBuff(pos,ESBUFF_FengYin) && !HaveHunLuan(pos) && !HaveMeiHuo(pos)
+			&& !HaveFanJian(pos) && GetChaoFengTarget(pos)<=0;
+	}
+	return false;
+}
+
+uint8 CFight::NextExpeditionActor(bool& finishRound)
+{
+	// One virtual round spans one average-speed action interval. Retaining
+	// each unit's fraction lets haste and slows affect subsequent intervals.
+	double speed[MAX_MEMBER]={}, sum=0;
+	int count=0;
+	for (uint8 p=1;p<=MAX_MEMBER;++p) {
+		if (IsEmpty(p) || !IsAlive(p)) { expeditionGauge[p-1]=0; continue; }
+		speed[p-1]=std::max(1,GetUnitSpeed(p));
+		sum+=speed[p-1]; ++count;
+	}
+	double remaining=std::max(0.0,1.0-expeditionTime);
+	double elapsed=remaining;
+	uint8 actor=0;
+	for (uint8 p=1;p<=MAX_MEMBER;++p) {
+		if (!speed[p-1]) continue;
+		speed[p-1]/=(sum/count);
+		double delay=std::max(0.0,1.0-expeditionGauge[p-1])/speed[p-1];
+		if (delay<=remaining+1e-9 && (!actor || delay<elapsed-1e-9)) {
+			elapsed=std::min(delay,remaining); actor=p;
+		}
+	}
+	for (uint8 i=0;i<MAX_MEMBER;++i) expeditionGauge[i]+=speed[i]*elapsed;
+	if (actor) expeditionGauge[actor-1]=0;
+	expeditionTime+=elapsed;
+	finishRound=!actor;
+	if (finishRound) expeditionTime=0;
+	return actor;
+}
+
+bool CFight::StepExpedition(int sock,uint32 sequence,uint8 slot,bool automatic,SFastFightResult& result)
+{
+	uint16 skill; int cost,cd;
+	expeditionManualSlot = ExpeditionTactic(slot,skill,cost,cd) && IsRoleSkillUseful(slot,skill) ? slot : 0;
+	if (!expeditionManualSlot && automatic && expeditionCanAutoTactic) {
+		for (uint8 i=0; i<GROUP2_BEGIN; ++i) {
+			uint8 pos=1+(expeditionTacticCursor+i)%GROUP2_BEGIN;
+			if (!ExpeditionTactic(pos,skill,cost,cd) || !IsRoleSkillUseful(pos,skill)) continue;
+			auto role=SingletonCSkillMgr::instance().GetHeroSkillRoleCfg(GetHeroId(pos));
+			if (GetFightMember(pos)->combatStrategy && CombatStrategySkill(pos,*role)!=skill) continue;
+			expeditionManualSlot=pos;
+			break;
+		}
+	}
+	expeditionCanAutoTactic = expeditionManualSlot==0;
+	if (expeditionManualSlot) expeditionTacticCursor=expeditionManualSlot;
+	CalculateFightResult(true);
+	bool done=FastFightEnd(result);
+	SendExpeditionFrame(sock,sequence,done);
+	expeditionManualSlot=0;
+	return done;
+}
+
+void CFight::SendExpeditionFrame(int sock,uint32 sequence,bool done)
+{
+	CNetMessage frame;
+	frame.SetType(PRO_FIGHT_OPTION);
+	frame << (uint8)6 << m_id << sequence << (uint8)done << (uint16)m_fightTurn
+		<< (uint16)GetTeamRage(1) << (uint16)CombatData::Current().Rule("rage_max");
+	frame << (uint8)GROUP2_BEGIN;
+	for(uint8 pos=1;pos<=GROUP2_BEGIN;++pos) {
+		uint16 skill; int cost,cd;
+		bool ready=ExpeditionTactic(pos,skill,cost,cd);
+		auto cfg=skill ? SingletonCSkillMgr::instance().GetSkillCfg(skill) : NULL;
+		frame << pos << (cfg ? cfg->name : std::string()) << (uint16)cost << (uint16)cd << (uint8)ready
+			<< (uint8)std::min(100.0,expeditionGauge[pos-1]*100);
+	}
+	frame << (uint8)MAX_MEMBER;
+	for(uint8 i=0; i<MAX_MEMBER; ++i)
+		frame << (uint8)std::min(100.0,expeditionGauge[i]*100);
+	frame << (uint16)m_fightMsgList.size();
+	for(auto& packet:m_fightMsgList) frame << packet;
+	m_fightMsgList.clear();
+	SingletonSocket::instance().SendMsg(sock,frame);
+}
+
 void CFight::BeginFastFight(SFastFightResult &result, bool isShowFight, int sock)
 {
 	result.Clear();
@@ -12113,7 +12223,7 @@ void CFight::GetOption(uint8 pos,uint8 &option,int &para,uint8 &target)
 		}
 		else if(p->type == EFMT_USER)
 		{
-			if(m_members[pos-1].option == EOTSkill)
+			if(!expeditionLive && m_members[pos-1].option == EOTSkill)
 			{
 				skillId = m_members[pos-1].para;
 				bool canUse = true;
@@ -12192,6 +12302,11 @@ uint16 CFight::GetUnitAISkillId(uint8 pos)
 	HeroSkillRoleCfg *pRoleCfg = mgr.GetHeroSkillRoleCfg(heroId);
 	if(pRoleCfg != NULL)
 	{
+		if (expeditionLive && pos<=GROUP2_BEGIN) {
+			if (p->combatStrategy) return CombatStrategySkill(pos,*pRoleCfg,false);
+			return p->CanUseSkill(pRoleCfg->regularSkillId) && IsRoleSkillUseful(pos,pRoleCfg->regularSkillId)
+				? pRoleCfg->regularSkillId : 0;
+		}
 		if (p->combatStrategy != 0) return CombatStrategySkill(pos,*pRoleCfg);
 		int tacticCost = GetTacticCost(pos,*pRoleCfg);
 		if(p->CanUseSkill(pRoleCfg->tacticSkillId) && GetTeamRage(pos) >= tacticCost
@@ -12927,7 +13042,9 @@ uint8 CFight::MergeUnitAcionMsg(CNetMessage &msg,bool addOtherMsg)
 
 void CFight::CalculateFight(CNetMessage &msg)
 {
-	if(m_fightTurn==0)CombatWriteEntryEvidence();
+	const bool beginRound = !expeditionLive || !expeditionRoundOpen;
+	bool finishRound = !expeditionLive;
+	if(beginRound && m_fightTurn==0)CombatWriteEntryEvidence();
 	m_turnBegin = GetSysTime();
 	m_useSpeekSkill = false;
 	m_actionList.clear();
@@ -12936,17 +13053,15 @@ void CFight::CalculateFight(CNetMessage &msg)
 	m_extActionMsg.ReWrite();
 	m_shareDamageMsg.ReWrite();
 	m_curActionPos=0;
-	m_tacticUsedThisTurn[0] = false;
-	m_tacticUsedThisTurn[1] = false;
-	for(uint8 affixPos=1;affixPos<=MAX_MEMBER;affixPos++)
-	{
-		if(!IsEmpty(affixPos))
-		{
-			m_members[affixPos-1].affixTurnCount.clear();
-			memset(m_members[affixPos-1].affixTurnValue,0,sizeof(m_members[affixPos-1].affixTurnValue));
+	if (beginRound) {
+		m_tacticUsedThisTurn[0] = m_tacticUsedThisTurn[1] = false;
+		for (uint8 pos=1; pos<=MAX_MEMBER; ++pos) {
+			if (IsEmpty(pos)) continue;
+			auto& member=m_members[pos-1];
+			member.affixTurnCount.clear();
+			memset(member.affixTurnValue,0,sizeof(member.affixTurnValue));
 		}
 	}
-
 	msg<<(uint8)1; //战斗结果
 	uint8 damageNum = 0;
 	uint16 numPos = msg.GetDataLen();
@@ -12959,19 +13074,20 @@ void CFight::CalculateFight(CNetMessage &msg)
 		m_actionMsg.ReWrite();
 	}
 	
-	damageNum += AddNewFightUnit(msg);
-	damageNum += ShowDialog(msg);
-	PassiveAction(EFStep_TurnBegin,m_extActionMsg);
-	damageNum += MergeExtActionMsg(msg);
-
+	if (beginRound) {
+		damageNum += AddNewFightUnit(msg);
+		damageNum += ShowDialog(msg);
+		PassiveAction(EFStep_TurnBegin,m_extActionMsg);
+		damageNum += MergeExtActionMsg(msg);
+	}
 	uint8 allMem[MAX_MEMBER];
 	uint8 num = 0;
-	GetAllUnitByOrder(allMem, num);
+	if (beginRound) GetAllUnitByOrder(allMem, num);
 //	GetAllMember(allMem,num);
 //	SortBySpeed(allMem,num);
 
-	// 战斗开始时,第一回合
-	if(m_fightTurn == 0)
+// 战斗开始时,第一回合
+	if(beginRound && m_fightTurn == 0)
 	{
 		InitTeamRageFromAffixes();
 		for(uint8 pos=1;pos<=MAX_MEMBER;++pos)if(IsAlive(pos))CombatEvent("battle_begin",pos,pos,0,0,1,{});
@@ -13001,8 +13117,8 @@ void CFight::CalculateFight(CNetMessage &msg)
 		}
 	}
 
-	// 回合开始时，触发被动
-	for(uint8 i = 0; i < num; i++)
+// 回合开始时，触发被动
+	for(uint8 i = 0; beginRound && i < num; i++)
 	{
 		if(!IsAlive(allMem[i]))
 			continue;
@@ -13013,7 +13129,13 @@ void CFight::CalculateFight(CNetMessage &msg)
 		damageNum += MergeExtActionMsg(msg);
 	}
 
-	do
+	if (expeditionLive) {
+		const uint8 actor = expeditionManualSlot ? expeditionManualSlot : NextExpeditionActor(finishRound);
+		num = actor ? 1 : 0;
+		allMem[0] = actor;
+		expeditionRoundOpen = !finishRound;
+	}
+	while (num > 0)
 	{
 		if(m_forceEnd)
 			break;
@@ -13054,7 +13176,7 @@ void CFight::CalculateFight(CNetMessage &msg)
 		vector<ESkillPassitiveType> passList;
 		passList.push_back(ESkill_Pass_Attr);
 		passList.push_back(ESkill_Pass_DescSelfAllCD);
-		if(CombatData::Current().Rule("cooldown_tick_action_begin"))DecAllSkillCD(src);
+		if(!expeditionManualSlot && CombatData::Current().Rule("cooldown_tick_action_begin"))DecAllSkillCD(src);
 		m_members[src-1].combatHitIndex=0;
 		m_members[src-1].combatNormalHit=false;
 		++m_members[src-1].combatActionIndex;
@@ -13070,7 +13192,11 @@ void CFight::CalculateFight(CNetMessage &msg)
 		uint8 option = EOTNone;
 		int para = 0;
 		uint8 target = 0;
-		GetOption(src,option,para,target);
+		if (expeditionManualSlot) {
+			uint16 skill; int cost,cd;
+			if (!ExpeditionTactic(src,skill,cost,cd)) continue;
+			option=EOTSkill; para=skill;
+		} else GetOption(src,option,para,target);
 		SetOption(src,option,para,target);
 		if(option == EOTNone){DecAllStateEffectTurn(src);continue;}
 		m_actionList.push_back(src);
@@ -13138,7 +13264,7 @@ void CFight::CalculateFight(CNetMessage &msg)
 		
 		CombatEvent("action_end",src,src,0,0,1,{});
 
-		DecAllStateEffectTurn(src);
+		if (!expeditionManualSlot) DecAllStateEffectTurn(src);
 		MakeBuffList(src, m_actionMsg);
 
 		bool addOtherMsg = false;
@@ -13171,9 +13297,9 @@ void CFight::CalculateFight(CNetMessage &msg)
 			if(m_members[src-1].killUnit_ext_IsLimit)
 				break;
 		}
-	}while(num > 0);
+	}
 
-	for(uint8 pos = 0; pos < MAX_MEMBER; pos++)
+	for(uint8 pos = 0; finishRound && pos < MAX_MEMBER; pos++)
 	{
 		if(!m_members[pos].memPtr.empty())
 			TurnOver(pos+1);
@@ -13195,7 +13321,7 @@ void CFight::CalculateFight(CNetMessage &msg)
 		MakeBuffList(pos+1,msg);
 	}
 	msg.WriteData(membersPos,&membersNum,sizeof(membersNum));
-	m_fightTurn++;
+	if (finishRound) m_fightTurn++;
 }
 
 void CFight::ReadBuffListFromMsg(CNetMessage &msg, uint8 &state, vector<uint8> &buffList)
