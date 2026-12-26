@@ -7,6 +7,25 @@ uint32 loadedRole = 0;
 bool slotOpened = false;
 bool slotActive = false;
 int64 nextCultivation = 0, nextFishing = 0, nextMaintenance = 0;
+int slotDay = -1;
+int CurrentSlotDay() { return GetSysYear() * 366 + GetSysYDay(); }
+
+// The first post-midnight request can precede the periodic 11-second maintenance.
+// Advance the role on the same worker before dispatching any new-day command.
+bool AdvanceSlotClock() {
+    if (!InitSysTime()) return false;
+    const int day = CurrentSlotDay();
+    if (slotDay == day) return true;
+    auto role = SingletonOnlineUser::instance().GetUserBySock(1);
+    if (role.get() && role->GetRoleId()) {
+        role->TimeOutUpdateUserData();
+        // Staying in the game counts as today's login, just like reopening the slot.
+        SingletonCMissionManager::instance().UpdateQuestState(role.get(), EMQCT_4, 1);
+        role->SendUpdateMoney(HDAT_HuoYue);
+    }
+    slotDay = day;
+    return true;
+}
 string gameplayError;
 int FailGameplay(const string& value) {
     gameplayError = value;
@@ -70,6 +89,7 @@ PX_API int PX_Open(const char *root, const char *database, const char *schema,
         if (!gpMain->Init(cfg)) return FailGameplay("Game systems could not be initialized");
         if (!AttachSlotPlayer(userId,expectedRole,zone,create!=0,loadedRole))
             return FailGameplay("Save slot identity check failed");
+        slotDay = CurrentSlotDay();
         slotActive = true;
         return 1;
     });
@@ -79,6 +99,7 @@ PX_API int PX_Execute(const unsigned char *data, int size) {
     return RunGameplay([&]() -> int {
         if (!slotActive || !data || size < 2 || size > 16777216)
             return FailGameplay("Invalid game command");
+        if (!AdvanceSlotClock()) return FailGameplay("Game clock unavailable");
         CNetMessage command;
         command.SetType(data[0] | (data[1] << 8));
         if (size > 2) command.WriteData(const_cast<unsigned char*>(data+2),size-2);
@@ -91,7 +112,7 @@ PX_API int PX_Execute(const unsigned char *data, int size) {
 
 PX_API int PX_Tick() {
     return RunGameplay([]() -> int {
-        if (!slotActive || !InitSysTime()) return FailGameplay("Game clock unavailable");
+        if (!slotActive || !AdvanceSlotClock()) return FailGameplay("Game clock unavailable");
         auto role = SingletonOnlineUser::instance().GetUserBySock(1);
         if (!role.get() || !role->GetRoleId()) return 1;
         const auto now = CUnityJingJieService::NowMs();
@@ -118,6 +139,7 @@ PX_API int PX_SaveAs(const char *path) {
     return RunGameplay([&]() -> int {
         if (!slotActive || !path || !*path || std::filesystem::exists(std::filesystem::u8path(path)))
             return FailGameplay("Invalid snapshot destination");
+        if (!AdvanceSlotClock()) return FailGameplay("Game clock unavailable");
         return CreateSqliteSnapshot(path,gameplayError) ? 1 : 0;
     });
 }
