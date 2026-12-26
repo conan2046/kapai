@@ -1,4 +1,7 @@
 ﻿#include "xun_bao_manage.h"
+#include "item.h"
+#include "singleton.h"
+#include <algorithm>
 #include "init.h"
 #include "call_script.h"
 #include "chuangguan_reward_manager.h"
@@ -193,7 +196,7 @@ bool CChuangGuanMapManager::InitSanJie()
 			cfg.rewardId = data[titleArrs[4]].GetInt();
 			cfg.sumWeight = 0;
 			ReadMultiAward(data[titleArrs[5]], cfg.normalReward);
-			const rapidjson::Value &sarr = data[titleArrs[7]];
+			const rapidjson::Value &sarr = data[titleArrs[6]]; // add_fragment, not the reward preview
 			for (size_t si = 0; si < sarr.Size(); si++)
 			{
 				const rapidjson::Value &arr = sarr[si];
@@ -1568,7 +1571,8 @@ void CXunBaoManage::YouLiAwardCheck()
 		for (size_t i = 0; i < cnt; i++)
 		{
 			MultiAward ads;
-			sAwardManager.GetAwardById(ycfg->rewardId, ads);
+			if (sqlite) sAwardManager.GetInventoryAwardById(ycfg->rewardId, ads);
+			else sAwardManager.GetAwardById(ycfg->rewardId, ads);
 			data.smallAwards.push_back(ads);
 			uint16 dlgId = sCChuangGuanMapManager.RandDlgId(ycfg->dlgId);
 			data.dlgs.push_back(dlgId);
@@ -1720,8 +1724,19 @@ void CXunBaoManage::GetYouLiAward(CNetMessage & msg)
 			continue;
 		for (size_t i = 0; i < data->smallAwards.size(); i++)
 		{
-			MergeAwardList(awards, data->smallAwards[i]);
+			auto& batch = data->smallAwards[i];
+			// Saved rolls may reference retired item templates. Repair only that draw.
+			if (sqlite && (batch.empty() || std::any_of(batch.begin(), batch.end(), [](const SAwardData& a) {
+				return a.type < HDAT_MONEY && !SingletonItemManager::instance().GetItem(a.type);
+			}))) {
+				if (!sAwardManager.GetInventoryAwardById(ycfg->rewardId, batch) || batch.empty()) {
+					failed = true;
+					break;
+				}
+			}
+			MergeAwardList(awards, batch);
 		}
+		if (failed) break;
 		for (size_t i = 0; i < data->cnt; i++)
 		{
 			MergeAwardList(awards, ycfg->normalReward);

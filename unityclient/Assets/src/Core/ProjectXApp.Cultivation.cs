@@ -35,7 +35,7 @@ namespace ProjectX.Core
             if(services.JingJie.ApplySnapshot(envelope.State,envelope.Trial?.Big==true))
             {
                 services.Player.ApplyCultivation(checked((ushort)envelope.State.Id),services.JingJie.Experience,services.JingJie.Power);
-                if(previous!=envelope.State.Id && services.Player.IsLoaded && singlePlayerTitleEnabled && activeSaveSlotId>0)
+                if(previous!=envelope.State.Id && services.Player.IsLoaded && activeSaveSlotId>0)
                     singlePlayerSaves.UpdatePlayer(activeSaveSlotId,services.Player.RoleId,services.Player.Name,
                         services.Player.Model,services.Player.Level,services.Player.Power);
             }

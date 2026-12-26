@@ -1,4 +1,5 @@
 #include "utility.h"
+#include "gameplay_path.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1842,7 +1843,7 @@ const char *GetScriptDir()
 	static string scriptDir;
 	if (scriptDir.size() <= 0)
 	{
-		scriptDir = gyu::util::CIniFile::GetValue("script_dir","server",gConfigFile);
+		scriptDir = GameplayPath(gyu::util::CIniFile::GetValue("script_dir","server",gConfigFile));
 	}
 	return scriptDir.c_str();
 }
@@ -3958,7 +3959,7 @@ void PushClientConfigFile(CUser *pUser)
 		for(int i=1;i < CONFIG_FILE_MAXID;i++)
 		{
 			snprintf(buf,sizeof(buf),"clientConfig/%d.txt",i);
-			FILE *fp = fopen(buf,"r");
+			FILE *fp = fopen(GameplayPath(buf).c_str(),"r");
 			if(fp != NULL)
 			{
 				if(fread(buf,FILE_MAX_SIZE,1,fp) == FILE_MAX_SIZE)

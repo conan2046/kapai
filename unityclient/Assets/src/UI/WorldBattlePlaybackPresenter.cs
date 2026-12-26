@@ -57,7 +57,6 @@ namespace ProjectX.UI
             public Image Portrait;
             public RectTransform HealthRoot;
             public Image HealthFill;
-            public RectTransform ActionGauge;
             public BattleUnitHitDefinition HitDefinition;
             public RectTransform NumberRoot;
             public Text StatusLabel;
@@ -192,7 +191,7 @@ namespace ProjectX.UI
 
         public WorldBattlePlaybackPresenter(Transform parent, WorldBattleReplayStore store, IUiResourceProvider resources,
             IUiAssetProvider uiAssets, UnityUiView importedView = null, Action<string> showControlMessage = null,
-            Func<int> loadSpeedStep = null, Action<int> saveSpeedStep = null)
+            Func<int> loadSpeedStep = null, Action<int> saveSpeedStep = null, Action returnToCity = null)
         {
             this.store = store ?? throw new ArgumentNullException(nameof(store));
             this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
@@ -270,6 +269,14 @@ namespace ProjectX.UI
                 speedLabel = null;
                 speedButton.onClick.RemoveAllListeners();
                 speedButton.onClick.AddListener(ToggleSpeed);
+                if (returnToCity != null)
+                {
+                    var city = RequireImportedComponent<Button>("Layer/FightUI/btn_ReturnToCity");
+                    city.transform.SetAsLastSibling();
+                    city.onClick.RemoveAllListeners();
+                    city.onClick.AddListener(() => returnToCity());
+                    city.gameObject.SetActive(true);
+                }
                 skipButton.onClick.RemoveAllListeners();
                 skipButton.onClick.AddListener(RequestSkip);
             }
@@ -311,7 +318,7 @@ namespace ProjectX.UI
                 "Layer/FightUI/bg", "Layer/FightUI/Head", "Layer/FightUI/Round",
                 "Layer/FightUI/CountDown", "Layer/FightUI/Item", "Layer/FightUI/Panel_Shortcut",
                 "Layer/FightUI/btn_Locker", "Layer/FightUI/Pupop_zhenfa", "Layer/FightUI/Pupop_Skill",
-                "Layer/FightUI/ListBg", "Layer/FightUI/Buttons/btn_Flee",
+                "Layer/FightUI/ListBg", "Layer/FightUI/btn_ReturnToCity",
                 "Layer/FightUI/Buttons/btn_Cancel", "Layer/FightUI/Buttons/btn_Auto",
                 "Layer/FightUI/Buttons/btn_Skill_1", "Layer/FightUI/Buttons/btn_Skill_2",
                 "Layer/FightUI/Buttons/btn_Skill_3", "Layer/FightUI/Buttons/btn_Skill_4",
@@ -501,7 +508,6 @@ namespace ProjectX.UI
                 speedStep = Mathf.Clamp(loadSpeedStep(), 0, CocosSpeedLabels.Length - 1);
             ApplySpeedStep(false);
             SkipRequested = false;
-            if (expeditionBar != null) expeditionBar.gameObject.SetActive(store.Live && !store.Finished);
             ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] Show reset skip context={store.FightType} canSkip={store.CanSkip} visible={visible}");
             // Cocos keeps btn_jump visible whenever the account-level feature is
             // unlocked; the packet flag only controls whether this battle may be
@@ -719,75 +725,6 @@ namespace ProjectX.UI
             IsCameraShaking = false;
         }
 
-        private RectTransform expeditionBar;
-        private Text expeditionModeLabel;
-        private readonly List<(Button button, Text label)> expeditionButtons = new List<(Button, Text)>();
-        private Action<byte> onTactic;
-        private Action onToggleTactics;
-
-        public void RefreshExpeditionControls(bool automatic, bool waiting, Action<byte> cast, Action toggle)
-        {
-            if (!store.Live || store.Finished)
-            {
-                if (expeditionBar != null) expeditionBar.gameObject.SetActive(false);
-                return;
-            }
-            foreach (UnitView unit in units.Values)
-            {
-                int index = unit.Data.Position - 1;
-                if (unit.ActionGauge != null && index >= 0 && index < store.ActionGauges.Length)
-                    unit.ActionGauge.anchorMax = new Vector2(store.ActionGauges[index] / 100f, 1f);
-            }
-            onTactic = cast;
-            onToggleTactics = toggle;
-            if (expeditionBar == null)
-            {
-                expeditionBar = new GameObject("ExpeditionTactics", typeof(RectTransform)).GetComponent<RectTransform>();
-                expeditionBar.SetParent(root.transform, false);
-                expeditionBar.anchorMin = new Vector2(.08f, 0);
-                expeditionBar.anchorMax = new Vector2(.92f, 0);
-                expeditionBar.pivot = new Vector2(.5f, 0);
-                expeditionBar.sizeDelta = new Vector2(0, 68);
-                expeditionBar.anchoredPosition = new Vector2(0, 8);
-                var layout = expeditionBar.gameObject.AddComponent<HorizontalLayoutGroup>();
-                layout.spacing = 6;
-                layout.childControlWidth = layout.childControlHeight = true;
-                layout.childForceExpandWidth = layout.childForceExpandHeight = true;
-                Button mode = CreateControlButton(expeditionBar, "Mode", Vector2.zero, "", out expeditionModeLabel);
-                mode.onClick.AddListener(() => onToggleTactics?.Invoke());
-            }
-            expeditionBar.gameObject.SetActive(true);
-            expeditionBar.SetAsLastSibling();
-            expeditionModeLabel.text = $"战意 {store.Rage}/{store.RageLimit}\n{(automatic ? "自动战法" : "手动战法")}";
-            for (int i = 0; i < Math.Max(expeditionButtons.Count,store.Tactics.Count); i++)
-            {
-                if (i == expeditionButtons.Count)
-                {
-                    int index = i;
-                    var button = CreateControlButton(expeditionBar, "Tactic" + i, Vector2.zero, "", out Text label);
-                    button.onClick.AddListener(() => { if (index < store.Tactics.Count) onTactic?.Invoke(store.Tactics[index].Position); });
-                    expeditionButtons.Add((button,label));
-                }
-                var cell = expeditionButtons[i];
-                cell.button.gameObject.SetActive(i < store.Tactics.Count);
-                if (i >= store.Tactics.Count) continue;
-                var tactic = store.Tactics[i];
-                cell.button.interactable = tactic.Ready && !waiting;
-                var hero = store.Units.FirstOrDefault(u => u.Position == tactic.Position);
-                string usage = tactic.Cooldown > 0 ? $"冷却 {tactic.Cooldown}" : $"{tactic.Cost} 战意";
-                cell.label.text = $"{hero?.Name} · {tactic.Name}\n{usage}  行动 {tactic.Gauge}%";
-                cell.label.resizeTextForBestFit = true;
-                cell.label.resizeTextMinSize = 12;
-                cell.label.resizeTextMaxSize = 19;
-                cell.label.rectTransform.anchorMin = Vector2.zero;
-                cell.label.rectTransform.anchorMax = Vector2.one;
-                cell.label.rectTransform.sizeDelta = Vector2.zero;
-            }
-            expeditionModeLabel.rectTransform.anchorMin = Vector2.zero;
-            expeditionModeLabel.rectTransform.anchorMax = Vector2.one;
-            expeditionModeLabel.rectTransform.sizeDelta = Vector2.zero;
-        }
-
         public void ShowOutcome()
         {
             foreach (UnitView unit in units.Values)
@@ -977,27 +914,6 @@ namespace ProjectX.UI
             view.HealthFill = CreateHealthBar(rect, unit, enemy, view.HitDefinition,
                 out RectTransform healthRoot, out RectTransform numberRoot);
             view.HealthRoot = healthRoot;
-            if (store.Live)
-            {
-                var track = new GameObject("行动条", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-                track.raycastTarget = false;
-                track.color = new Color(.10f, .12f, .15f, .9f);
-                var rectTrack = track.rectTransform;
-                rectTrack.SetParent(view.HealthFill.rectTransform, false);
-                rectTrack.anchorMin = Vector2.zero;
-                rectTrack.anchorMax = Vector2.right;
-                rectTrack.pivot = new Vector2(.5f, 1f);
-                rectTrack.sizeDelta = new Vector2(0, 4);
-                rectTrack.anchoredPosition = new Vector2(0, -2);
-                var meter = new GameObject("进度", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-                meter.color = enemy ? new Color(1f, .62f, .2f) : new Color(.24f, .86f, .96f);
-                meter.raycastTarget = false;
-                view.ActionGauge = meter.rectTransform;
-                view.ActionGauge.SetParent(rectTrack, false);
-                view.ActionGauge.anchorMin = Vector2.zero;
-                view.ActionGauge.anchorMax = new Vector2(0, 1);
-                view.ActionGauge.offsetMin = view.ActionGauge.offsetMax = Vector2.zero;
-            }
             view.NumberRoot = numberRoot;
             RefreshBuffs(view, unit.BuffIds);
             // BattleUnitNode:InitNameLabel attaches the label to m_pNode at a

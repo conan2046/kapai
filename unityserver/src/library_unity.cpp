@@ -1,4 +1,5 @@
 #include "library_unity.h"
+#include "gameplay_path.h"
 #include "global_event.h"
 #include "global_event_journal.h"
 #include "library_rules.h"
@@ -32,7 +33,7 @@ struct Config { int open=0; std::map<int,Book> books; std::map<int,int> itemBook
 int64 Now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 std::string Q(const std::string& s) { std::string r="'";for(char c:s){r+=c;if(c=='\'')r+='\'';}return r+"'"; }
 void SQL(gyu::db::CDatabaseSql* db,const std::string& s) { if(!db->Query(s.c_str()))throw std::runtime_error("藏书阁存档失败"); }
-rapidjson::Document Read(const char* file) { std::ifstream f(std::string("json/")+file);if(!f)throw std::runtime_error("藏书阁配置缺失");std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("藏书阁配置格式错误");return d; }
+rapidjson::Document Read(const char* file) { std::ifstream f(GameplayPath(std::string("json/")+file));if(!f)throw std::runtime_error("藏书阁配置缺失");std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("藏书阁配置格式错误");return d; }
 int N(const V& v,const char* key) { if(!v.HasMember(key)||!v[key].IsInt())throw std::runtime_error(std::string("藏书配置整数错误：")+key);return v[key].GetInt(); }
 std::string T(const V& v,const char* key) { if(!v.HasMember(key)||!v[key].IsString())throw std::runtime_error("藏书配置文本错误");return v[key].GetString(); }
 std::vector<int> IDs(const V& v,const char* key) { if(!v.HasMember(key)||!v[key].IsArray())throw std::runtime_error("藏书书目配置错误");std::vector<int> result;std::set<int> seen;for(const auto& x:Array(v[key])){if(!x.IsInt()||x.GetInt()<1||!seen.insert(x.GetInt()).second)throw std::runtime_error("藏书书目重复或错误");result.push_back(x.GetInt());}return result; }

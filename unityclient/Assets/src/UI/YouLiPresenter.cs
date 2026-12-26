@@ -21,7 +21,7 @@ namespace ProjectX.UI
         private readonly ScrollRect scroll;
         private readonly Action<byte> start;
         private readonly Action startAll;
-        private readonly Action<byte> claim;
+        private readonly Action claim;
         private Button oneKeyStart;
         private Button oneKeyClaim;
         private GameObject closeControl;
@@ -29,7 +29,7 @@ namespace ProjectX.UI
         private readonly Func<double> serverNow;
 
         public YouLiPresenter(UnityUiView view, YouLiStore store, HeroStore heroes, int playerLevel,
-            IUiResourceProvider resources, Action<byte> start, Action startAll, Action<byte> claim,
+            IUiResourceProvider resources, Action<byte> start, Action startAll, Action claim,
             GameObject closeTemplate, Action close, Transform redDotTemplate = null, Func<double> serverNow = null)
         {
             this.view = view ?? throw new ArgumentNullException(nameof(view));
@@ -48,6 +48,10 @@ namespace ProjectX.UI
             Transform root = Require(view.GameObject.transform, "youliUI");
             root.gameObject.SetActive(true);
             InstallTitle(root);
+            // Local travel has no assistance quota or remote assistants.
+            SetVisible(Find(root,"xiezhuBg"),false);
+            foreach (string path in new[] { "Panel/Item", "Panel/List", "Panel/Button_L", "Panel/Button_R" })
+                SetVisible(Find(root,path),false);
             InstallClose(closeTemplate, close);
             template = Require(root, "Item");
             template.gameObject.SetActive(false);
@@ -55,7 +59,7 @@ namespace ProjectX.UI
             content = CreateContent(list, out scroll);
 
             oneKeyStart = Bind(Find(root, "Btn_youli"), startAll);
-            oneKeyClaim = Bind(Find(root, "Btn_lingqu"), ClaimFirstReady);
+            oneKeyClaim = Bind(Find(root, "Btn_lingqu"), () => this.claim());
             store.Changed += Render;
             heroes.Changed += Render;
             Render();
@@ -176,6 +180,8 @@ namespace ProjectX.UI
                 RedDotVisual.Set(card.transform, ready, redDotTemplate);
                 Transform item = Find(card.transform, "Item");
                 SetVisible(Find(item, "Text_1"), ready);
+                SetVisible(Find(item, "Text_2"), value.IsActive && !ready);
+                SetVisible(Find(item, "TimeBg"), value.IsActive && !ready);
                 SetText(Find(item, "TimeBg/Time"), value.IsActive
                     ? FormatRemaining(value.EndTime, now) : string.Empty);
             }
@@ -214,11 +220,6 @@ namespace ProjectX.UI
                 SetText(Find(head, "Name"), string.Empty);
                 if (icon != null) icon.enabled = false;
             }
-        }
-        private void ClaimFirstReady()
-        {
-            YouLiRecord value = store.Items.FirstOrDefault(IsReady);
-            if (value != null) claim(value.Definition.Id);
         }
 
         private static RectTransform CreateContent(Transform list, out ScrollRect scroll)

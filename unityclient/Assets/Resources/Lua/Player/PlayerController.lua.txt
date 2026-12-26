@@ -75,8 +75,7 @@ local function readCharacterUpdate(message)
         local value = message:ReadUInt()
         Bridge:SetCurrency(id, value)
     elseif updateType == 3 then
-        local count = message:ReadByte()
-        for _ = 1, count do message:ReadWord(); message:ReadUInt() end
+        require("Hero.HeroController").readExperienceUpdate(message)
     end
 end
 

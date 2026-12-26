@@ -96,6 +96,9 @@ namespace gyu {
 		public:
 			void SetDbConfigure(std::string user, std::string passwd, std::string host, std::string dbname, std::string port, std::string character="utf8");
 			void SetSqliteConfigure(std::string databasePath);
+#ifdef PROJECTX_EMBEDDED
+			bool CloseSlot();
+#endif
 			bool AddDbConnect();
 			static CDbPool *CreateInstance(bool isMultiThread=false);
 		private:

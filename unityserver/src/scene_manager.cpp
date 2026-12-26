@@ -1,4 +1,5 @@
 #include "scene_manager.h"
+#include "gameplay_path.h"
 #include "singleton.h"
 #include "main.h"
 #include "call_script.h"
@@ -923,7 +924,7 @@ CScene::CScene(uint16 id, uint16 mapId, const char *name, char *monsters,int map
 	m_pScript = NULL;
 	char fileName[32];
 	snprintf(fileName,sizeof(fileName),"%d.lua", m_id + 10000);
-	if (access(fileName, R_OK) == 0)
+	if (access(GameplayPath(fileName).c_str(), R_OK) == 0)
 	{
 		m_pScript = new CCallScript(m_id + 10000);
 	}
@@ -941,7 +942,7 @@ CScene::CScene(uint16 id, uint16 mapId, const char *name, char *monsters,int map
 	m_1V1SceneTime = 0;
 	Init();
 
-	FILE *file = fopen(fileName, "r");
+	FILE *file = fopen(GameplayPath(fileName).c_str(), "r");
 	if (file == NULL)
 		return;
 

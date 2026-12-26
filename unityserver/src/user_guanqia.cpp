@@ -18,8 +18,6 @@ extern const char *gConfigFile;
 
 namespace
 {
-	boost::recursive_mutex expeditionLock;
-
 	bool ApplyWorldAwards(CUser* user,const MultiAward& awards)
 	{
 		for(const auto& award:awards){
@@ -857,12 +855,6 @@ uint32 CUserGuanQia::GetChapterFirstNodeId(uint32 mapId)
 	return zcfg->nodes.begin()->first;
 }
 
-void CUserGuanQia::CancelExpedition()
-{
-	boost::recursive_mutex::scoped_lock lock(expeditionLock);
-	expedition.reset();
-}
-
 void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint32 nodeId, uint8 chainTotal, CNetMessage &msg)
 {
 	uint32 firstNodeId = GetChapterFirstNodeId(mapId);
@@ -872,12 +864,7 @@ void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint
 		return;
 	}
 	uint32 curNodeId = (nodeId == 0) ? firstNodeId : nodeId;
-	const auto& progress = type==1 ? m_guanQiaZhuScore : m_guanQiaZhiScore;
-	const bool frontier = progress.curMapId==mapId && progress.curNodeId==curNodeId;
-	const bool continuation = m_curType==type && m_curMapId==mapId && m_curNodeId==curNodeId;
-	if (curNodeId!=firstNodeId && !frontier && !continuation) {
-		msg << (uint8)31 << "请从区域起点或当前进度出征"; return;
-	}
+	// 旧版龙崖允许从本章任意已解锁节点起战。下方同时检查链路、解锁记录与剧情。
 	// 本场序号：从本章第一关沿 nextNodeId 走到当前关（上限 255 防死循环）
 	uint8 chainIndex = 1;
 	uint32 walk = firstNodeId;
@@ -903,65 +890,43 @@ void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint
 	}
 
 	auto score = GetUserGuanQia(type, mapId);
-	if (!score || !score->nodeStars.count(curNodeId) || !CUnityStoryService::AllowsChapter(pUser,mapId)) {
+	if (!score || !score->nodeStars.count(curNodeId)) {
 		msg << (uint8)31 << "当前区域尚未解锁"; return;
 	}
-	ApplyLocalTestFightSeed(curNodeId);
-	auto starting = SingletonFightManager::instance().CreateFight();
-	{
-		boost::recursive_mutex::scoped_lock lock(expeditionLock);
-		if (expedition) { msg << (uint8)31 << "已有出征战斗进行中"; return; }
-		expedition = starting;
+	if (!CUnityStoryService::AllowsChapter(pUser,mapId)) {
+		msg << (uint8)31 << "请先完成当前剧情与穿戴教学"; return;
 	}
+	ApplyLocalTestFightSeed(curNodeId);
+	auto fight = SingletonFightManager::instance().CreateFight();
+	if (!fight) { msg << (uint8)31 << "无法创建战斗"; return; }
 	m_curType = type;
 	m_curMapId = mapId;
 	m_curNodeId = curNodeId;
-	expeditionIndex = chainIndex;
-	expeditionTotal = static_cast<uint8>(std::min<size_t>(255,sCGuanQiaCfgMgr.GetZhangJieCfg(mapId)->nodes.size()));
-	expeditionSequence = 0;
-	starting->SetFightType(CFight::EFT_GuanQia);
-	starting->SetFightChooseMode();
-	starting->AddUserGroupToFight(SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId()));
-	starting->AddMonsterWithFightId(cfg->fightId);
-	starting->SetCanSkip(cfg->type == 1);
+	chainTotal = static_cast<uint8>(std::min<size_t>(255,sCGuanQiaCfgMgr.GetZhangJieCfg(mapId)->nodes.size()));
+	fight->SetFightType(CFight::EFT_GuanQia);
+	fight->SetFightChooseMode();
+	fight->AddUserGroupToFight(SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId()));
+	fight->AddMonsterWithFightId(cfg->fightId);
+	fight->SetCanSkip(cfg->type == 1);
 	GlobalEvents().Publish(pUser,1010,1,mapId);
-	starting->BeginExpedition(pUser->GetSock());
-}
 
-void CUserGuanQia::AdvanceExpedition(CUser* user, uint32 id, uint32 sequence, uint8 slot, bool automatic, CNetMessage& msg)
-{
-	ShareFightPtr finished;
-	{
-		boost::recursive_mutex::scoped_lock lock(expeditionLock);
-		if (!expedition || expedition->GetId()!=id || expeditionSequence!=sequence) return;
-		finished = expedition;
-		++expeditionSequence;
-	}
+	// Resolve one complete encounter. Playback controls only affect presentation.
 	SFastFightResult result;
-	if (!finished->StepExpedition(user->GetSock(), sequence+1, slot, automatic, result)) return;
-	{
-		boost::recursive_mutex::scoped_lock lock(expeditionLock);
-		if (expedition != finished) return;
-		expedition.reset();
-	}
-	const uint32 map = m_curMapId, node = m_curNodeId;
-	const uint8 type = m_curType;
+	fight->BeginFastFight(result, true, pUser->GetSock());
 	if (!result.win) {
-		m_curNodeId = GetChapterFirstNodeId(map);
-		MakeChainLoseMsg(user,map,node,m_curNodeId,expeditionIndex,expeditionTotal);
+		m_curNodeId = firstNodeId;
+		MakeChainLoseMsg(pUser,mapId,curNodeId,firstNodeId,chainIndex,chainTotal);
 		return;
 	}
-	auto cfg = sCGuanQiaCfgMgr.GetMapNodeCfg(map,node);
-	const uint8 stars = finished->CalculateFightStar(CFight::EGT_GROUP1,true);
-	if (!cfg || !GuanQiaWin(user,stars,expeditionIndex,expeditionTotal,cfg->type==3 ? 0 : cfg->nextNodeId)) {
-		msg << (uint8)31 << "出征结算失败"; return;
+	const uint8 stars = fight->CalculateFightStar(CFight::EGT_GROUP1,true);
+	const uint32 next = cfg->type==3 ? 0 : cfg->nextNodeId;
+	if (!GuanQiaWin(pUser,stars,chainIndex,chainTotal,next)) {
+		msg << (uint8)31 << "挑战结算失败"; return;
 	}
-	// A cleared region still needs its own next encounter when farmed again.
-	m_curType=type; m_curMapId=map; m_curNodeId=cfg->type==3 ? 0 : cfg->nextNodeId;
 	CGetDbConnect probe;
 	auto db = probe.GetDbConnect();
-	if (db && !db->IsSqlite()) sCMissionManager.UpdateQuestState(user,EMQCT_13,1,type);
-	UpdateUserRecord(user->GetRoleId(), ERT_GuanQia,node,stars);
+	if (db && !db->IsSqlite()) sCMissionManager.UpdateQuestState(pUser,EMQCT_13,1,type);
+	UpdateUserRecord(pUser->GetRoleId(), ERT_GuanQia,curNodeId,stars);
 }
 
 void CUserGuanQia::MakeChainLoseMsg(CUser* pUser, uint32 mapId, uint32 nodeId, uint32 nextNodeId,

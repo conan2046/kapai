@@ -1553,21 +1553,13 @@ bool SPet::GetAttrList(CUser *pUser, vector<SAttrData> &baseAttr, vector<SAttrDa
 	XiuLianCfg* xcfg = hmgr.GetXiuLianCfg(xiuLianLevel);
 	MultiAttr xiuLianAttr;
 
-	for (U8tU16MapIt xit = curXiuLianCnts.begin(); xit != curXiuLianCnts.end(); ++xit)
+	// Activating a destiny clears the current counters, not completed training.
+	const uint32 completed = xcfg ? xcfg->sumCnt : 0;
+	for (const auto& attribute : CHeroCfgManager::g_xiuLianAttrAdd)
 	{
-		SAttrData attr;
-		attr.attrType = xit->first;
-		U8tU16MapIt ait = CHeroCfgManager::g_xiuLianAttrAdd.find(xit->first);
-		if (ait != CHeroCfgManager::g_xiuLianAttrAdd.end())
-		{
-			attr.attrValue = ait->second * xit->second;
-
-			if (xcfg != NULL)
-			{
-				attr.attrValue += ait->second * xcfg->sumCnt;
-			}
-		}
-		xiuLianAttr.push_back(attr);
+		const auto progress = curXiuLianCnts.find(attribute.first);
+		const uint32 total = completed + (progress == curXiuLianCnts.end() ? 0 : progress->second);
+		if (total) xiuLianAttr.emplace_back(attribute.first, attribute.second * total);
 	}
 	MergeAttrList(extAttr, xiuLianAttr);
 	if (xcfg == NULL)
@@ -1838,20 +1830,15 @@ void SPet::GetChongShengCost(MultiCost& allCost)
 		MergeMultiCost(allCost, xcfg->costs);
 	}
 	SCostData cost;
-	cost.costType = 853;
+	cost.costType = CHeroCfgManager::g_xlItemId;
 	cost.costValue = 0;
 	for (U8tU16MapIt uit = curXiuLianCnts.begin(); uit != curXiuLianCnts.end(); ++uit)
 	{
 		cost.costValue += uit->second;
 	}
 
-	if (xcfg == NULL)
-	{
-		MergeSigleCost(allCost, cost);
-		return;
-	}
-	cost.costValue += xcfg->sumCnt * 4;
-	MergeSigleCost(allCost, cost);
+	if (xcfg) cost.costValue += xcfg->sumCnt * CHeroCfgManager::g_xiuLianAttrAdd.size();
+	if (cost.costValue > 0) MergeSigleCost(allCost, cost);
 }
 
 

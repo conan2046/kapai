@@ -484,7 +484,9 @@ namespace ProjectX.Core
         {
             EnsureWorldAchievementView();
             AttachWorldAchievementToWorldRoot();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             worldAchievementAuthoritativeResponse = false;
+#endif
             worldAchievementView.ShowPopup();
             RectTransform content = worldAchievementView.FindNode(
                 "Layer/zhuxianchengjiu_layer")?.transform as RectTransform;
@@ -568,6 +570,10 @@ namespace ProjectX.Core
             }
             yield return new WaitForEndOfFrame();
             FitWorldAchievementToScreen();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (services.Options.WorldBattleValidation)
+                ProjectX.Diagnostics.ClientLog.Verbose($"World achievement layout ready, state received={worldAchievementAuthoritativeResponse}");
+#endif
             worldAchievementLayoutCoroutine = null;
         }
 
@@ -662,7 +668,9 @@ namespace ProjectX.Core
             worldAchievementType = checked((byte)Math.Max(1, (int)type));
             worldAchievementBitmap = checked((byte)Math.Max(0, (int)bitmap));
             services.World.SetAchievement(worldAchievementType, worldAchievementBitmap);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             worldAchievementAuthoritativeResponse = true;
+#endif
             RenderWorldAchievement();
         }
 
@@ -795,7 +803,8 @@ namespace ProjectX.Core
                 worldBattlePlaybackView,
                 message => ShowToast(message, 2f),
                 automatedBattleValidation ? null : (Func<int>)LoadWorldBattleSpeedStep,
-                automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep);
+                automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep,
+                returnToCity: ReturnFromWorldBattleToCity);
             worldBattlePlaybackPresenter = worldBattleWorldPresenter;
         }
 

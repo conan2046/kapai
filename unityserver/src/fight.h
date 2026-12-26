@@ -481,8 +481,6 @@ public:
 
 	void BeginFastFight(SFastFightResult &result, bool isShowFight=false, int sock=0);
 
-	void BeginExpedition(int sock);
-	bool StepExpedition(int sock,uint32 sequence,uint8 slot,bool automatic,SFastFightResult& result);
 	void BeginFight(CScene *pScene=NULL);
 	void UserBattle(CNetMessage &msg,CUser *pUser);
 
@@ -858,7 +856,7 @@ private:
 	bool CombatBoss(uint8 pos);
 	int CombatIgnoreDefense(uint8 source,uint8 target,int initial,uint16 skill=0,int level=1);
 	void CombatDirectHpDamage(uint8 source,uint8 target,uint16 skill,int level,int& damage,int& absorbed,bool pierce,int* revived,bool allowSharedLink=true);
-	uint16 CombatStrategySkill(uint8 pos, const HeroSkillRoleCfg& role, bool permitTactic=true);
+	uint16 CombatStrategySkill(uint8 pos, const HeroSkillRoleCfg& role);
 	void CombatSortTargets(uint8 source,uint16 skill,uint8* positions,uint8 count,bool allies);
 	bool CombatShieldAllowsLegacy(uint8 target,const SFightBuffData& shield,bool expired);
 
@@ -1531,16 +1529,6 @@ private:
 	vector<uint32> m_cacheData;	// 缓存数据，特殊战斗结束时候传出
 	vector<uint8> m_taopaoList;	// 逃跑poslist
 
-	bool expeditionLive = false;
-	bool expeditionCanAutoTactic = true;
-	uint8 expeditionTacticCursor = 0;
-	bool expeditionRoundOpen = false;
-	double expeditionTime = 0;
-	double expeditionGauge[MAX_MEMBER] = {};
-	uint8 expeditionManualSlot = 0;
-	uint8 NextExpeditionActor(bool& finishRound);
-	bool ExpeditionTactic(uint8 pos,uint16& skill,int& cost,int& cooldown);
-	void SendExpeditionFrame(int sock,uint32 sequence,bool done);
 	vector<CNetMessage> m_fightMsgList;		// 战斗网络包记录
 	vector<ShareUserPtr> m_groupUser[2];	// 两边角色数据
 	vector<SFightEndData> m_endCond;	// 战斗结束条件

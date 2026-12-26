@@ -1,4 +1,5 @@
 #include "huo_dong.h"
+#include "gameplay_path.h"
 #include "singleton.h"
 #include "scene_manager.h"
 #include "script_call.h"
@@ -3630,7 +3631,7 @@ static bool SeedSqliteVipConfig(CDatabaseSql *db)
     char **count = db->GetRow();
     if (!count) return false;
     if (atoi(count[0]) != 0) return true;
-    FILE *file = fopen("json/vip.json", "rb");
+    FILE *file = fopen(GameplayPath("json/vip.json").c_str(), "rb");
     if (!file) return false;
     char buffer[8192];
     rapidjson::FileReadStream stream(file, buffer, sizeof(buffer));
@@ -7649,7 +7650,7 @@ bool CFestivalRandomBoxManager::LoadCfg()
 	}//end of if 
 	return false;
 }
-bool CFestivalRandomBoxManager::UseBox( CUser *pUser,uint32 item_id, uint8 pos, int num )
+bool CFestivalRandomBoxManager::UseBox( CUser *pUser,uint32 item_id, uint16 pos, int num )
 {
 	if( NULL == pUser )
 		return false;
@@ -8119,7 +8120,7 @@ bool CXianYuanManager::isCardItemID( uint32 id)
 	}//end of for
 	return false;
 }
-bool CXianYuanManager::XianYuanItemToCard( CUser *pUser,uint32 item_id ,uint8 pos,int num)
+bool CXianYuanManager::XianYuanItemToCard( CUser *pUser,uint32 item_id ,uint16 pos,int num)
 {
 	if( NULL == pUser || 0 == num )
 		return false;

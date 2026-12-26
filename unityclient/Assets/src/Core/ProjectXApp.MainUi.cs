@@ -17,7 +17,7 @@ namespace ProjectX.Core
                 return;
             }
             DestroyLoginEntryViews();
-            if (singlePlayerTitleEnabled) DestroySinglePlayerChatViews();
+            DestroySinglePlayerChatViews();
             services.UiStack.SetRoot(mainView);
             if (mainCloudView != null)
             {
@@ -29,9 +29,6 @@ namespace ProjectX.Core
             HideHudSubmenus();
             chatView?.SetVisible(false);
             chatMiniView?.SetVisible(true);
-            HideLoading("connect");
-            HideLoading("reconnect");
-            HideLoading("auto-reconnect");
             errorPresenter?.Hide();
             EnsureMainHudPresenter();
             BindPlayerHudControls();
@@ -60,7 +57,6 @@ namespace ProjectX.Core
             loginPresenter?.Dispose();
             loginPresenter = null;
             DestroyLoginEntryView(ref roleCreateView);
-            DestroyLoginEntryView(ref loginServerListView);
             DestroyLoginEntryView(ref loginView);
             DestroyLoginEntryView(ref loginBackgroundView);
         }

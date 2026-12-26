@@ -27,15 +27,17 @@ namespace ProjectX.Core
         private int worldChainAutoSettlementToken;
         private bool worldBattleBackgrounded;
         private bool worldBattleInFlight;
-        private uint expeditionChapterId;
+        // Capture the immutable list before another city screen replaces the shared reward store.
+        private IReadOnlyList<RewardRecord> worldResultRewards;
+        private bool worldResultWaitingInCity;
         // 龙崖连战：本场战斗出发时主角所在关卡（走位起点）。/320 op=8 会先把
         // WorldStore.CurrentStageId 推到新关，必须在它被改写之前抓下来。
         private uint worldChainWalkFromStageId;
         // 走位时长 —— 对齐 Cocos FuBenDetailUI:ModelMove 的 cc.MoveTo:create(2, ...)
         private const float WorldChainWalkSeconds = 2f;
         private const float WorldChainAutoSettlementSeconds = 2f;
-        // 等 /38 回放播完的超时兜底（一场回放约 14 秒；异常路径不至于无限等待）
-        private const float MaxWorldBattlePlaybackWait = 60f;
+        // 长战斗可持续数分钟。仅在回放不再推进时启用续战兜底。
+        private const float WorldPlaybackStallSeconds = 60f;
         private readonly List<WorldChapterRecord> pendingWorldChapters = new List<WorldChapterRecord>();
         private readonly List<WorldStageRecord> pendingWorldStages = new List<WorldStageRecord>();
         private readonly List<WorldStarBoxRecord> pendingWorldStarBoxes = new List<WorldStarBoxRecord>();
@@ -62,6 +64,7 @@ namespace ProjectX.Core
         {
             try
             {
+                if (ResumeWorldBattleFromCity()) return;
                 CallLua(onWorldClicked, "World.OnClicked");
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if (services.Options.WorldBattleValidation) MarkValidationControl("WORLD-01-MAIN-ENTRY");
@@ -247,7 +250,7 @@ namespace ProjectX.Core
             services.World.ReplaceStages(pendingWorldMapType, pendingWorldChapterId, pendingWorldChapterName,
                 pendingWorldStages, pendingWorldStarBoxes);
             services.World.SetBossReward(pendingWorldBossRewardId);
-            if (!IsWorldOpen) return;
+            if (!IsWorldOpen && !(worldBattleBackgrounded && pendingAutoNextChapter != 0)) return;
             EnsureWorldPresenter();
             worldFormationReturnPending = false;
             worldFormationReturnToChapters = false;
@@ -279,10 +282,9 @@ namespace ProjectX.Core
         {
             // 等一帧让布点层渲染就绪，再置连战态并发起挑战（沿用当前选中关）
             yield return null;
-            if (battlePlaybackContext != BattlePlaybackContext.World || !IsWorldOpen)
+            if (battlePlaybackContext != BattlePlaybackContext.World || (!IsWorldOpen && !worldBattleBackgrounded))
                 yield break;
             worldPresenter?.BeginChainStage();
-            expeditionChapterId = services.World.SelectedChapterId;
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldChallenge, "World.Challenge");
         }
@@ -379,9 +381,22 @@ namespace ProjectX.Core
             // 龙崖节奏必须等 /38 回放播完再往下走（玩家点「跳过」时协程会提前结束并置空）。
             // 旧实现是「点挑战后无条件等 2 秒就 Hide 回放层」，于是战斗才播完起手动画
             // 画面就被切走 —— 玩家观感就是被踢出战斗。超时只为兜住异常路径。
-            float playbackDeadline = Time.realtimeSinceStartup + MaxWorldBattlePlaybackWait;
-            while (worldBattlePlaybackCoroutine != null && Time.realtimeSinceStartup < playbackDeadline)
+            int lastAction = worldBattleRuntime.ActionIndex;
+            float lastProgress = Time.realtimeSinceStartup;
+            while (worldBattlePlaybackCoroutine != null && token == worldChainContinueToken
+                && battlePlaybackContext == BattlePlaybackContext.World)
+            {
+                if (lastAction != worldBattleRuntime.ActionIndex)
+                {
+                    lastAction = worldBattleRuntime.ActionIndex;
+                    lastProgress = Time.realtimeSinceStartup;
+                }
+                else if (Time.realtimeSinceStartup - lastProgress >= WorldPlaybackStallSeconds)
+                {
+                    break;
+                }
                 yield return null;
+            }
             if (token != worldChainContinueToken || battlePlaybackContext != BattlePlaybackContext.World)
             {
                 // A Monopoly/FengShenStory overlay may replace the active
@@ -437,10 +452,11 @@ namespace ProjectX.Core
         {
             battlePlaybackContext = BattlePlaybackContext.World;
             services.Rewards.Replace("关卡结算", pendingRewards);
+            worldResultRewards = services.Rewards.Items;
+            worldBattleRuntime.PendingStars = stars;
             if (worldBattlePlaybackCoroutine != null || worldBattleWorldPresenter?.IsVisible == true)
             {
                 worldBattleRuntime.PendingResult = true;
-                worldBattleRuntime.PendingStars = stars;
                 SetStatus($"World authoritative result queued until /38 playback completes: stars={stars}, rewards={services.Rewards.Count}.");
                 return;
             }
@@ -470,9 +486,45 @@ namespace ProjectX.Core
                 return;
             }
             worldBattleForegroundRequested = true;
-            expeditionChapterId = services.World.SelectedChapterId;
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldChallenge, "World.Challenge");
+        }
+
+        private bool WorldChainRunning => worldBattleInFlight || worldBattlePlaybackCoroutine != null
+            || worldBattleRuntime.PendingResult || worldChainContinueCoroutine != null;
+
+        private void ReturnFromWorldBattleToCity()
+        {
+            if (battlePlaybackContext != BattlePlaybackContext.World || services.UiStack.Current != worldView
+                || worldBattleWorldPresenter?.IsVisible != true) return;
+            HandleBack();
+        }
+
+        private bool ResumeWorldBattleFromCity()
+        {
+            if (!worldResultWaitingInCity && (worldPresenter?.Suspended != true || !worldBattleBackgrounded
+                || !WorldChainRunning || battlePlaybackContext != BattlePlaybackContext.World)) return false;
+            battlePlaybackContext = BattlePlaybackContext.World;
+            worldBattleBackgrounded = false;
+            worldBattleForegroundRequested = true;
+            worldPresenter.Suspended = false;
+            if (services.UiStack.Current != worldView) services.UiStack.Push(worldView);
+            if (worldResultWaitingInCity)
+            {
+                worldResultWaitingInCity = false;
+                ShowWorldBattleResultNow(worldBattleRuntime.PendingStars, BattlePlaybackContext.World);
+                StartCoroutine(RefreshWorldInteractionsAfterVisibilityChange());
+                return true;
+            }
+            worldPresenter.BeginChainStage();
+            if (worldBattlePlaybackCoroutine != null)
+            {
+                worldBattlePlaybackView.GameObject.transform.SetAsLastSibling();
+                worldBattleWorldPresenter.SetVisible(true);
+            }
+            StartCoroutine(RefreshWorldInteractionsAfterVisibilityChange());
+            SetStatus("World battle resumed from city.");
+            return true;
         }
 
         private void BackgroundWorldBattle()

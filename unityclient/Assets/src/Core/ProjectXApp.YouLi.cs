@@ -75,11 +75,15 @@ namespace ProjectX.Core
             }
             InvokeLuaOrFail(onYouLiStartBatch, "YouLi.StartBatch", string.Join(";", assignments));
         }
-        private void ClaimYouLi(byte locationId)
+        private void ClaimYouLi()
         {
-            var location = services.YouLi.Items.FirstOrDefault(x => x.Definition.Id == locationId);
-            if (services.YouLi.PendingLocationId != 0 || !services.YouLi.CanClaim(location, services.Player.Level, services.ServerTime.UnixSeconds)) return;
-            InvokeLuaOrFail(onYouLiClaim, "YouLi.Claim", (double)locationId);
+            var travel = services.YouLi;
+            if (travel.PendingLocationId != 0) return;
+            double now = services.ServerTime.UnixSeconds;
+            var ready = travel.Items.Where(x => travel.CanClaim(x, services.Player.Level, now))
+                .Select(x => x.Definition.Id).Distinct().ToArray();
+            if (ready.Length == 0) return;
+            InvokeLuaOrFail(onYouLiClaim, "YouLi.Claim", string.Join(",", ready));
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

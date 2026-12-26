@@ -1,5 +1,4 @@
 using System;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace ProjectX.Network
@@ -15,12 +14,9 @@ namespace ProjectX.Network
 
     public sealed class NetworkService : IDisposable
     {
-        private readonly LegacyTcpClient client = new LegacyTcpClient();
-        private string lastHost;
-        private int lastPort;
+        private GameplaySession slot;
         private bool disposing;
         private int connectionVersion;
-        private CancellationTokenSource pendingConnection;
 
         public event Action<ushort, LegacyTcpMessage> PacketReceived;
         public event Action<ProtocolPacketTrace> PacketObserved;
@@ -28,124 +24,64 @@ namespace ProjectX.Network
         public event Action<string> Disconnected;
 
         public NetworkState State { get; private set; } = NetworkState.Idle;
-        public bool IsConnected => State == NetworkState.Connected && client.IsConnected;
+        public bool IsConnected => slot != null && State == NetworkState.Connected;
         public int SessionVersion => connectionVersion;
 
-        public async Task ConnectAsync(string host, int port, int timeoutSeconds = 8,
-            CancellationToken cancellationToken = default)
+        public void Attach(GameplaySession session)
         {
             if (disposing) throw new ObjectDisposedException(nameof(NetworkService));
-            if (State == NetworkState.Connecting) throw new InvalidOperationException("A connection attempt is already running.");
-            int version = ++connectionVersion;
-            var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            CancellationToken token = attempt.Token;
-            pendingConnection = attempt;
-            lastHost = host;
-            lastPort = port;
-            try
-            {
-                SetState(NetworkState.Connecting);
-                Task connectTask = client.ConnectAsync(host, port, token);
-                Task completed = await Task.WhenAny(connectTask, Task.Delay(TimeSpan.FromSeconds(timeoutSeconds), token));
-                if (completed != connectTask)
-                {
-                    _ = ObserveConnectionAsync(connectTask);
-                    if (disposing || version != connectionVersion) throw new OperationCanceledException(token);
-                    attempt.Cancel();
-                    client.Disconnect();
-                    cancellationToken.ThrowIfCancellationRequested();
-                    throw new TimeoutException($"Connection timed out after {timeoutSeconds} seconds.");
-                }
-                await connectTask;
-                if (disposing || version != connectionVersion) throw new OperationCanceledException(token);
-                token.ThrowIfCancellationRequested();
-                SetState(NetworkState.Connected);
-            }
-            catch
-            {
-                if (!disposing && version == connectionVersion)
-                {
-                    client.Disconnect();
-                    SetState(NetworkState.Faulted);
-                }
-                throw;
-            }
-            finally
-            {
-                if (pendingConnection == attempt) pendingConnection = null;
-                attempt.Cancel();
-                attempt.Dispose();
-            }
-        }
-
-        private static async Task ObserveConnectionAsync(Task task)
-        {
-            try { await task; }
-            catch { /* The timeout/cancellation has already been reported to the caller. */ }
-        }
-
-        public Task ReconnectAsync(int timeoutSeconds = 8, CancellationToken cancellationToken = default)
-        {
-            if (disposing) throw new ObjectDisposedException(nameof(NetworkService));
-            if (State == NetworkState.Connecting) throw new InvalidOperationException("A connection attempt is already running.");
-            if (string.IsNullOrEmpty(lastHost) || lastPort <= 0)
-                throw new InvalidOperationException("No previous endpoint is available for reconnect.");
-            CancelConnection();
-            return ConnectAsync(lastHost, lastPort, timeoutSeconds, cancellationToken);
+            if (session == null || session.Ready.Status != TaskStatus.RanToCompletion || session.Failure != null)
+                throw new InvalidOperationException("存档没有准备好。");
+            if (slot != null) throw new InvalidOperationException("仍有其他存档在使用。");
+            ++connectionVersion;
+            slot = session;
+            SetState(NetworkState.Connected);
         }
 
         public void Send(LegacyTcpMessage message)
         {
-            if (State != NetworkState.Connected) throw new InvalidOperationException($"Cannot send while network state is {State}.");
-            byte[] payload = message.SnapshotPayload();
-            PacketObserved?.Invoke(new ProtocolPacketTrace(ProtocolPacketDirection.Sent, message.OutgoingCommand, payload, FrameOutgoing(payload), DateTime.UtcNow));
-            client.Send(message);
+            var current = slot ?? throw new InvalidOperationException("尚未打开存档。");
+            byte[] data = message.SnapshotPayload();
+            PacketObserved?.Invoke(new ProtocolPacketTrace(ProtocolPacketDirection.Sent, message.OutgoingCommand, data, FrameOutgoing(data), DateTime.UtcNow));
+            if (slot == current) current.Execute(data);
         }
 
         public void Tick()
         {
-            if (disposing) return;
-            client.Pump((command, message, error) =>
+            var current = slot;
+            if (current == null || disposing) return;
+            if (current.Failure != null)
             {
-                if (command != 0)
-                {
-                    int version = connectionVersion;
-                    byte[] body = message.SnapshotPayload();
-                    PacketObserved?.Invoke(new ProtocolPacketTrace(ProtocolPacketDirection.Received, command, body, FrameIncoming(command, body), DateTime.UtcNow));
-                    if (!disposing && version == connectionVersion) PacketReceived?.Invoke(command, message);
-                    return;
-                }
-                if (disposing) return;
-                client.Disconnect();
-                SetState(NetworkState.Disconnected);
-                Disconnected?.Invoke(error?.Message ?? "The game server closed the connection.");
-            });
+                Disconnect(current.Failure.Message);
+                return;
+            }
+            // Limit per-frame UI work while preserving the order of all local effects.
+            for (int i = 0; i < 128 && current == slot && current.Read(out var update); ++i)
+            {
+                ushort command = BitConverter.ToUInt16(update, 0);
+                byte[] body = new byte[update.Length - 2];
+                Buffer.BlockCopy(update, 2, body, 0, body.Length);
+                PacketObserved?.Invoke(new ProtocolPacketTrace(ProtocolPacketDirection.Received, command, body, FrameIncoming(command, body), DateTime.UtcNow));
+                if (slot == current) PacketReceived?.Invoke(command, new LegacyTcpMessage(body));
+            }
         }
 
-        public void Disconnect(string reason = "Disconnected by client.")
+        public void Disconnect(string reason = "存档已关闭。")
         {
-            if (disposing) return;
-            bool changed = State != NetworkState.Disconnected;
-            CancelConnection();
+            if (disposing || slot == null) return;
+            ++connectionVersion;
+            slot = null;
             SetState(NetworkState.Disconnected);
-            if (changed && !disposing)
-                Disconnected?.Invoke(reason);
+            Disconnected?.Invoke(reason);
         }
 
         public void Dispose()
         {
             if (disposing) return;
             disposing = true;
-            CancelConnection();
-            client.Dispose();
+            ++connectionVersion;
+            slot = null;
             SetState(NetworkState.Idle);
-        }
-
-        private void CancelConnection()
-        {
-            connectionVersion++;
-            pendingConnection?.Cancel();
-            client.Disconnect();
         }
 
         private void SetState(NetworkState state)

@@ -99,10 +99,13 @@ namespace ProjectX.UI
         public bool IsVictoryTitleEffectVisible => victoryTitleEffect?.IsEffectVisible == true;
         public bool IsVictoryTitleEffectPlaying => victoryTitleEffect?.IsPlaying == true;
 
-        public void ShowBattle(int stars, bool showStars = true)
+        public void ShowBattle(int stars, bool showStars, bool allowReplay)
         {
             returnBattleAfterStatistics = false;
-            replayInteractionButton?.gameObject.SetActive(false);
+            bool won = replay.Won;
+            showStars &= won;
+            SetActive(battleView, "Layer/Panel/victorypanel/Button_Replay", false);
+            SetActive(battleView, "Layer/Panel/victorypanel/Defeat_bg", false);
             HideStatistics();
             SetActive(battleView, "Layer/Panel/victorypanel", true);
             SetActive(battleView, "Layer/Panel/firPanel", true);
@@ -111,7 +114,13 @@ namespace ProjectX.UI
                 SetActive(battleView, $"Layer/Panel/victorypanel/win_bg/starlayer/Star{index}", showStars && index <= stars);
             battleView.GameObject.SetActive(true);
             EnsureBattleBackdrop();
-            ApplyVictoryTitle(stars, showStars);
+            // 龙崖不提供回放。列传复用本面板，首次创建和再次打开都要同步文字和命中区。
+            Transform backdrop = battleView.GameObject.transform.Find("WorldBattleBackdrop");
+            bool canReplay = allowReplay && replayInteractionGraphic != null;
+            if (replayInteractionGraphic != null) replayInteractionGraphic.gameObject.SetActive(canReplay);
+            backdrop.Find("ReplayLabel").gameObject.SetActive(canReplay);
+            ApplyOutcomeTitle(backdrop, won, stars, showStars);
+            SetText(battleView, "Layer/Panel/firPanel/TitleBg/Text", won ? "通关奖励" : "挑战失败");
             for (int index = 0; index < 3; index++)
             {
                 Transform star = battleView.GameObject.transform.Find($"WorldBattleBackdrop/VictoryStar{index}");
@@ -383,7 +392,7 @@ namespace ProjectX.UI
 
         private void RefreshBattleInteractionGraphic()
         {
-            if (replayInteractionGraphic == null) return;
+            if (replayInteractionGraphic == null || !replayInteractionGraphic.gameObject.activeSelf) return;
             // The statistics flow deactivates the whole imported result view. Restore
             // the runtime-created visible replay Graphic whenever that view returns,
             // so Canvas assigns a valid depth before EventSystem raycasting.
@@ -690,21 +699,7 @@ namespace ProjectX.UI
         {
             Transform root = battleView.GameObject.transform;
             EnsureBattleResultDimmer();
-            if (root.Find("WorldBattleBackdrop") != null)
-            {
-                if (victoryTitleAnimator == null)
-                    victoryTitleAnimator = root.Find("WorldBattleBackdrop/VictoryTitleNative")
-                        ?.GetComponent<Animator>();
-                if (victoryTitleAnimator != null)
-                {
-                    victoryTitleEffect = victoryTitleAnimator.GetComponent<BattleResultNativeOneShot>()
-                        ?? victoryTitleAnimator.gameObject.AddComponent<BattleResultNativeOneShot>();
-                    victoryTitleEffect.Configure(victoryTitleAnimator,
-                        victoryTitleAnimator.transform.Find("Visual")?.GetComponent<Image>());
-                    victoryTitleEffect.Restart(35f / 60f);
-                }
-                return;
-            }
+            if (root.Find("WorldBattleBackdrop") != null) return;
             Sprite background = LoadWorldSprite("Art/World/battle_victory_bg");
             Sprite title = Find(battleView, "Layer/Panel/victorypanel/win_bg/win3")
                 ?.GetComponent<Image>()?.sprite ?? LoadWorldSprite("Art/World/battle_victory");
@@ -763,10 +758,6 @@ namespace ProjectX.UI
                 ?? titleEffect.AddComponent<BattleResultNativeOneShot>();
             victoryTitleEffect.Configure(victoryTitleAnimator,
                 titleEffect.transform.Find("Visual")?.GetComponent<Image>());
-            // FirstFightResultUI starts this one-shot at the same 35/60 second
-            // offset. The native clip lasts 0.7 seconds and does not remain over the
-            // stable settlement/statistics surfaces after completion.
-            victoryTitleEffect.Restart(35f / 60f);
             titleEffect.transform.SetAsLastSibling();
             Sprite star = Find(battleView, "Layer/Panel/victorypanel/win_bg/starlayer/Star1")?.GetComponent<Image>()?.sprite;
             if (star != null)
@@ -804,14 +795,18 @@ namespace ProjectX.UI
             dimmer.transform.SetAsFirstSibling();
         }
 
-        private void ApplyVictoryTitle(int stars, bool showStars)
+        private void ApplyOutcomeTitle(Transform backdrop, bool won, int stars, bool showStars)
         {
-            VictoryTitleVariant = showStars ? Mathf.Clamp(stars, 1, 3) : 2;
-            Sprite title = Find(battleView,
-                $"Layer/Panel/victorypanel/win_bg/win{VictoryTitleVariant}")?.GetComponent<Image>()?.sprite;
-            Image runtimeTitle = battleView.GameObject.transform
-                .Find("WorldBattleBackdrop/VictoryTitle")?.GetComponent<Image>();
-            if (runtimeTitle != null && title != null) runtimeTitle.sprite = title;
+            const string panel = "Layer/Panel/victorypanel/";
+            VictoryTitleVariant = won ? (showStars ? Mathf.Clamp(stars, 1, 3) : 2) : 0;
+            string titlePath = won ? $"win_bg/win{VictoryTitleVariant}" : "Defeat_bg/defeat";
+            backdrop.Find("VictoryTitle").GetComponent<Image>().sprite =
+                Require(battleView, panel + titlePath).GetComponent<Image>().sprite;
+            backdrop.Find("VictoryCrest").GetComponent<Image>().sprite = won
+                ? LoadWorldSprite("Art/World/battle_victory_bg")
+                : Require(battleView, panel + "Defeat_bg").GetComponent<Image>().sprite;
+            victoryTitleAnimator.gameObject.SetActive(won);
+            if (won) victoryTitleEffect.Restart(35f / 60f);
         }
 
         private static string NormalizeCocosFightName(string value) =>

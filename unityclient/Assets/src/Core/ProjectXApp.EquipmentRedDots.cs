@@ -48,6 +48,7 @@ namespace ProjectX.Core
         public void SetEquipmentFragmentPending(int itemId, bool pending)
         {
             equipmentDotPendingFragment = pending ? itemId : 0; RefreshEquipmentRedDots();
+            RefreshForge();
         }
         private void RefreshEquipmentRedDots()
         {

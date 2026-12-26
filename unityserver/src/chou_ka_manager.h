@@ -78,7 +78,7 @@ struct ChouKaJiLu
 typedef map<uint8, ChouKaJiLu> ChouKaJiLuMap;
 typedef map<uint8, ChouKaJiLu>::iterator ChouKaJiLuMapIt;
 
-// ÓÃ»§Í¼¼ø
+// ç”¨æˆ·å›¾é‰´
 class CChouKaManager
 {
 public:
@@ -86,17 +86,17 @@ public:
 	~CChouKaManager();
 
 public:
-	// Êı¾İ±£´æ
+	// æ•°æ®ä¿å­˜
 	void SaveData(string &str);
-	// Êı¾İ¼ÓÔØ
+	// æ•°æ®åŠ è½½
 	void LoadData(const char *str);
 
 public:
 	void InitChouKa();
 	void ResetChouKa();
-	// »ñÈ¡µ±Ç°ÊôĞÔ
+	// è·å–å½“å‰å±æ€§
 	bool GetChouKaMsg(CNetMessage& msg);
-	// ³é¿¨
+	// æŠ½å¡
 	bool ChouKa(CUser* user, CNetMessage& msg);
 
 	ChouKaJiLu* GetChouKaJiLu(uint8 type);

@@ -303,6 +303,7 @@ namespace ProjectX.Data
                 : EquipmentDefinition.Missing(itemId, HeroEquipmentKind.Equipment);
         }
 
+        public IEnumerable<int> EquipmentFragmentIds => equipmentByFragment.Keys;
         public bool IsEquipmentFragment(int itemId) => equipmentByFragment.ContainsKey(itemId);
         public int GetEquipmentComposeCost(int itemId)
             => fragmentComposeCost.TryGetValue(itemId, out int value) ? value : 0;
@@ -386,6 +387,10 @@ namespace ProjectX.Data
         }
 
         public int MaxStrengthLevel => strength.Count;
+        public int MaxRefineLevel => refine.Keys.DefaultIfEmpty(0).Max();
+        public int MaxFaBaoRefineLevel => faBaoRefine.Values
+            .Where(value => value.Cost != null && value.Cost.Length > 0)
+            .Select(value => value.Level).DefaultIfEmpty(0).Max();
 
         public int MaxFaBaoStrengthLevel => faBaoStrength.Count == 0 ? 0 : faBaoStrength.Keys.Max();
 

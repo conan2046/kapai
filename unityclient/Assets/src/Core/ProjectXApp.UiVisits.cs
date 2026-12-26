@@ -73,10 +73,11 @@ namespace ProjectX.Core
                 pendingUiVisits.Remove(item.Key);
                 if (item.Key == null || !item.Key.ExplicitlyShown || !item.Key.gameObject.activeInHierarchy ||
                     !uiVisitIds.TryGetValue(item.Key.Key ?? string.Empty, out int id) || uiVisitsSent.Contains(id) || uiVisitsInFlight.ContainsKey(id)) continue;
-                // The chapter selector and map share a persistent world container.
+                // The chapter selector now shares the visible map and its challenge button.
+                // Count the visit once the selected chapter is ready, before the first battle.
                 if (worldPresenter != null &&
                     ((item.Key.Key == "WorldMapNewLayer" && !worldPresenter.ShowingChapterSelection) ||
-                     (item.Key.Key == "DadituuiLayer" && worldPresenter.ShowingChapterSelection))) continue;
+                     (item.Key.Key == "DadituuiLayer" && (!IsWorldOpen || services.World.StageCount == 0)))) continue;
                 SendUiVisit(id);
                 if (++sent >= 12) break;
             }

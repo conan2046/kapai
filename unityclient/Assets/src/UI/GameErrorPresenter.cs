@@ -124,9 +124,7 @@ namespace ProjectX.UI
             ResetMessageLayout();
             title.text = string.IsNullOrEmpty(heading) ? "购买确认" : heading;
             message.text = detail ?? string.Empty;
-            bool useTopLeft = alignTopLeft
-                || message.text.StartsWith("无法连接服务器", StringComparison.Ordinal);
-            if (useTopLeft)
+            if (alignTopLeft)
             {
                 message.alignment = TextAnchor.UpperLeft;
                 message.rectTransform.anchoredPosition = new Vector2(0f, 53f);

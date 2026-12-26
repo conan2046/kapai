@@ -156,6 +156,11 @@ namespace ProjectX.Core
             if (TryHandleMonopolyBack()) return true;
             if (IsWorldOpen)
             {
+                if (battlePlaybackContext == BattlePlaybackContext.World && WorldChainRunning)
+                {
+                    BackgroundWorldBattle();
+                    if (worldPresenter != null) worldPresenter.Suspended = true;
+                }
                 HideWorldBoxAward();
                 worldAchievementView?.SetVisible(false);
                 worldBattlePlaybackPresenter?.Hide();

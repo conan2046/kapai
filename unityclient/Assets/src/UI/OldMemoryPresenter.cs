@@ -91,7 +91,8 @@ namespace ProjectX.UI
                 SetActive(root + "/State_Selected", slot.SlotId == selectedSlotId);
                 SetActive(root + "/FilledState", slot.Exists);
                 SetActive(root + "/EmptyState", !slot.Exists);
-                SetActive(root + "/State_Corrupt", slot.IsCorrupt);
+                // The full-width banner overlaps the slot actions. Use the realm line for the error.
+                SetActive(root + "/State_Corrupt", false);
                 SetActive(root + "/State_CloudConflict", false);
                 if (slot.Exists) RenderFilledSlot(slot, root);
                 else RenderEmptySlot(slot, root);
@@ -103,10 +104,10 @@ namespace ProjectX.UI
             SinglePlayerSaveMetadata metadata = slot.Metadata ?? new SinglePlayerSaveMetadata();
             string filled = root + "/FilledState";
             SetText(filled + "/RoleName", string.IsNullOrWhiteSpace(metadata.roleName)
-                ? (slot.IsLegacyImport ? "本地旧存档" : "未记录角色") : metadata.roleName);
+                ? "未记录角色" : metadata.roleName);
             var realmConfig = new JingJieConfigData();
             string realmName = realmConfig.TryGet(metadata.level, out JingJieDefinition realm) ? realm.Name : "--";
-            SetText(filled + "/Realm", "境界：" + realmName);
+            SetText(filled + "/Realm", slot.IsCorrupt ? "存档损坏，无法读取" : "境界：" + realmName);
             SetText(filled + "/Level", metadata.level > 0 ? $"第{metadata.level}阶" : "未修炼");
             SetText(filled + "/PowerBg/CombatPower", metadata.combatPower > 0 ? $"战力：{metadata.combatPower}" : "战力：--");
             SetText(filled + "/PlayTime", "游戏时间：" + FormatDuration(metadata.totalPlaySeconds));

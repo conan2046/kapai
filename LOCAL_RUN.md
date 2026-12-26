@@ -1,20 +1,21 @@
-# 本地测试服运行步骤
+# Windows 单机版运行与旧工程联调
 
-## Unity 正式单入口：新成员拉取后自行打包
+## Unity 单机版
 
-当前正式 Windows 运行结构为 `ProjectX.exe → 自动监管 kapai.exe + SQLite`。玩家及开发成员不需要手工启动服务端或 MySQL；MySQL 代码和本地回归能力仍保留，但不属于正式玩家启动链。
+当前 Windows 游戏只有一个进程。标题界面选择新游戏或存档后，客户端加载 `ProjectXGameplay.dll`，在本进程读取配置、运行玩法和写入 SQLite。无需账号、选服、监听端口、MySQL 或独立游戏服务。旧工程联调命令与固定账号夹具不适用于这个入口。
 
-新成员首次拉取后执行：
+打开 `unityclient/`，使用项目指定的 Unity 版本。开发依赖包含 MSVC、CMake、PowerShell 7 和仓库内 vcpkg 的 Boost、LuaJIT、Zlib、静态 SQLite。依赖维护入口为 `tools/local/Install-LocalDeps.ps1 -IncludeBoost`。
 
-```powershell
-git lfs install
-git lfs pull
-pwsh -ExecutionPolicy Bypass -File tools/local/Install-LocalDeps.ps1 -IncludeMySql -IncludeBoost
-pwsh -ExecutionPolicy Bypass -File tools/local/Check-LocalEnv.ps1 -SkipClient
-pwsh -ExecutionPolicy Bypass -File tools/local/Build-Server.ps1 -BuildDir .local/server-build/server-win
-```
+- 编辑器检查 `.local/gameplay-build/Debug/ProjectXGameplay.dll`。逻辑库缺失或源文件更新时，由 `EditorLocalServerBuildGuard` 调用 `unityserver/tools/Build-UnityServer.ps1 -Embedded`。可在「Tools → ProjectX 应用 → 验证单机存档隔离」执行临时数据库测试。
+- 「Tools → ProjectX 应用 → 构建 Steam Windows 包」生成 `.local/steam-build/ProjectX/ProjectX.exe`，并将 Release 逻辑库、依赖、游戏配置、脚本和 SQLite 初始结构放到 `ProjectX_Data/StreamingAssets/ProjectXGameplay/`。运行时保留完整目录。
+- 每个档位在 `Application.persistentDataPath/Saves/Slot01` 至 `Slot10` 下单独维护 `metadata.json` 和 `projectx.db`。另存会复制当前角色和进度。首次创角完成前的草稿不会成为可选存档。
+- 单机验证从「新的开始」或「旧的回忆」进入。发布依赖可通过 `SinglePlayerAsyncLifecycleTests.BeginPackaged()` 单独检查，使用临时目录，不发布游戏。
 
-迁移开发者还必须安装仓库版本化的脱敏固定账号 SQLite。安装前会校验 LFS 文件、SHA-256、`integrity_check` 和 `1/1000001`、`7200057/1000003` 两组身份；存在本地运行库时先备份到 `.local/unity-validation/database-backups/`，不会无备份覆盖：
+## 历史迁移验收的固定账号夹具
+
+以下仅供原固定账号迁移流程追溯。单机游戏不读取该数据库。
+
+历史迁移流程使用仓库版本化的脱敏固定账号 SQLite。安装前会校验 LFS 文件、SHA-256、`integrity_check` 和 `1/1000001`、`7200057/1000003` 两组身份；存在本地运行库时先备份到 `.local/unity-validation/database-backups/`，不会无备份覆盖：
 
 ```powershell
 pwsh -NoProfile -File tools/unity-migration/Install-UnityValidationDatabase.ps1 -Action Verify
@@ -30,36 +31,7 @@ pwsh -NoProfile -File tools/unity-migration/Install-UnityValidationDatabase.ps1 
 
 截图不随 Git 分发。普通 `Test-UnityMigrationDocs.ps1` 只检查可移植合同；准备进入 G1/G5/G6 时运行 `Test-UnityMigrationDocs.ps1 -RequireLocalEvidence`，缺失图片由对应标准 Runner 在本机重建。Cocos 图片仍必须来自原生 `ProjectX.exe / Cocos Simulator`；没有可用 Computer Use 时保持门禁 pending。
 
-然后使用 Unity `2022.3.62f3c1` 打开 `unityclient/`，执行：
-
-```text
-Tools → ProjectX App → Build Steam Windows Package
-```
-
-默认输出：`.local/steam-build/ProjectX/ProjectX.exe`。也可用批处理指定输出：
-
-```powershell
-& "<Unity.exe>" -batchmode -nographics -quit `
-  -projectPath "$PWD\unityclient" `
-  -executeMethod ProjectX.Editor.SteamWindowsBuild.BuildBatch `
-  -projectXSteamBuildPath="$PWD\.local\steam-build\ProjectX\ProjectX.exe" `
-  -logFile "$PWD\.local\unity-steam-build.log"
-```
-
-打包器会自动完成以下工作：
-
-- 生成 Windows x64 `ProjectX.exe`；
-- 将发布构建目录 `.local/steam-server-build/server-win/Debug/` 中的 `kapai.exe`、运行 DLL、服务端配置、Lua 脚本和 SQLite 初始 Schema 放入 `StreamingAssets/ProjectXServer/`；
-- 删除 `DoNotShip` 目录，拒绝 PDB、`mysqld.exe`、PowerShell 等开发文件；
-- 为除 Manifest 自身外的全部发布文件生成 SHA-256 清单。
-
-验收时只双击输出目录中的 `ProjectX.exe`。SQLite 存档与日志写入 `%USERPROFILE%\AppData\LocalLow\Xuancai\ProjectX\LocalServer\`，不写安装目录。不要单独复制 EXE，必须保留整个输出目录。
-
-若 `Build-Server.ps1` 报 SQLite 静态库缺失，重新执行依赖安装命令；构建脚本会硬失败，禁止生成不含 SQLite 的本地服用于正式打包。
-
-Unity Editor 中直接点击 Play 会先检查 `.local/server-build/server-win/Debug/kapai.exe`：文件缺失或服务端 C/C++/CMake/构建脚本较新时，自动执行 `Build-Server.ps1`；构建失败会取消 Play 并在 Console 显示错误。构建就绪后自动启动 `kapai.exe + SQLite`，停止 Play 时自动保存并关闭其拥有的服务端。首次 Play 前须按上面的命令安装构建依赖。Editor 批处理验收不会隐式启动服务；需要继续联调手工启动的外部服务端时，在 Unity 启动参数中加入 `-projectXExternalServer`。
-
-## 当前结论
+## 旧 Cocos 客户端与独立服务端联调
 
 客户端 Win 模拟器已存在，可以启动：
 

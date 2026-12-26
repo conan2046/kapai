@@ -117,6 +117,7 @@ public:
 	void MakeAwardMsgAndSendAward(CUser* pUser, uint32 sceneId, CNetMessage& msg);
 	void ActivityMakeAwardMsgAndSendAward(CUser* pUser, uint32 activityId, CNetMessage& msg, int type = 1);
 	void GetActivityDrop(CUser* pUser, uint32 activityId, int type, std::vector<SAwardData> &awvec);
+    bool GetInventoryAwardById(uint32 aid, std::vector<SAwardData>& result);
     bool GetAwardById(uint32 aid, std::vector<SAwardData> &awvec, int num = 1, bool isRepeat = true, bool clear = true, bool isMerge=true);
 
     void SendVitalityAward(CUser *pUser, uint32 vitality, CNetMessage* msg = NULL);

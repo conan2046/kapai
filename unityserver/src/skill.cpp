@@ -1,4 +1,5 @@
 #include "skill.h"
+#include "gameplay_path.h"
 #include "xml.h"
 #include "utility.h"
 #include <math.h>
@@ -152,7 +153,7 @@ bool CSkillMgr::Init()
 	if (!InitHeroSkillRoleCfg()) return false;
 	CombatData::Catalog combat;
 	std::string combatError;
-	if (!combat.Load("./json", combatError) || !combat.ValidateReferences(
+	if (!combat.Load(GameplayPath("./json"), combatError) || !combat.ValidateReferences(
 		[this](int id) { return GetHeroSkillRoleCfg(id) != NULL; },
 		[this](int id) { return GetSkillCfg(id) != NULL; },
 		[this](int id) { return GetBuffCfg(id) != NULL || id == ESBUFF_MianShangTemp || id == ESBUFF_NOT_MOVE; }, combatError,
@@ -167,7 +168,7 @@ bool CSkillMgr::Init()
 
 bool CSkillMgr::InitHeroSkillRoleCfg()
 {
-	const string fileName = "./json/hero_skill_role.json";
+	const string fileName = GameplayPath("./json/hero_skill_role.json");
 	std::ifstream f(fileName.c_str());
 	if (!f.is_open())
 	{

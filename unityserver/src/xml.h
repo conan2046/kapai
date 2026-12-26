@@ -2,6 +2,7 @@
 #define _XML_H_
 
 #include <iostream>
+#include "gameplay_path.h"
 #include <vector>
 #include <string>
 #include <map>
@@ -33,7 +34,7 @@ public:
 		if(fileName.empty())
 			return;
 		
-		m_fileName = XML_PATH + fileName;
+		m_fileName = GameplayPath(XML_PATH + fileName);
 		m_doc = new TiXmlDocument(m_fileName.c_str());
 		if(m_doc == NULL)
 		{
@@ -55,7 +56,7 @@ public:
 		if(fileName.empty())
 			return false;
 		
-		m_fileName = XML_PATH + fileName;
+		m_fileName = GameplayPath(XML_PATH + fileName);
 		if(!m_doc->LoadFile(m_fileName.c_str()))
 		{
 			cout<<">> CXMLReader::SetFileName() LoadFile  Error !!  fileName="<<m_fileName<<endl;

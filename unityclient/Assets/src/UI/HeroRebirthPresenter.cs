@@ -206,7 +206,9 @@ namespace ProjectX.UI
         }
 
         public void AddResponseReward(int type, uint id, uint quantity)
-            => pendingRewards.Add(new HeroRebirthReward(type, id, quantity));
+        {
+            if (quantity > 0) pendingRewards.Add(new HeroRebirthReward(type, id, quantity));
+        }
 
         public void EndResponse(int operation, int heroId, bool success, string error)
         {

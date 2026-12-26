@@ -1,5 +1,6 @@
 #include "unity_currency_event_transaction.h"
 #include "global_event.h"
+#include "init.h"
 #include "utility.h"
 #include "library_unity.h"
 #include "singleton.h"
@@ -126,6 +127,20 @@ bool CUnityCurrencyEventTransaction::Commit(const char* source,uint16 type,int v
     if(bank.empty()||bits.empty()||(includeInventory&&package.empty())||(includeTravel&&(travel.empty()||spirit.empty()))||(includeMissionEquip&&(mission.empty()||equipment.empty()))||(includeBattle&&(chapter.empty()||spirit.empty()||pet.empty()))||!db->Query(sql.c_str())||
        (type && !GlobalEventJournal::EnqueueGenerated(db,user->GetRoleId(),source,type,value,parameter))||!db->Query("COMMIT"))return false;
     active=false;user->m_unityEventTransactionDb=previous;
+    // Battle rewards update each hero inside the transaction. Publish the
+    // formation total once, after all heroes have levelled and the save committed.
+    // Manual level-up commands already refresh power in their own handlers.
+    if(includeBattle && type!=HeroLevelGain){
+        for(const auto& slot:user->m_zhenfaMember){
+            const auto before=savedPets.find(slot.mem_id);
+            if(before==savedPets.end())continue;
+            const auto current=user->m_pet.find(slot.mem_id);
+            if(current==user->m_pet.end() || !current->second || current->second->level==before->second.level)continue;
+            user->ResetPower();
+            user->SendUpdateInfo(EUUT_TotalZhanDouLi);
+            break;
+        }
+    }
     if(includeInventory&&savedLibrary.revision!=user->m_unityLibrary.revision)CUnityLibraryService::Sync(user);
     if(!GlobalEvents().DrainJournal(user))std::cout<<"[GlobalEventJournal] currency command delivery pending role="<<user->GetRoleId()<<std::endl;
     return true;

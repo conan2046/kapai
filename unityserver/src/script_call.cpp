@@ -1,4 +1,5 @@
 #include "global_event.h"
+#include "global_event_journal.h"
 #include "singleton.h"
 #include "protocol.h"
 #include "online_user.h"
@@ -4289,6 +4290,17 @@ bool SendMailToUser(int fromId,string fromName,int toId,const char *pMsg,SMailDa
 	if (extStr.empty())
 		extStr = LANGUAGE_ZQX_0107;
 	snprintf(resultStr, sizeof(resultStr) - 1, mailStr.c_str(), extStr.c_str());
+#ifdef PROJECTX_EMBEDDED
+	// The single-player build has no mail relay. Persist to the active slot.
+	CGetDbConnect connection;
+	auto db = connection.GetDbConnect();
+	if (!db || !db->IsSqlite() || toId <= 0) return false;
+	const string sql = "INSERT INTO xin_shi (attachment,from_id,to_id,from_name,message) VALUES ("
+		+ GlobalEventJournal::Quote(strCompress) + "," + std::to_string(fromId) + ","
+		+ std::to_string(toId) + "," + GlobalEventJournal::Quote(fromName) + ","
+		+ GlobalEventJournal::Quote(resultStr) + ")";
+	return db->Query(sql.c_str());
+#else
 	CSocketServer &sock = SingletonSocket::instance();
 	CNetMessage msg;
 	msg.SetType(MSG_SERVER_SERVER_XINSHI);
@@ -4306,6 +4318,7 @@ bool SendMailToUser(int fromId,string fromName,int toId,const char *pMsg,SMailDa
 	msg.WriteData((void *)resultStr,nlen);
 	sock.SendServerMsg(EST_LONG, msg);
 	return true;
+#endif
 }
 
 void MakeMailAttachStr(string &strCompress,SMailData *pMailData)

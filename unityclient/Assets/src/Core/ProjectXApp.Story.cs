@@ -46,7 +46,10 @@ namespace ProjectX.Core
             {ResetStory();storyRole=services.Player.RoleId;storySession=services.Network.SessionVersion;storyNextRead=Time.realtimeSinceStartup+0.5f;}
             if(storyState!=null){ReportStoryUiSurface();if(!storyState.Value<bool>("enabled")||CurrentStoryStep==0)return;}
             if(storyPending&&Time.realtimeSinceStartup>=storyPendingUntil){storyPending=false;storyFinishing=false;storyNextRead=Time.realtimeSinceStartup+1f;}
-            if(!storyPending&&Time.realtimeSinceStartup>=storyNextRead)RequestStory(0);
+            // Dialogue advances only on input. A periodic read here would mark the
+            // story pending and discard a click until the local response arrives.
+            bool readingDialogue=IsStoryDialogueOpen && storyShownStep==CurrentStoryStep && !storyFinishing;
+            if(!readingDialogue&&!storyPending&&Time.realtimeSinceStartup>=storyNextRead)RequestStory(0);
             if(storyState==null||!storyState.Value<bool>("enabled")||CurrentStoryStep==0)return;
             if(storySteps==null)LoadStoryCatalog();
             if(!storySteps.TryGetValue(CurrentStoryStep,out JObject step))return;
@@ -64,6 +67,23 @@ namespace ProjectX.Core
             if(!storyPending&&((e.Type==1002&&atMain)||(e.Type==1003&&e.Parameter1==22&&IsJingJieOpen)))
             {RequestStory(1,expected);return;}
             if(!started){ShowStoryGuide(step);return;}
+            // Reloading a save restores the main screen, not the nested page whose
+            // button is required. Point back to its entry without completing the step.
+            // The companion dialogue is anchored to the realm page even though
+            // it has no forced click. On reload the player starts on the main page.
+            bool realmDialogue=step.Value<int>("dialogid")>0
+                && step.Value<string>("parent_node")?.StartsWith("JingjieLayer/",StringComparison.Ordinal)==true;
+            if(atMain && (step.Value<int>("force_click")==1 || realmDialogue))
+            {
+                int action=step.Value<int>("action_type");
+                int page=(realmDialogue || action==9 || action==10)?22:action==6?1030:0;
+                if(page!=0)
+                {
+                    var entryStep=storySteps.Values.FirstOrDefault(s=>s.Value<int>("action_type")==1
+                        && s.Value<int>("action_id")==page);
+                    if(entryStep!=null){ShowStoryGuide(entryStep);return;}
+                }
+            }
             if(step.Value<int>("action_type")==7 && worldMapView?.GameObject.activeInHierarchy!=true && storySteps.TryGetValue(step.Value<int>("pre_id"),out JObject entry))
             {ShowStoryGuide(entry);return;}
             if(step.Value<int>("dialogid")>0)
@@ -428,7 +448,7 @@ namespace ProjectX.Core
                 case 2:
                     if(services.UiStack.Current!=mainView){HandleBack();if(services.UiStack.Current!=mainView)return;}
                     RememberLastWorldChapter((uint)step.Value<int>("action_id"));
-                    InvokeLuaOrFail(onWorldClicked,"Story.World.Open");
+                    if (!ResumeWorldBattleFromCity()) InvokeLuaOrFail(onWorldClicked,"Story.World.Open");
                     break;
                 case 5:
                     if(worldBattleInFlight)return;

@@ -1,7 +1,6 @@
 #ifndef _USER_GUANQIA_H_
 #define _USER_GUANQIA_H_
 #include "self_typedef.h"
-#include <boost/shared_ptr.hpp>
 #include <map>
 #include <set>
 #include <vector>
@@ -9,7 +8,6 @@ using namespace std;
 
 
 class CUser;
-class CFight;
 
 struct MapNodeCfg
 {
@@ -224,8 +222,6 @@ public:
 		uint8 chainIndex = 0, uint8 chainTotal = 0, uint32 chainNextNodeId = 0);
 	void AddNewSinggleGuanQia(uint8 type, uint32 mapId, uint32 nodeId);
 
-	void AdvanceExpedition(CUser* user, uint32 fightId, uint32 sequence, uint8 tacticSlot, bool autoTactics, CNetMessage& msg);
-	void CancelExpedition();
 	// 连战请求（op=28）：**只打一场**，逐场由客户端驱动。
 	// 胜利 → GuanQiaWin 下发 op=8（带本场序号/总场次/下一关）
 	// 失败 → 下发 op=28 轻量回包（下一关 = 本章第一关），不弹结算
@@ -267,9 +263,6 @@ private:
 	int GetCurAttackCnt(uint32 nodeId);
 
 private:
-	boost::shared_ptr<CFight> expedition;
-	uint32 expeditionSequence = 0;
-	uint8 expeditionIndex = 0, expeditionTotal = 0;
 	UserGuanQia m_guanQiaZhuScore;
 	UserGuanQia m_guanQiaZhiScore;
 	NodeBeAttackCnt m_nodeBeAttackCnt;

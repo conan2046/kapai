@@ -1,4 +1,5 @@
 #include "alchemy_unity.h"
+#include "gameplay_path.h"
 #include "global_event.h"
 #include "global_event_journal.h"
 #include "user.h"
@@ -34,7 +35,7 @@ std::string Q(const std::string& s){std::string out="'";for(char c:s){out+=c;if(
 void SQL(gyu::db::CDatabaseSql* db,const std::string& sql){if(!db->Query(sql.c_str()))throw std::runtime_error("炼丹存档失败");}
 int N(const V& v,const char* key){if(!v.IsObject()||!v.HasMember(key)||!v[key].IsInt())throw std::runtime_error(std::string("炼丹配置整数缺失：")+key);return v[key].GetInt();}
 std::string T(const V& v,const char* key){if(!v.IsObject()||!v.HasMember(key)||!v[key].IsString())throw std::runtime_error(std::string("炼丹配置文本缺失：")+key);return v[key].GetString();}
-rapidjson::Document Read(const char* file){std::ifstream f(std::string("json/")+file);if(!f)throw std::runtime_error(std::string("炼丹配置缺失：")+file);std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("炼丹配置格式错误");return d;}
+rapidjson::Document Read(const char* file){std::ifstream f(GameplayPath(std::string("json/")+file));if(!f)throw std::runtime_error(std::string("炼丹配置缺失：")+file);std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("炼丹配置格式错误");return d;}
 std::string Encode(const V& v){rapidjson::StringBuffer b;rapidjson::Writer<rapidjson::StringBuffer> w(b);v.Accept(w);return b.GetString();}
 void Text(V& o,const char* key,const std::string& v,A& a){o.AddMember(V(key,a),V(v.c_str(),a),a);}
 std::vector<std::pair<int,int>> Pairs(const V& r,const char* key){if(!r.HasMember(key)||!r[key].IsArray())throw std::runtime_error("炼丹材料/效果格式错误");std::vector<std::pair<int,int>> out;std::set<int> ids;for(const auto& p:Array(r[key])){if(!p.IsArray()||p.Size()!=2||!p[0].IsInt()||!p[1].IsInt()||p[0].GetInt()<1||p[1].GetInt()<1||!ids.insert(p[0].GetInt()).second)throw std::runtime_error("炼丹材料/效果重复或非正数");out.emplace_back(p[0].GetInt(),p[1].GetInt());}return out;}
@@ -67,8 +68,8 @@ bool CUnityAlchemyService::OverflowMail(CUser* u,int item,int count,const char* 
     auto db=u?(u->m_unityEventTransactionDb?u->m_unityEventTransactionDb:u->m_unityAlchemyDb):nullptr;
     if(!db||!db->IsSqlite()||count<1)return false;
     SMailData mail;mail.AddAward(item,0,count);std::string attachment;MakeMailAttachStr(attachment,&mail);
-    SQL(db,"INSERT INTO xin_shi (money,YB,bdYB,attachment,from_id,to_id,gmtime,time,shenhun,deleted,from_name,message) VALUES (0,0,0,"+Q(attachment)+",0,"+std::to_string(u->GetRoleId())+",0,datetime('now'),0,0,'System',"+Q(message?message:"炼丹奖励：背包已满")+")");
-    return true;
+    const std::string sql="INSERT INTO xin_shi (attachment,to_id,from_name,message) VALUES ("+Q(attachment)+","+std::to_string(u->GetRoleId())+",'系统',"+Q(message?message:"炼丹奖励：背包已满")+")";
+    return db->Query(sql.c_str());
 }
 void CUnityAlchemyService::UseFromBag(CUser* u,int item,int n){rapidjson::Document p;p.SetObject();auto& a=p.GetAllocator();static std::atomic<unsigned long long> sequence{0};Text(p,"request_id","bag-"+std::to_string(CUnityJingJieService::NowMs())+"-"+std::to_string(++sequence),a);p.AddMember("item_id",item,a);p.AddMember("quantity",n,a);Handle(u,Data().learning.count(item)?1:5,Encode(p));}
 void CUnityAlchemyService::Handle(CUser* u,unsigned char op,const std::string& payload){if(!u)return;boost::recursive_mutex::scoped_lock lock(u->m_mutex);CGetDbConnect c;auto db=c.GetDbConnect();if(!db||!db->IsSqlite())return;bool journalReady=GlobalEvents().DrainJournal(u)&&GlobalEventJournal::Ensure(db);MailTransaction mailTransaction(u->m_unityAlchemyDb,db);GlobalEventJournal::ScopedConnection<gyu::db::CDatabaseSql> eventConnection(u->m_unityEventTransactionDb);State s;std::string request,bag,result;uint32 money=u->GetMoney();bool tx=false,committed=false;auto bonus=u->m_unityAlchemyBonus;auto beforeLibrary=u->m_unityLibrary;

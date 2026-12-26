@@ -80,8 +80,9 @@ local function readResult(message)
     M.pendingKind = nil
     Bridge:SetDrawPending(0)
     if success == 0 then
-        local detail = message.Remaining > 0 and message:ReadString() or "unknown"
-        Bridge:SetDrawError("Draw /224 op=2 failed: " .. detail)
+        local detail = message.Remaining > 0 and message:ReadString() or ""
+        if detail == "" then detail = "招募失败，请重试" end
+        Bridge:SetDrawError(detail)
         if M.validation and not Bridge:IsExpectedDrawFailure() then Bridge:Fail("Draw validation failed: " .. detail) end
         return
     end

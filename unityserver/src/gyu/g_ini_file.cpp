@@ -1,4 +1,5 @@
 #include "g_ini_file.h"
+#include "gameplay_path.h"
 #include <sstream>
 
 using namespace std;
@@ -22,7 +23,7 @@ CIniFile::~CIniFile(void) {}
 
 bool CIniFile::Load(string FileName, vector<Record>& content)
 {
-	ifstream in(FileName.c_str());
+	ifstream in(GameplayPath(FileName));
 	if(!in.is_open())
 		return false;
 
@@ -178,7 +179,7 @@ bool CIniFile::SectionExists(string SectionName, string FileName)
 
 string CIniFile::Content(string FileName)
 {
-	ifstream in(FileName.c_str(), ios::binary);
+	ifstream in(GameplayPath(FileName), ios::binary);
 	if(!in.is_open())
 		return "";
 	stringstream ss;

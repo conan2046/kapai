@@ -51,6 +51,7 @@ namespace ProjectX.Core
             worldFormationReturnPending = false;
             worldFormationReturnToChapters = false;
             worldYouLiReturnPending = false;
+            worldPresenter.Suspended = false;
             worldPresenter.ShowWorld();
             if (services.UiStack.Current != worldView) services.UiStack.Push(worldView);
             StartCoroutine(RefreshWorldInteractionsAfterVisibilityChange());

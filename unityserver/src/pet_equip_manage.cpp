@@ -1,4 +1,5 @@
 #include "pet_equip_manage.h"
+#include "gameplay_path.h"
 #include "global_event.h"
 #include "unity_currency_event_transaction.h"
 #include "init.h"
@@ -183,7 +184,7 @@ bool CItemCfgManager::InitAllCfg()
 
 bool CItemCfgManager::InitEquipAffixCfg()
 {
-	const string fileName = "./json/equipment_affix.json";
+	const string fileName = GameplayPath("./json/equipment_affix.json");
 	std::ifstream f(fileName.c_str());
 	if (!f.is_open())
 	{
@@ -379,6 +380,10 @@ bool CItemCfgManager::InitComposeCfg()
 			if (cfg.costs.empty())
 				continue;
 			ReadSingleAward(data[titleArrs[2]], cfg.tar);
+			// Legacy type 5 encodes star essence as 600025. Normalize before
+			// converting the reward to a 16-bit SCostData material key.
+			if (type == CPT_EQUIP_FJ && cfg.tar.type == 600025)
+				cfg.tar.type = HDAT_XingXiuJingHua;
 			SCostData& fc = cfg.costs[0];
 			uint16 id = fc.costType < HDAT_MONEY ? fc.costType : fc.costValue;
 			if (type == CPT_FABAO_HC)
@@ -408,7 +413,7 @@ bool CItemCfgManager::InitComposeCfg()
 
 	{
 		const string file = "fabao_looting.json";
-		std::ifstream lootingFile(("./json/" + file).c_str());
+		std::ifstream lootingFile(GameplayPath("./json/" + file));
 		if (!lootingFile.good()
 		&& gyu::util::CIniFile::GetValue("local_test", "server", gConfigFile) == "1")
 		{
@@ -2308,9 +2313,7 @@ void CEquipManeger::JingLianEquip(CUser* user, CNetMessage& msg)
 				msg.ReWrite();
 				msg.SetType(PET_EQUIP_OPERATE);
 				msg << (uint8)13 << id;
-				char buf[128];
-				snprintf(buf, sizeof(buf), LANGUAGE_ZQX_0167, GetItemName(uit->first));
-				msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0167, TIPS_FAILURE_COLOR);
+				msg << PRO_ERROR << MakeStringColor("精炼石不足", TIPS_FAILURE_COLOR);
 				return;
 			}
 		}
@@ -3754,11 +3757,78 @@ void CEquipManeger::AutoHeChengFaBao(CUser* pUser, CNetMessage& msg)
 	MakeMultiAwardMsg(awards, msg);
 }
 
+namespace {
+	// Both operations validate the entire batch against the current local save.
+	// Only publish the new equipment list after the SQLite transaction commits.
+	void DismantleEquipment(CUser* user, CNetMessage& msg, uint8 op, uint8 count)
+	{
+		auto reply = [&](uint8 error, MultiCost* rewards = nullptr) {
+			msg.ReWrite();
+			msg.SetType(PET_EQUIP_OPERATE);
+			msg << op << (uint8)2 << error;
+			if (rewards) MakeMultiCostMsg(*rewards, msg);
+		};
+		if (!count || count > 5) return reply(1);
+		auto& mgr = user->GetPetEquipMgr();
+		std::set<uint32> ids;
+		MultiCost rewards;
+		for (uint8 i = 0; i < count; ++i) {
+			uint32 uid = 0;
+			msg >> uid;
+			CEquip* equip = mgr.GetEqiup(uid);
+			if (!equip || !ids.insert(uid).second) return reply(1);
+			if (equip->fpos || equip->affixLockMask) return reply(2);
+			auto* cfg = sCItemCfgManager.GetComposeCfg(CPT_EQUIP_FJ, equip->id);
+			if (!cfg || cfg->tar.type != HDAT_XingXiuJingHua || cfg->tar.num <= 0) return reply(3);
+			MultiCost single;
+			equip->GetChongSheng(single, 2);
+			bool hasBase = false;
+			for (auto& cost : single) {
+				if (cost.costValue < 0) return reply(3);
+				if (!cost.costValue) continue;
+				if (cost.costType == cfg->tar.type && cost.costValue >= cfg->tar.num) hasBase = true;
+				if (cost.costType >= HDAT_MONEY && cost.costType != HDAT_MONEY &&
+					cost.costType != HDAT_XingXiuJingHua) return reply(3);
+				for (const auto& total : rewards)
+					if (total.costType == cost.costType && total.costValue > INT_MAX - cost.costValue) return reply(4);
+				MergeSigleCost(rewards, cost);
+			}
+			if (!hasBase) return reply(3);
+		}
+		if (rewards.empty() || rewards.size() > 255) return reply(3);
+		MultiAward items;
+		int essence = 0;
+		for (const auto& cost : rewards) {
+			if (cost.costType == HDAT_XingXiuJingHua) {
+				essence = cost.costValue;
+				if (user->GetMaterial(cost.costType) > UINT_MAX - essence) return reply(4);
+				continue;
+			}
+			if (cost.costType == HDAT_MONEY && user->GetMoney() > INT_MAX - cost.costValue) return reply(4);
+			SAwardData award;
+			award.type = cost.costType;
+			award.num = cost.costValue;
+			items.push_back(award);
+		}
+		if (op == 33) {
+			CUnityCurrencyEventTransaction tx(user);
+			if (!tx.Ready() || !tx.IncludeInventory() || !tx.IncludeMissionEquip() ||
+				!tx.ApplyAwards(items, "装备分解")) return reply(4);
+			for (auto uid : ids) mgr.GetPetEquips().erase(uid);
+			user->AddEquipMoney(essence);
+			if (!tx.Commit("equip.dismantle", 0, 0, 0)) return reply(4);
+			user->SendUpdateMoney(HDAT_XingXiuJingHua);
+		}
+		reply(0, &rewards);
+	}
+}
+
 void CEquipManeger::EChongShengChaXun(CUser* pUser, CNetMessage& msg)
 {
 	uint8 type;
 	uint8 num;
 	msg >> type >> num;
+	if (type == 2) return DismantleEquipment(pUser, msg, 32, num);
 	MultiCost costs;
 	for (size_t i = 0; i < num; i++)
 	{
@@ -3784,6 +3854,7 @@ void CEquipManeger::EChongSheng(CUser* pUser, CNetMessage& msg)
 	uint8 type;
 	uint8 num;
 	msg >> type >> num;
+	if (type == 2) return DismantleEquipment(pUser, msg, 33, num);
 	MultiCost costs;
 
 	if (type == 1 && pUser->GetTongBao() < 50 * num)

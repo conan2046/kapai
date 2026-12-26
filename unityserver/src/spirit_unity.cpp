@@ -1,4 +1,5 @@
 #include "spirit_unity.h"
+#include "gameplay_path.h"
 #include "global_event.h"
 #include "global_event_journal.h"
 #include "user.h"
@@ -25,7 +26,7 @@ int N(const V& r,const char* k){if(!r.IsObject()||!r.HasMember(k)||!r[k].IsInt()
 int64 L(const V& r,const char* k){if(!r.HasMember(k)||!r[k].IsInt64()||r[k].GetInt64()<0)throw std::runtime_error(std::string("灵根配置字段错误：")+k);return r[k].GetInt64();}
 void S(V& o,const char* k,const std::string& s,A& a){o.AddMember(V(k,a),V(s.c_str(),a),a);}
 int64 Now(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
-rapidjson::Document Read(const char* path){std::ifstream f(path);if(!f)throw std::runtime_error(std::string("聚灵阵配置缺失：")+path);std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("聚灵阵配置格式错误");return d;}
+rapidjson::Document Read(const char* path){std::ifstream f(GameplayPath(path));if(!f)throw std::runtime_error(std::string("聚灵阵配置缺失：")+path);std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("聚灵阵配置格式错误");return d;}
 Costs ReadCosts(const V& row)
 {
     if(!row.HasMember("cost_items")||!row["cost_items"].IsArray())throw std::runtime_error("升级材料配置错误");Costs out;std::set<int> ids;

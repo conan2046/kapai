@@ -1,4 +1,5 @@
 #include "init.h"
+#include "gameplay_path.h"
 #include "pet.h"
 #include "pack_deal.h"
 #include "mission_manager.h"
@@ -124,7 +125,7 @@ bool InitXMLConfig()
 ///////////////////////////////////////////////////////////////////////////////////////////
 bool LoadJosnValue(const string& file, const char** titleArrs, const int* typeArrs, int size, rapidjson::Document& d, rapidjson::Value &_para)
 {
-	const string JSON_PATH = "./json/";
+	const string JSON_PATH = GameplayPath("./json/");
 	string fileName = JSON_PATH + file;
 	std::ifstream f(fileName.c_str());
 	if (!f.is_open()) {
@@ -2621,7 +2622,7 @@ bool CJingJieManager::Init()
 			|| cfg.probability>10000 || cfg.failPenalty>10000 || cfg.nextId!=(cfg.lv==550?0:cfg.lv+1)) return false;
 		m_cfg.insert(make_pair(cfg.lv, cfg));
 	}
-	std::ifstream input("./json/jingjie_rules.json");
+	std::ifstream input(GameplayPath("./json/jingjie_rules.json"));
 	if(!input.is_open()) return false;
 	std::string json((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
 	rapidjson::Document rules;

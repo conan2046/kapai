@@ -112,6 +112,43 @@ namespace ProjectX.UI
         private readonly Text number;
         private readonly GameObject emptyState;
         private readonly GameObject recycleButton;
+        private readonly HashSet<uint> dismantleSelection = new HashSet<uint>();
+        private bool dismantling;
+        public Action<uint[]> PreviewDismantle { get; set; }
+
+        public void FinishDismantle()
+        {
+            dismantling = false;
+            dismantleSelection.Clear();
+        }
+
+        private void OnRecycle()
+        {
+            if (dismantling && dismantleSelection.Count != 0)
+            {
+                PreviewDismantle?.Invoke(dismantleSelection.OrderBy(uid => uid).ToArray());
+                return;
+            }
+            dismantling = !dismantling;
+            if (dismantling) showFeedback("请选择至多5件未穿戴、未锁定的装备");
+            Render();
+        }
+
+        private void ToggleDismantle(DisplayRecord item)
+        {
+            if (item.FormationPosition != 0 || item.Equipment.Affix.LockMask != 0)
+            {
+                showFeedback("请先卸下装备并解除词条锁定");
+                return;
+            }
+            if (!dismantleSelection.Remove(item.Uid))
+            {
+                if (dismantleSelection.Count >= 5) { showFeedback("每次最多分解5件装备"); return; }
+                dismantleSelection.Add(item.Uid);
+            }
+            Render();
+        }
+
         private readonly GameObject hideWornToggle;
         private readonly Text detailName;
         private readonly Text detailDescription;
@@ -231,7 +268,7 @@ namespace ProjectX.UI
                 number = RequireText(listView, "Layer/zhuangbeibeibaoUI/Number");
                 emptyState = Require(listView, "Layer/zhuangbeibeibaoUI/Point");
                 recycleButton = Require(listView, "Layer/zhuangbeibeibaoUI/recycle");
-                recycleButton.SetActive(false);
+                EnsureClickable(recycleButton.transform).onClick.AddListener(OnRecycle);
                 Require(listView, "Layer/zhuangbeibeibaoUI/cell").SetActive(false);
                 hideWornToggle = Require(listView, "Layer/zhuangbeibeibaoUI/CheckBox");
                 Toggle hideWorn = hideWornToggle.GetComponent<Toggle>();
@@ -382,6 +419,7 @@ namespace ProjectX.UI
         {
             formationPosition = Mathf.Clamp(selectedFormationPosition, 1, 5);
             activeKind = kind;
+            FinishDismantle();
             selected = default;
             returnToListOnDetailClose = true;
             detailFromHeroSlot = false;
@@ -490,7 +528,11 @@ namespace ProjectX.UI
                 items.AddRange(faBao.Items.Select(value => new DisplayRecord(value)));
             number.text = activeKind == HeroEquipmentKind.Equipment
                 ? $"数量：{equipment.Count}/1000" : $"数量：{faBao.Count}/999";
-            recycleButton.SetActive(false);
+            recycleButton.SetActive(activeKind == HeroEquipmentKind.Equipment);
+            dismantleSelection.RemoveWhere(uid => !equipment.TryGet(uid, out var e) ||
+                e.FormationPosition != 0 || e.Affix.LockMask != 0);
+            recycleButton.GetComponentInChildren<Text>(true).text = !dismantling ? "分解"
+                : dismantleSelection.Count == 0 ? "取消" : $"分解({dismantleSelection.Count})";
             hideWornToggle.SetActive(activeKind == HeroEquipmentKind.Equipment);
             emptyState.SetActive(items.Count == 0);
             missingIconCount = items.Count(IsMissing);
@@ -504,7 +546,13 @@ namespace ProjectX.UI
             list.SetItems(rows);
             if (selectedUid > 0)
             {
-                int index = items.FindIndex(item => item.Uid == selectedUid && item.Kind == selectedKind);
+                // An open formation detail follows its slot when a replacement arrives.
+                bool followSlot = detailFromHeroSlot && detailWasVisible && preservedCultivationMode < 0;
+                int index = followSlot
+                    ? items.FindIndex(item => item.Kind == selectedKind && item.Slot == selected.Slot
+                        && item.FormationPosition == formationPosition)
+                    : items.FindIndex(item => item.Uid == selectedUid && item.Kind == selectedKind);
+                if (followSlot && index < 0) HideDetails();
                 if (index >= 0)
                 {
                     bool preservedReturnTarget = returnToListOnDetailClose;
@@ -587,6 +635,7 @@ namespace ProjectX.UI
             button.onClick.RemoveAllListeners();
             button.onClick.AddListener(() =>
             {
+                if (dismantling) { ToggleDismantle(item); return; }
                 returnToListOnDetailClose = true;
                 detailFromHeroSlot = false;
                 ShowDetails(item);
@@ -597,7 +646,15 @@ namespace ProjectX.UI
                 Button cultivate = EnsureClickable(cultivateTransform);
                 cultivate.gameObject.SetActive(true);
                 cultivate.onClick.RemoveAllListeners();
-                cultivate.onClick.AddListener(() => ShowStrength(item));
+                var label = cultivate.GetComponentInChildren<Text>(true);
+                if (label != null) label.text = !dismantling ? "养  成"
+                    : item.FormationPosition != 0 || item.Equipment.Affix.LockMask != 0 ? "保护"
+                    : dismantleSelection.Contains(item.Uid) ? "已选" : "选择";
+                cultivate.onClick.AddListener(() =>
+                {
+                    if (dismantling) ToggleDismantle(item);
+                    else ShowStrength(item);
+                });
                 ApplyListCellRedDot(cell, item);
             }
         }
@@ -605,7 +662,7 @@ namespace ProjectX.UI
         private void ApplyListCellRedDot(Transform cell, DisplayRecord item)
         {
             RedDotVisual.Set(cell.Find("Btn_yangcheng"),
-                Enumerable.Range(0, item.Kind == HeroEquipmentKind.Equipment ? 4 : 2)
+                !dismantling && Enumerable.Range(0, item.Kind == HeroEquipmentKind.Equipment ? 4 : 2)
                     .Any(mode => canCultivate?.Invoke(item.Uid, item.Kind, mode) == true), redDotTemplate);
         }
 
@@ -672,7 +729,7 @@ namespace ProjectX.UI
             detailStrength.text = item.Kind == HeroEquipmentKind.Equipment
                 ? $"{item.StrengthLevel}/240" : $"{item.StrengthLevel}/{catalog.MaxFaBaoStrengthLevel}";
             detailRefine.text = item.Kind == HeroEquipmentKind.Equipment
-                ? $"{item.RefineLevel}/50" : $"{item.RefineLevel}/24";
+                ? $"{item.RefineLevel}/{catalog.MaxRefineLevel}" : $"{item.RefineLevel}/{catalog.MaxFaBaoRefineLevel}";
             SetDetailText("Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/qianghuashuxing/Atrribute_1",
                 AttributeName(attrType) + "：");
             SetDetailText("Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/qianghuashuxing/Atrribute_1/Value",
@@ -1019,6 +1076,11 @@ namespace ProjectX.UI
             SetText(panel, "Value_2", (baseValue + perLevel * nextLevel).ToString());
             SetText(panel, "Value_3", perLevel.ToString());
             int required = catalog.GetFaBaoStrengthExperience(currentLevel + 1, item.Definition.Quality);
+            if (selectedFaBaoMaterials.Count > 0)
+            {
+                var available = new HashSet<uint>(GetEligibleFaBaoMaterials().Select(value => value.Uid));
+                selectedFaBaoMaterials.RemoveAll(value => !available.Contains(value.Uid));
+            }
             int selectedExperience = selectedFaBaoMaterials.Sum(value => Mathf.Max(0, value.Definition.ExperienceValue));
             SetBoundText(faBaoStrengthView,
                 "Layer/fabaoqianghuaUI/qianghua/qianghuaxiaohao/Slider_Bg/Value", $"{item.Experience}/{required}");
@@ -1040,6 +1102,7 @@ namespace ProjectX.UI
             {
                 selectedFaBaoMaterials.Clear();
                 selectedFaBaoMaterials.AddRange(GetEligibleFaBaoMaterials().Take(8));
+                if (selectedFaBaoMaterials.Count == 0) showFeedback?.Invoke("没有可用于强化的闲置法宝");
                 ShowFaBaoStrength(selected);
             });
             Button action = RequireButton(faBaoStrengthView,
@@ -1066,6 +1129,8 @@ namespace ProjectX.UI
             selected = item;
             showCultivationFrame?.Invoke(1, HeroEquipmentKind.FaBao);
             int currentLevel = item.RefineLevel;
+            SetBoundText(faBaoRefineView, "Layer/fabaojuexing_layer/juexing/jinglianxiaohao/Tips",
+                $"（法宝精炼上限为{catalog.MaxFaBaoRefineLevel}级）");
             FaBaoRefineDefinition next = catalog.GetFaBaoRefine(currentLevel + 1);
             int nextLevel = next != null && next.Cost != null && next.Cost.Length > 0 ? currentLevel + 1 : currentLevel;
             SetBoundText(faBaoRefineView, "Layer/fabaojuexing_layer/juexing/juexingshuxing/Level_1", $"{currentLevel}级");
@@ -1231,6 +1296,7 @@ namespace ProjectX.UI
         private void OpenFaBaoMaterialChooser()
         {
             List<FaBaoRecord> candidates = GetEligibleFaBaoMaterials().ToList();
+            if (candidates.Count == 0) { showFeedback?.Invoke("没有可用于强化的闲置法宝"); return; }
             GameObject viewportObject = Require(faBaoMaterialChooserView, "Layer/ChooseUI/Popup/TableView");
             GameObject template = Require(faBaoMaterialChooserView, "Layer/ChooseUI/Popup/ItemList");
             Transform oldContent = viewportObject.transform.Find("RuntimeFaBaoMaterialContent");
@@ -1318,6 +1384,8 @@ namespace ProjectX.UI
             activeCultivationMode = 1;
             showCultivationFrame?.Invoke(1, item.Kind);
             int currentLevel = item.RefineLevel;
+            SetBoundText(refineView, "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/Tips",
+                $"（精炼上限{catalog.MaxRefineLevel}阶）");
             EquipmentRefineDefinition config = catalog.GetRefine(currentLevel);
             int nextLevel = catalog.GetRefine(currentLevel + 1) != null ? currentLevel + 1 : currentLevel;
             SetBoundText(refineView, "Layer/zhuangbeijinglianUI/jinglian/jichushuxing/Level_1", $"{currentLevel}级");
@@ -1336,14 +1404,19 @@ namespace ProjectX.UI
             int requiredExperience = catalog.GetRefineExperience(currentLevel, item.Definition.Quality);
             int remaining = Mathf.Max(1, (requiredExperience > 0 ? requiredExperience : config?.Experience ?? perItem) - (int)item.Experience);
             int requested = Mathf.Max(1, Mathf.CeilToInt(remaining / (float)perItem));
-            int count = material.Quantity > 0 ? Mathf.Min(material.Quantity, requested) : 1;
+            int count = Mathf.Min(material.Quantity, requested);
             BindRefineMaterials(materialIds);
             SetButtonLabel(refineView,
                 "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/yijianjinglianBtn", "一键精炼");
             SetButtonLabel(refineView,
                 "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/jinglianyijiBtn", "精炼一级");
             refineOnceButton.onClick.RemoveAllListeners();
-            refineOnceButton.onClick.AddListener(() => refineEquipment?.Invoke(item.Uid, materialId, count));
+            refineOnceButton.onClick.AddListener(() =>
+            {
+                if (requiredExperience <= 0) { showFeedback?.Invoke("精炼已达上限"); return; }
+                if (count < requested) { SubmitRefine(item, 1); return; }
+                refineEquipment?.Invoke(item.Uid, materialId, count);
+            });
             SetStrengthAllVisible(false);
             SetEquipmentCultivationSubview(1);
         }
@@ -1708,16 +1781,25 @@ namespace ProjectX.UI
 
         private void SetAutoRefineLevels(int value)
         {
-            autoRefineLevels = Mathf.Clamp(value, 1, 50);
+            autoRefineLevels = Mathf.Clamp(value, 1, Mathf.Max(1, catalog.MaxRefineLevel - selected.RefineLevel));
             SetBoundText(autoRefineView, "Layer/Popup/Panel_1/Count/Value", autoRefineLevels.ToString());
         }
 
         private void ConfirmAutoRefine()
         {
             if (selected.Uid == 0 || selected.Kind != HeroEquipmentKind.Equipment) return;
-            int need = -unchecked((int)selected.Experience);
-            for (int level = selected.RefineLevel; level < selected.RefineLevel + autoRefineLevels; level++)
-                need += catalog.GetRefineExperience(level, selected.Definition.Quality);
+            SubmitRefine(selected, autoRefineLevels);
+        }
+
+        private void SubmitRefine(DisplayRecord item, int levels)
+        {
+            int need = -unchecked((int)item.Experience);
+            for (int level = item.RefineLevel; level < item.RefineLevel + levels; level++)
+            {
+                int cost = catalog.GetRefineExperience(level, item.Definition.Quality);
+                if (cost <= 0) { showFeedback?.Invoke("超过精炼上限"); return; }
+                need += cost;
+            }
             int remaining = Mathf.Max(1, need);
             int[] itemIds = new int[4];
             int[] itemCounts = new int[4];
@@ -1735,8 +1817,9 @@ namespace ProjectX.UI
                 remaining -= count * perItem;
                 materialIndex++;
             }
+            if (remaining > 0) { showFeedback?.Invoke("精炼石不足"); return; }
             autoRefineView.SetVisible(false);
-            if (materialIndex > 0) autoRefineEquipment?.Invoke(selected.Uid, itemIds, itemCounts);
+            autoRefineEquipment?.Invoke(item.Uid, itemIds, itemCounts);
         }
 
         private void CycleFormation(int delta)

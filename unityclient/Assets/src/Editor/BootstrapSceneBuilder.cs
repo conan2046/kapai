@@ -20,7 +20,6 @@ namespace ProjectX.Editor
         private const string FirstPlayableScene = "Assets/Scenes/FirstPlayableLoop.unity";
         private const string LoginBackgroundPrefab = "Assets/Prefabs/Login/LoginBgLayer.prefab";
         private const string LoginPrefab = "Assets/Prefabs/Login/loginLayer.prefab";
-        private const string LoginServerListPrefab = "Assets/Prefabs/Login/SeverListLayer.prefab";
         private const string RoleCreatePrefab = "Assets/Prefabs/Login/RoleCreateLayer.prefab";
         private const string OldMemoryPrefab = "Assets/Prefabs/Login/OldMemoryLayer.prefab";
         private const string NoticePrefab = "Assets/Prefabs/Login/NoticeLayer.prefab";
@@ -233,7 +232,6 @@ namespace ProjectX.Editor
             "Assets/Prefabs/Gameplay/Monopoly/caiquanLayer.prefab",
             LoginBackgroundPrefab,
             LoginPrefab,
-            LoginServerListPrefab,
             RoleCreatePrefab,
             OldMemoryPrefab,
             NoticePrefab,
@@ -283,7 +281,6 @@ namespace ProjectX.Editor
         {
             new PrefabSpec(LoginBackgroundPrefab, true),
             new PrefabSpec(LoginPrefab, true),
-            new PrefabSpec(LoginServerListPrefab, false),
             new PrefabSpec(RoleCreatePrefab, false),
             new PrefabSpec(OldMemoryPrefab, false),
             new PrefabSpec(NoticePrefab, false),
@@ -438,6 +435,23 @@ namespace ProjectX.Editor
             }
 
             Rebuild();
+        }
+
+        // Steam uses the maintained catalog and references. Do not synthesize a second UI tree.
+        internal static void PrepareSteamPlayer()
+        {
+            var catalog = UnityAssetReference.LoadAsset<UiPrefabCatalog>("UiPrefabs/Catalog");
+            if (!catalog || catalog.Entries.Count == 0)
+                throw new InvalidDataException("Steam UI catalog missing.");
+            foreach (var entry in catalog.Entries)
+            {
+                var reference = UnityAssetReference.LoadAsset<UiPrefabReference>("UiPrefabs/" + entry.Key);
+                if (!reference || !reference.Prefab)
+                    throw new InvalidDataException("Steam UI prefab missing: " + entry.Key);
+            }
+            EnsureDrawDynamicResources();
+            if (!IsBootstrapSceneCurrent())
+                throw new InvalidDataException("Steam requires the minimal Bootstrap scene.");
         }
 
         private static void EnsureDynamicUiCatalog()
@@ -641,7 +655,7 @@ namespace ProjectX.Editor
             }
             for (int world = 1; world <= 3; world++)
             {
-                RequireUnityResource($"Assets/Art/World/Chapters/fuben_map{world}.png");
+                RequireUnityResource($"Assets/Art/Backgrounds/fuben_map{world}.png");
             }
             string petBasicConfig = Path.Combine(unityClientDataRoot, "Configs", "pet_basic_config.xml");
             string skillBasicConfig = Path.Combine(unityClientDataRoot, "Configs", "skill_basic.xml");

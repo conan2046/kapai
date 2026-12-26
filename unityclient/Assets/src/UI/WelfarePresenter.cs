@@ -98,7 +98,7 @@ namespace ProjectX.UI
 
         private void RenderPeriod()
         {
-            if (!serverTime.IsSynchronized) { periodText.text = "服务器时间同步中"; return; }
+            if (!serverTime.IsSynchronized) { periodText.text = "正在读取时间"; return; }
             if (tab == 0)
             {
                 periodText.text = $"每日福利 · 本月累计签到 {store.SignedDays} 天 · 今日{(store.SignedToday ? "已领取" : "可领取")}";

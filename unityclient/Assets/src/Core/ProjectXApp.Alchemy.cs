@@ -18,7 +18,7 @@ namespace ProjectX.Core
         readonly AlchemyStateCache alchemyCache=new AlchemyStateCache();
         AlchemyEnvelope alchemyState=>alchemyCache.State;
         ShopStore alchemyShopStore;ShopPresenter alchemyShopPresenter;
-        Coroutine alchemyPoll;string alchemyPending;int alchemySession;float alchemyDeadline,alchemyNextRead;
+        Coroutine alchemyPoll;string alchemyPending;bool alchemyReading;int alchemySession;float alchemyDeadline,alchemyNextRead;
         bool IsAlchemyOpen=>alchemyView?.GameObject.activeInHierarchy==true&&services?.UiStack.Current==alchemyView;
         bool IsAlchemyShopOpen=>alchemyShopView?.GameObject.activeInHierarchy==true&&services?.UiStack.Current==alchemyShopView;
         bool alchemyShopFromHub;
@@ -93,12 +93,18 @@ namespace ProjectX.Core
         }
         void RequestAlchemy(int operation,int id,int quantity)
         {
-            if(alchemyPending!=null){if(operation!=0)ShowAlchemyNotice("正在同步炼丹信息，请稍后再试");return;}
+            // A player action supersedes an automatic read. The old read's request
+            // id no longer matches, so it cannot overwrite the result of this action.
+            if(alchemyPending!=null && (operation==0 || !alchemyReading))
+            {
+                if(operation!=0)ShowAlchemyNotice("正在处理上一次操作，请稍后再试");
+                return;
+            }
             if(!services.Network.IsConnected){EnsureErrorPresenter();errorPresenter.Show("炼丹房","连接已断开，请重新登录");return;}
             string request=Guid.NewGuid().ToString("N");var payload=new JObject{["request_id"]=request,["revision"]=alchemyState?.Revision??"0",["quantity"]=quantity};
             if(operation==2)payload["recipe_id"]=id;else if(operation==1||operation==5||operation==6)payload["item_id"]=id;
             var packet=LegacyTcpMessage.New();packet.WriteWord(327);packet.WriteByte(operation);packet.WriteString(payload.ToString(Formatting.None));
-            alchemyPending=request;alchemyDeadline=Time.realtimeSinceStartup+8;alchemyNextRead=float.PositiveInfinity;
+            alchemyReading=operation==0;alchemyPending=request;alchemyDeadline=Time.realtimeSinceStartup+8;alchemyNextRead=float.PositiveInfinity;
             if(operation!=0){alchemyScreen?.Pending(true);if(IsAlchemyShopOpen)SetAlchemyShopPending(true);}
             try{services.Network.Send(packet);}catch(Exception e){alchemyPending=null;alchemyScreen?.Pending(false);SetAlchemyShopPending(false);alchemyNextRead=Time.realtimeSinceStartup+1;EnsureErrorPresenter();errorPresenter.Show("炼丹房",e.Message);}
         }
@@ -131,12 +137,12 @@ namespace ProjectX.Core
         }
         void ShowAlchemyShop()
         {
-            if(alchemyState==null||alchemyPending!=null){ShowAlchemyNotice("正在同步炼丹信息，请稍后再试");return;}
+            if(alchemyState==null||(alchemyPending!=null&&!alchemyReading)){ShowAlchemyNotice("正在同步炼丹信息，请稍后再试");return;}
             OpenAlchemyShop(false);
         }
         void ShowAlchemySourceShop()
         {
-            if(alchemyState==null||alchemyPending!=null){ShowAlchemyNotice("正在同步炼丹信息，请稍后再试");return;}
+            if(alchemyState==null||(alchemyPending!=null&&!alchemyReading)){ShowAlchemyNotice("正在同步炼丹信息，请稍后再试");return;}
             OpenAlchemyShop(false,true);
         }
         void OpenAlchemyShop(bool fromHub,bool fromSource=false)

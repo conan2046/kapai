@@ -1,5 +1,7 @@
 local Protocol = require("Protocol")
 local HeroController = require("Hero.HeroController")
+local itemsById = {}
+for _, item in ipairs(require("Data.ItemCatalog")) do itemsById[item.id] = item end
 local M = { validation = false, infoPending = false, claimPending = false }
 
 local function requestInfo()
@@ -56,13 +58,19 @@ function M.startBatch(payload)
     Bridge:SetStatus("YouLi/335 op=2 batch requested count="..tostring(#entries)..".")
 end
 
-function M.claim(locationId)
+function M.claim(locationIds)
     if M.claimPending then return end
+    local ids = {}
+    for id in string.gmatch(tostring(locationIds), "%d+") do
+        ids[#ids + 1] = tonumber(id)
+    end
+    if #ids == 0 then return end
     M.claimPending = true
-    Bridge:SetYouLiPending(locationId)
+    Bridge:SetYouLiPending(ids[1])
     local message = Protocol.newMessage(Protocol.YOU_LI)
-    message:WriteByte(3); message:WriteByte(1); message:WriteByte(locationId)
-    Bridge:Send(message); Bridge:SetStatus("YouLi/335 op=3 requested location="..tostring(locationId)..".")
+    message:WriteByte(3); message:WriteByte(#ids)
+    for _, id in ipairs(ids) do message:WriteByte(id) end
+    Bridge:Send(message); Bridge:SetStatus("YouLi/335 op=3 requested count="..#ids..".")
 end
 
 function M.onPacket(command, message)
@@ -90,7 +98,21 @@ function M.onPacket(command, message)
         if success == 0 and message.Remaining > 0 then
             M.claimPending = false; Bridge:SetYouLiPending(0)
             Bridge:SetYouLiError(message:ReadString())
-        else Bridge:SetStatus("YouLi/335 op="..tostring(op).." succeeded; refreshing authoritative state."); requestInfo() end
+        else
+            if op == 3 and message.Remaining > 0 then
+                local count = message:ReadByte()
+                Bridge:BeginRewardUpdate(count)
+                for _ = 1, count do
+                    local kind, id, amount = message:ReadWord(), message:ReadUInt(), message:ReadUInt()
+                    local display = id > 0 and id or kind
+                    local item = itemsById[display] or {}
+                    Bridge:AddRewardRecord(kind, id, amount, item.name or ("奖励 #" .. display), item.pic or 0, item.quality or 0)
+                end
+                if count > 0 then Bridge:EndRewardUpdate("游历奖励") end
+            end
+            Bridge:SetStatus("YouLi/335 op="..tostring(op).." succeeded; refreshing authoritative state.")
+            requestInfo()
+        end
     end
     return true
 end

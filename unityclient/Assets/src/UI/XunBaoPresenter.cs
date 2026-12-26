@@ -282,6 +282,12 @@ namespace ProjectX.UI
             BindAction(root, "Xunbao/Btn_1", () =>
             {
                 if (animationPlayer.IsPlaying) return;
+                var selected = CurrentSearch();
+                if (selected != null && selected.FragmentIds.All(id => bag.GetTotalQuantityByItemId(id) > 0))
+                {
+                    notify("碎片已集齐，请直接合成法宝");
+                    return;
+                }
                 if (store.Remaining == 0)
                 {
                     store.SetOperationResult(false, "搜索次数不足，请使用搜宝令补充");

@@ -111,8 +111,7 @@ namespace ProjectX.UI
             Bind(view, "Layer/tujianUI/Panel/Slider_Bg/Btn_tujian", ShowAchievements);
             Bind(view, "Layer/tujianUI/Panel/Btn_tujian", ShowAchievements);
             Bind(view, "Layer/tujianUI/Panel/Btn_shuxing", ShowAllAttributes);
-            Bind(view, "Layer/tujianUI/Panel/Btn_Rank", () =>
-                feedback("排行榜属于竞技/玩家依赖模块，当前不可用。"));
+            Find(view, "Layer/tujianUI/Panel/Btn_Rank")?.SetActive(false);
         }
 
         private void Move(int direction)

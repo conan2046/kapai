@@ -13,8 +13,8 @@ namespace ProjectX.Editor
 {
     public static class SteamWindowsBuild
     {
-        private static readonly HashSet<string> ServerBuildExtensions = new HashSet<string>(
-            new[] { ".c", ".cc", ".cpp", ".h", ".hpp" }, StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> GameplayBuildExtensions = new HashSet<string>(
+            new[] { ".c", ".cc", ".cpp", ".h", ".hpp", ".inc" }, StringComparer.OrdinalIgnoreCase);
 
         [Serializable]
         private sealed class PackageEntry
@@ -34,8 +34,8 @@ namespace ProjectX.Editor
             public string target = "Windows x64";
             public string compression;
             public string clientEntry = "ProjectX.exe";
-            public string serverEntry = "ProjectX_Data/StreamingAssets/ProjectXServer/kapai.exe";
-            public string database = "Application.persistentDataPath/LocalServer/projectx.db";
+            public string gameplayLibrary = "ProjectX_Data/StreamingAssets/ProjectXGameplay/ProjectXGameplay.dll";
+            public string database = "Application.persistentDataPath/Saves/SlotNN/projectx.db";
             public List<PackageEntry> files = new List<PackageEntry>();
         }
 
@@ -44,18 +44,35 @@ namespace ProjectX.Editor
 
         public static void BuildBatch() => Build(true);
 
-        private static void Build(bool exitEditor)
+        public static void BuildOfflineCheck(string scenario, string runId)
+        {
+            string directory = Path.Combine(Directory.GetParent(Application.dataPath).Parent.FullName,
+                ".local", "steam-offline", DateTime.Now.ToString("yyyyMMdd-HHmmss"), "ProjectX");
+            if (Directory.Exists(directory)) throw new IOException("Check output already exists.");
+            SessionState.SetString("ProjectX.CheckPackage", directory);
+            if (!new[]{"normal","retry","loss","resume","frontier","last","both"}.Contains(scenario)) throw new ArgumentException();
+            const string env = "PROJECTX_OFFLINE_CHECK";
+            string previous = Environment.GetEnvironmentVariable(env);
+            try
+            {
+                Environment.SetEnvironmentVariable(env, scenario + "|" + Guid.ParseExact(runId, "N").ToString("N"));
+                Build(false, Path.Combine(directory, "ProjectX.exe"));
+            }
+            finally { Environment.SetEnvironmentVariable(env, previous); }
+        }
+
+        private static void Build(bool exitEditor, string checkOutput = null)
         {
             int exitCode = 1;
             try
             {
                 string repositoryRoot = Directory.GetParent(Application.dataPath)?.Parent?.FullName
                     ?? throw new InvalidOperationException("Repository root could not be resolved.");
-                string outputExe = ResolveOutputPath(repositoryRoot);
-                EnsurePackagedServerBuilt(repositoryRoot);
+                string outputExe = checkOutput ?? ResolveOutputPath(repositoryRoot);
+                EnsurePackagedGameplayBuilt(repositoryRoot);
                 ValidatePreflight(repositoryRoot, outputExe);
                 Directory.CreateDirectory(Path.GetDirectoryName(outputExe));
-                BootstrapSceneBuilder.Build();
+                BootstrapSceneBuilder.PrepareSteamPlayer();
                 PlayerSettings.companyName = "Xuancai";
                 PlayerSettings.productName = "ProjectX";
                 PlayerSettings.SetArchitecture(BuildTargetGroup.Standalone, 1);
@@ -65,20 +82,15 @@ namespace ProjectX.Editor
                     scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
                     locationPathName = outputExe,
                     target = BuildTarget.StandaloneWindows64,
-                    options = BuildOptions.CompressWithLz4HC
+                    options = BuildOptions.CompressWithLz4HC | (checkOutput != null ? BuildOptions.AutoRunPlayer : BuildOptions.None)
                 };
                 BuildReport report = BuildPipeline.BuildPlayer(options);
                 if (report.summary.result != BuildResult.Succeeded)
                     throw new InvalidOperationException($"Unity player build failed: {report.summary.result}");
 
-                string outputDirectory = Path.GetDirectoryName(outputExe);
-                RemoveDoNotShipArtifacts(outputDirectory);
-                string dataDirectory = Path.Combine(outputDirectory, Path.GetFileNameWithoutExtension(outputExe) + "_Data");
-                string serverRoot = Path.Combine(dataDirectory, "StreamingAssets", "ProjectXServer");
-                PackageServer(repositoryRoot, serverRoot);
-                ValidateReleaseTree(outputDirectory);
-                string packageManifest = WritePackageManifest(outputDirectory);
-                UnityEngine.Debug.Log($"[SteamWindowsBuild:LZ4HC] Passed: {outputExe} manifest={packageManifest}");
+                if (checkOutput == null) FinishPackage(repositoryRoot, outputExe);
+                else if (!File.Exists(Path.Combine(Path.GetDirectoryName(outputExe), "steam-package-manifest.json")))
+                    throw new IOException("Check package was not assembled.");
                 exitCode = 0;
             }
             catch (Exception exception)
@@ -88,36 +100,97 @@ namespace ProjectX.Editor
             }
             finally
             {
+                EditorUtility.ClearProgressBar();
                 if (exitEditor) EditorApplication.Exit(exitCode);
             }
         }
 
-        private static void PackageServer(string repositoryRoot, string serverRoot)
+        [UnityEditor.Callbacks.PostProcessBuild(99999)]
+        private static void PrepareCheck(BuildTarget target, string output)
         {
-            string buildRoot = Path.Combine(repositoryRoot, ".local", "unity-steam-server-build", "server-win", "Debug");
-            string executable = Path.Combine(buildRoot, "kapai.exe");
+#if UNITY_EDITOR_WIN
+            string scenario = Environment.GetEnvironmentVariable("PROJECTX_OFFLINE_CHECK")?.Split('|')[0];
+            if (string.IsNullOrEmpty(scenario) || target != BuildTarget.StandaloneWindows64
+                || !string.Equals(Path.GetFullPath(output), Path.Combine(SessionState.GetString("ProjectX.CheckPackage", ""), "ProjectX.exe"), StringComparison.OrdinalIgnoreCase)) return;
+            FinishPackage(Directory.GetParent(Application.dataPath).Parent.FullName, output);
+            bool finalCheck = scenario == "last" || scenario == "both";
+            if (scenario == "loss" || scenario == "retry" || finalCheck)
+            {
+                string path = Path.Combine(Path.GetDirectoryName(output), "ProjectX_Data", "StreamingAssets", "ProjectXGameplay", "config", "json", "maplist.json");
+                var maps = Newtonsoft.Json.Linq.JArray.Parse(File.ReadAllText(path));
+                var boss = maps.Where(n => (int)n["mapid"] >= 1001 && (int)n["mapid"] < 2000 && (int)n["type"] == 3)
+                    .OrderByDescending(n => (int)n["mapid"]).First();
+                var first = maps.Single(n => (int)n["ID"] == 10001);
+                if (finalCheck) boss["fightID"] = first["fightID"];
+                else first["fightID"] = boss["fightID"];
+                File.WriteAllText(path, maps.ToString(Newtonsoft.Json.Formatting.None), new UTF8Encoding(false));
+                UnityEngine.Debug.Log($"[SteamCheck] Disposable {scenario} fixture {boss["Name"]} {boss["fightID"]}");
+            }
+            SteamOfflineAudit.Arm(output);
+#endif
+        }
+
+        private static void FinishPackage(string repositoryRoot, string outputExe)
+        {
+            string outputDirectory = Path.GetDirectoryName(outputExe);
+            RemoveDoNotShipArtifacts(outputDirectory);
+            string dataDirectory = Path.Combine(outputDirectory, Path.GetFileNameWithoutExtension(outputExe) + "_Data");
+            PackageGameplay(repositoryRoot, Path.Combine(dataDirectory, "StreamingAssets", "ProjectXGameplay"));
+            ValidateReleaseTree(outputDirectory);
+            string packageManifest = WritePackageManifest(outputDirectory);
+            UnityEngine.Debug.Log($"[SteamWindowsBuild:LZ4HC] Passed: {outputExe} manifest={packageManifest}");
+        }
+
+        internal static void PrepareGameplayCheck(string repositoryRoot, string destination)
+        {
+            if (Directory.Exists(destination))
+                throw new InvalidOperationException("Packaged check needs a fresh staging directory.");
+            EnsurePackagedGameplayBuilt(repositoryRoot);
+            PackageGameplay(repositoryRoot, destination);
+            ValidateReleaseTree(destination);
+        }
+
+        private static void PackageGameplay(string repositoryRoot, string serverRoot)
+        {
+            string buildRoot = Path.Combine(repositoryRoot, ".local", "unity-steam-gameplay-build", "Release");
+            string executable = Path.Combine(buildRoot, "ProjectXGameplay.dll");
             string config = Path.Combine(repositoryRoot, "unityserver", "config");
             string scripts = Path.Combine(repositoryRoot, "unityserver", "script");
             string schema = Path.Combine(repositoryRoot, "unityserver", "sql", "sqlite", "001_initial_schema.sql");
             foreach (string required in new[] { executable, schema })
-                if (!File.Exists(required)) throw new FileNotFoundException("Steam server runtime input is missing.", required);
+                if (!File.Exists(required)) throw new FileNotFoundException("Steam gameplay runtime input is missing.", required);
             foreach (string required in new[] { config, scripts })
                 if (!Directory.Exists(required)) throw new DirectoryNotFoundException(required);
 
             if (Directory.Exists(serverRoot)) Directory.Delete(serverRoot, true);
             Directory.CreateDirectory(serverRoot);
-            File.Copy(executable, Path.Combine(serverRoot, "kapai.exe"), true);
             foreach (string dll in Directory.GetFiles(buildRoot, "*.dll", SearchOption.TopDirectoryOnly))
-                File.Copy(dll, Path.Combine(serverRoot, Path.GetFileName(dll)), true);
-            CopyDirectory(config, Path.Combine(serverRoot, "config"));
+            {
+                string fileName = Path.GetFileName(dll);
+                if (fileName == "ProjectXGameplay.dll" || fileName == "lua51.dll" || fileName == "z.dll"
+                    || fileName.StartsWith("boost_serialization-", StringComparison.OrdinalIgnoreCase)
+                    || fileName.StartsWith("boost_thread-", StringComparison.OrdinalIgnoreCase))
+                    File.Copy(dll, Path.Combine(serverRoot, fileName), true);
+            }
+            string installedConfig = Path.Combine(serverRoot, "config");
+            CopyDirectory(config, installedConfig, "config");
+            // Keep gameplay settings only. Never ship database credentials or service endpoints.
+            var keys = new HashSet<string>(StringComparer.Ordinal)
+                { "server_id", "server_type", "script_dir", "client_version", "local_test", "local_test_fight_seed" };
+            var settings = File.ReadLines(Path.Combine(config, "config"))
+                .SkipWhile(line => line.Trim() != "[server]").Skip(1)
+                .TakeWhile(line => !line.TrimStart().StartsWith("[", StringComparison.Ordinal))
+                .Where(line => line.Contains("=") && keys.Contains(line.Split('=')[0].Trim()));
+            File.WriteAllLines(Path.Combine(installedConfig, "config"),
+                new[] { "[server]" }.Concat(settings), new UTF8Encoding(false));
             CopyDirectory(scripts, Path.Combine(serverRoot, "script"));
             Directory.CreateDirectory(Path.Combine(serverRoot, "sqlite"));
             File.Copy(schema, Path.Combine(serverRoot, "sqlite", Path.GetFileName(schema)), true);
 
             if (Directory.GetFiles(serverRoot, "*.pdb", SearchOption.AllDirectories).Length != 0)
-                throw new InvalidOperationException("Steam server package contains PDB files.");
+                throw new InvalidOperationException("Steam gameplay package contains PDB files.");
             if (Directory.GetFiles(serverRoot, "mysqld.exe", SearchOption.AllDirectories).Length != 0)
-                throw new InvalidOperationException("Steam server package must not contain a MySQL server process.");
+                throw new InvalidOperationException("Steam gameplay package must not contain a MySQL server process.");
         }
 
         private static string WritePackageManifest(string outputDirectory)
@@ -164,7 +237,7 @@ namespace ProjectX.Editor
 
             string[] forbiddenFiles = Directory.GetFiles(outputDirectory, "*", SearchOption.AllDirectories)
                 .Where(file => string.Equals(Path.GetExtension(file), ".pdb", StringComparison.OrdinalIgnoreCase)
-                    || new[] { "mysqld.exe", "pwsh.exe", "powershell.exe" }.Contains(
+                    || new[] { "kapai.exe", "libmysql.dll", "mysqld.exe", "pwsh.exe", "powershell.exe" }.Contains(
                         Path.GetFileName(file), StringComparer.OrdinalIgnoreCase))
                 .ToArray();
             if (forbiddenFiles.Length != 0)
@@ -203,10 +276,10 @@ namespace ProjectX.Editor
                     throw new FileNotFoundException("An enabled Steam build scene is missing.", scenePath);
             }
 
-            string serverBuildRoot = Path.Combine(repositoryRoot, ".local", "unity-steam-server-build", "server-win", "Debug");
+            string serverBuildRoot = Path.Combine(repositoryRoot, ".local", "unity-steam-gameplay-build", "Release");
             string[] requiredFiles =
             {
-                Path.Combine(serverBuildRoot, "kapai.exe"),
+                Path.Combine(serverBuildRoot, "ProjectXGameplay.dll"),
                 Path.Combine(repositoryRoot, "unityserver", "sql", "sqlite", "001_initial_schema.sql")
             };
             foreach (string required in requiredFiles)
@@ -220,15 +293,15 @@ namespace ProjectX.Editor
                     throw new DirectoryNotFoundException("Steam Release input directory is missing: " + requiredDirectory);
         }
 
-        private static void EnsurePackagedServerBuilt(string repositoryRoot)
+        private static void EnsurePackagedGameplayBuilt(string repositoryRoot)
         {
-            string buildDirectory = Path.Combine(repositoryRoot, ".local", "unity-steam-server-build", "server-win");
-            string executable = Path.Combine(buildDirectory, "Debug", "kapai.exe");
-            if (!NeedsServerBuild(repositoryRoot, executable)) return;
+            string buildDirectory = Path.Combine(repositoryRoot, ".local", "unity-steam-gameplay-build");
+            string executable = Path.Combine(buildDirectory, "Release", "ProjectXGameplay.dll");
+            if (!NeedsGameplayBuild(repositoryRoot, executable)) return;
 
             string buildScript = Path.Combine(repositoryRoot, "unityserver", "tools", "Build-UnityServer.ps1");
             if (!File.Exists(buildScript))
-                throw new FileNotFoundException("Steam server build script is missing.", buildScript);
+                throw new FileNotFoundException("Steam gameplay build script is missing.", buildScript);
             string vcpkgRoot = Path.Combine(repositoryRoot, "tools", "local", "vcpkg");
             string vcpkgToolchain = Path.Combine(vcpkgRoot, "scripts", "buildsystems", "vcpkg.cmake");
             if (!File.Exists(vcpkgToolchain))
@@ -241,7 +314,7 @@ namespace ProjectX.Editor
                     line.Replace('\\', '/'), "CMAKE_HOME_DIRECTORY:INTERNAL="
                     + Path.Combine(repositoryRoot, "unityserver").Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException(
-                    "Steam server cache uses another source tree; choose a fresh Unity build directory.");
+                    "Steam gameplay cache uses another source tree; choose a fresh Unity build directory.");
 
             string knownPwsh = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe");
@@ -252,7 +325,7 @@ namespace ProjectX.Editor
             {
                 FileName = pwsh,
                 Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + Quote(buildScript)
-                    + " -BuildDir " + Quote(Path.Combine(".local", "unity-steam-server-build", "server-win"))
+                    + " -Embedded -Configuration Release -BuildDir " + Quote(Path.Combine(".local", "unity-steam-gameplay-build"))
                     + " -VcpkgRoot " + Quote(vcpkgRoot),
                 WorkingDirectory = repositoryRoot,
                 UseShellExecute = false,
@@ -272,21 +345,21 @@ namespace ProjectX.Editor
                 process.WaitForExit();
                 if (process.ExitCode != 0 || !File.Exists(executable))
                     throw new InvalidOperationException(
-                        $"Steam server build failed (exit={process.ExitCode}).\n"
+                        $"Steam gameplay build failed (exit={process.ExitCode}).\n"
                         + Tail(errors.Length > 0 ? errors.ToString() : output.ToString(), 80));
             }
         }
 
-        private static bool NeedsServerBuild(string repositoryRoot, string executable)
+        private static bool NeedsGameplayBuild(string repositoryRoot, string executable)
         {
             if (!File.Exists(executable)) return true;
             DateTime builtAt = File.GetLastWriteTimeUtc(executable);
-            foreach (string input in ServerBuildInputs(repositoryRoot))
+            foreach (string input in GameplayBuildInputs(repositoryRoot))
                 if (File.GetLastWriteTimeUtc(input) > builtAt) return true;
             return false;
         }
 
-        private static IEnumerable<string> ServerBuildInputs(string repositoryRoot)
+        private static IEnumerable<string> GameplayBuildInputs(string repositoryRoot)
         {
             string serverRoot = Path.Combine(repositoryRoot, "unityserver");
             string sourceRoot = Path.Combine(serverRoot, "src");
@@ -296,9 +369,11 @@ namespace ProjectX.Editor
                          Path.Combine(repositoryRoot, "unityserver", "tools", "Build-UnityServer.ps1")
                      })
                 if (File.Exists(input)) yield return input;
+            foreach (string path in Directory.EnumerateFiles(Path.Combine(serverRoot, "embedded"), "*", SearchOption.AllDirectories))
+                if (GameplayBuildExtensions.Contains(Path.GetExtension(path))) yield return path;
             if (!Directory.Exists(sourceRoot)) yield break;
             foreach (string file in Directory.GetFiles(sourceRoot, "*", SearchOption.AllDirectories))
-                if (ServerBuildExtensions.Contains(Path.GetExtension(file))) yield return file;
+                if (GameplayBuildExtensions.Contains(Path.GetExtension(file))) yield return file;
         }
 
         private static void AppendLine(StringBuilder builder, string line)
@@ -315,13 +390,14 @@ namespace ProjectX.Editor
             return string.Join(Environment.NewLine, lines.Skip(Math.Max(0, lines.Length - maximumLines)));
         }
 
-        private static void CopyDirectory(string source, string destination)
+        private static void CopyDirectory(string source, string destination, string exclude = null)
         {
             Directory.CreateDirectory(destination);
             foreach (string directory in Directory.GetDirectories(source, "*", SearchOption.AllDirectories))
                 Directory.CreateDirectory(Path.Combine(destination, RelativePath(source, directory)));
             foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
             {
+                if (string.Equals(RelativePath(source, file), exclude, StringComparison.OrdinalIgnoreCase)) continue;
                 string target = Path.Combine(destination, RelativePath(source, file));
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 File.Copy(file, target, true);

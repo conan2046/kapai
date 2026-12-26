@@ -10,10 +10,15 @@ function M.begin()
     local autoInvoke = Bridge:IsAutomation() and not Bridge:HasCommandLineFlag("-projectXLoginValidation")
     LoginView.show(autoInvoke)
 end
-function M.onLoginClicked() Bridge:Connect(Bridge:GetGameHost(), Bridge:GetGamePort()) end
+function M.onLoginClicked() LoginView.show(false) end
 function M.onRoleCreateClicked() LoginProtocol.sendCreateRole() end
 function M.onRoleRandomClicked() LoginProtocol.requestRandomRoleNames() end
-function M.onConnected() LoginProtocol.sendLogin() end
+function M.openSlot(roleId)
+    M.roleId = assert(tonumber(roleId), "缺少存档角色信息")
+    M.createdRole = M.roleId == 0
+    if M.createdRole then LoginView.showRoleCreate(false)
+    else LoginProtocol.sendSelectRole(M.roleId) end
+end
 
 function M.onPacket(command, message)
     if command == Protocol.ROLE_NAME_CHECK then
@@ -33,19 +38,6 @@ function M.onPacket(command, message)
         Bridge:ShowLoginError(detail)
         return true
     end
-    if command == Protocol.USER_LOGIN then
-        if message:ReadByte() ~= 1 then Bridge:ShowLoginError(message.Remaining > 0 and message:ReadString() or "登录失败"); return true end
-        message:ReadByte()
-        message:ReadUInt()
-        M.roleId = message:ReadUInt()
-        M.createdRole = M.roleId == 0
-        if M.roleId == 0 then
-            local autoCreate = Bridge:IsAutomation() and not Bridge:HasCommandLineFlag("-projectXLoginValidation")
-            LoginView.showRoleCreate(autoCreate)
-            Bridge:SetStatus("No role found. RoleCreateLayer is active.")
-        else LoginProtocol.sendSelectRole(M.roleId); Bridge:SetStatus("Lua sent PRO_SELECT_ROLE/1004 for role " .. tostring(M.roleId) .. ".") end
-        return true
-    end
     if command == Protocol.CREATE_ROLE then
         if message:ReadByte() ~= 1 then Bridge:ShowLoginError(message.Remaining > 0 and message:ReadString() or "创建角色失败"); return true end
         M.roleId = message:ReadUInt()
@@ -53,7 +45,7 @@ function M.onPacket(command, message)
         return true
     end
     if command == Protocol.SELECT_ROLE then
-        if message:ReadByte() ~= 1 then Bridge:ShowLoginError(message.Remaining > 0 and message:ReadString() or "登录失败"); return true end
+        if message:ReadByte() ~= 1 then Bridge:ShowLoginError(message.Remaining > 0 and message:ReadString() or "无法读取角色"); return true end
         local roleId = message:ReadUInt()
         local name = message:ReadString()
         local sex = message:ReadByte()

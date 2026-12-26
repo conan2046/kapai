@@ -755,6 +755,7 @@ bool CMainClass::Init(const SServerBasicCfg &cfg)
 	if(!LoadChongZhiDang() && !localTest)
 		return false;
 
+#ifndef PROJECTX_EMBEDDED
 	cout << "[local] CMainClass::Init: Socket Init port=" << cfg.port << endl;
 	const char *listenIp = localTest ? "127.0.0.1" : NULL;
 	if(!m_socketServer.Init(MAX_CON_USER, true, IntToStr(cfg.port).c_str(), listenIp))
@@ -776,6 +777,7 @@ bool CMainClass::Init(const SServerBasicCfg &cfg)
 		if(!m_socketServer.AddServerInfo(tmp))
 			return false;
 	}
+#endif
 	
 #ifdef KUA_FU
 	{
@@ -806,6 +808,7 @@ bool CMainClass::Init(const SServerBasicCfg &cfg)
 #endif
 	packDeal.SetVerInfo(cfg.version);
 	
+#ifndef PROJECTX_EMBEDDED
 	m_threadNum = atoi(num.c_str());
 	cout << "[local] CMainClass::Init: threadnum=" << m_threadNum << endl;
 	if(m_thread == NULL)
@@ -831,6 +834,7 @@ bool CMainClass::Init(const SServerBasicCfg &cfg)
 	string mdCheckPortStr = gyu::util::CIniFile::GetValue("port","mdcheck",gConfigFile);
 	mdCheckPort = atoi(mdCheckPortStr.c_str());
 	mdCheckSock = Connect(mdCheckHost.c_str(),mdCheckPort);
+#endif
 
 	{
 		cout << "[local] CMainClass::Init: bootstrap user_info tables" << endl;
@@ -3900,7 +3904,15 @@ static bool CreateSqliteSnapshot(const string &destinationPath, string &error)
 		error = "database connection unavailable while flushing current player data";
 		return false;
 	}
+#ifdef PROJECTX_EMBEDDED
+	auto role = SingletonOnlineUser::instance().GetUserBySock(1);
+	if (!role.get() || !role->FlushSlot(saveDb)) {
+		error = "Could not persist the active role";
+		return false;
+	}
+#else
 	SingletonOnlineUser::instance().ForEachUser(boost::bind(EachUser, _1, saveDb));
+#endif
 
 	sqlite3 *source = NULL;
 	sqlite3 *destination = NULL;
@@ -3966,6 +3978,9 @@ static void WaitForLocalShutdownCommand()
 	}
 }
 
+#ifdef PROJECTX_EMBEDDED
+#include "../embedded/gameplay.inc"
+#else
 int main(int argc,char **argv)
 {
     if(argc==2 && strcmp(argv[1],"--validate-story-counters")==0)return ValidateStoryCounters();
@@ -4059,6 +4074,8 @@ int main(int argc,char **argv)
 	delete pMain;
 	return 0;
 }
+
+#endif
 
 // 清理竞技场排行
 void CleanArenaPaiHang()
@@ -4191,6 +4208,7 @@ int XinFuZhanLiBangGetReward(int rank)
 	return addBdYuanBao;
 }
 
+#ifndef PROJECTX_EMBEDDED
 int Connect(const char *ip,uint16 port)
 {
 	CSocketServer &socketServer = SingletonSocket::instance();
@@ -4217,3 +4235,4 @@ int Connect(const char *ip,uint16 port)
 	socketServer.AddEvent(sock);
 	return sock;
 }
+#endif

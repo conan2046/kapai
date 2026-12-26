@@ -13,7 +13,7 @@ namespace ProjectX.Editor
     public static class EditorLocalServerBuildGuard
     {
         private static readonly HashSet<string> CompiledExtensions = new HashSet<string>(
-            new[] { ".c", ".cc", ".cpp", ".h", ".hpp" }, StringComparer.OrdinalIgnoreCase);
+            new[] { ".c", ".cc", ".cpp", ".h", ".hpp", ".inc" }, StringComparer.OrdinalIgnoreCase);
         private static bool buildInProgress;
 
         static EditorLocalServerBuildGuard()
@@ -21,51 +21,76 @@ namespace ProjectX.Editor
             EditorApplication.playModeStateChanged += HandlePlayModeStateChanged;
         }
 
-        [MenuItem("Tools/ProjectX 应用/确保编辑器本地服务器", priority = 110)]
-        public static void EnsureFromMenu()
-        {
-            if (EnsureServerBuilt(false))
-                UnityEngine.Debug.Log("[EditorLocalServerBuildGuard] kapai.exe is ready for Editor Play.");
-        }
+        public static void EnsureFromMenu() => BuildGameplay();
 
         public static void EnsureForBatch()
         {
-            int exitCode = EnsureServerBuilt(false) ? 0 : 1;
+            int exitCode = EnsureGameplayBuilt(false) ? 0 : 1;
             EditorApplication.Exit(exitCode);
         }
 
         private static void HandlePlayModeStateChanged(PlayModeStateChange state)
         {
-            if (state != PlayModeStateChange.ExitingEditMode || Application.isBatchMode || buildInProgress)
-                return;
-            if (Environment.GetCommandLineArgs().Any(argument =>
-                    string.Equals(argument, "-projectXExternalServer", StringComparison.OrdinalIgnoreCase)))
-                return;
-            if (!EnsureServerBuilt(false)) EditorApplication.isPlaying = false;
+            if (state != PlayModeStateChange.ExitingEditMode || Application.isBatchMode) return;
+            if (buildInProgress || !EnsureGameplayBuilt(false)) EditorApplication.isPlaying = false;
         }
 
-        private static bool EnsureServerBuilt(bool force)
+        public static string GameplayBuildStatus { get; private set; } = "idle";
+
+        [MenuItem("Tools/ProjectX 应用/构建单机逻辑库", priority = 111)]
+        public static void BuildGameplay() => StartGameplayBuild(false);
+
+        [MenuItem("Tools/ProjectX 应用/验证单机存档隔离", priority = 112)]
+        public static void CheckGameplaySlots() => StartGameplayBuild(true);
+
+        private static async void StartGameplayBuild(bool checkSlots)
         {
-            string repositoryRoot = Directory.GetParent(Application.dataPath)?.Parent?.FullName;
+            if (buildInProgress || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            string root = Directory.GetParent(Application.dataPath).Parent.FullName;
+            buildInProgress = true;
+            GameplayBuildStatus = "building";
+            EditorApplication.LockReloadAssemblies();
+            try
+            {
+                bool ok = await System.Threading.Tasks.Task.Run(() => EnsureGameplayBuilt(true, root, checkSlots));
+                GameplayBuildStatus = ok ? "success" : "failed";
+            }
+            catch (Exception error)
+            {
+                GameplayBuildStatus = "failed";
+                UnityEngine.Debug.LogException(error);
+            }
+            finally
+            {
+                buildInProgress = false;
+                EditorApplication.UnlockReloadAssemblies();
+            }
+        }
+
+        private static bool EnsureGameplayBuilt(bool force, string gameplayRoot = null, bool checkSlots = false)
+        {
+            bool background = gameplayRoot != null;
+            string repositoryRoot = gameplayRoot ?? Directory.GetParent(Application.dataPath)?.Parent?.FullName;
             if (string.IsNullOrWhiteSpace(repositoryRoot))
             {
                 UnityEngine.Debug.LogError("[EditorLocalServerBuildGuard] 无法定位仓库根目录，已取消 Play。");
                 return false;
             }
 
-            string buildDirectory = Path.Combine(repositoryRoot, ".local", "unityserver-build", "server-win");
-            string executable = Path.Combine(buildDirectory, "Debug", "kapai.exe");
+            string buildDirectory = Path.Combine(repositoryRoot, ".local", "gameplay-build");
+            string executable = Path.Combine(buildDirectory, "Debug", "ProjectXGameplay.dll");
             if (!force && !NeedsBuild(repositoryRoot, executable)) return true;
 
             string buildScript = Path.Combine(repositoryRoot, "unityserver", "tools", "Build-UnityServer.ps1");
             if (!File.Exists(buildScript))
             {
-                UnityEngine.Debug.LogError("[EditorLocalServerBuildGuard] 缺少服务端构建脚本：" + buildScript);
+                UnityEngine.Debug.LogError("[EditorLocalServerBuildGuard] 缺少逻辑库构建脚本：" + buildScript);
                 return false;
             }
 
+            Directory.CreateDirectory(buildDirectory);
             buildInProgress = true;
-            EditorUtility.DisplayProgressBar("ProjectX", "正在自动构建 SQLite 本地服务端…", 0.5f);
+            if (!background) EditorUtility.DisplayProgressBar("ProjectX", "正在自动构建 SQLite 本地逻辑库…", 0.5f);
             try
             {
                 string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -77,11 +102,13 @@ namespace ProjectX.Editor
                 {
                     FileName = pwsh,
                     Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + Quote(buildScript)
-                        + " -BuildDir " + Quote(buildDirectory),
+                        + " -BuildDir " + Quote(buildDirectory) + " -Embedded" + (checkSlots ? " -CheckSlots" : ""),
                     WorkingDirectory = repositoryRoot,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
                 };
@@ -93,26 +120,26 @@ namespace ProjectX.Editor
                     process.BeginOutputReadLine();
                     process.BeginErrorReadLine();
                     process.WaitForExit();
+                    File.WriteAllText(Path.Combine(buildDirectory, "build.log"), output.ToString() + errors, Encoding.UTF8);
                     if (process.ExitCode != 0 || !File.Exists(executable))
                     {
                         UnityEngine.Debug.LogError(
-                            $"[EditorLocalServerBuildGuard] 服务端自动构建失败（exit={process.ExitCode}），已取消 Play。\n"
+                            $"[EditorLocalServerBuildGuard] 逻辑库自动构建失败（exit={process.ExitCode}），已取消 Play。\n"
                             + Tail(output.ToString(), 80) + "\n" + Tail(errors.ToString(), 40));
                         return false;
                     }
                 }
-                UnityEngine.Debug.Log("[EditorLocalServerBuildGuard] 服务端自动构建完成：" + executable);
+                UnityEngine.Debug.Log("[EditorLocalServerBuildGuard] 逻辑库自动构建完成：" + executable);
                 return true;
             }
             catch (Exception exception)
             {
-                UnityEngine.Debug.LogError("[EditorLocalServerBuildGuard] 服务端自动构建异常，已取消 Play：" + exception);
+                UnityEngine.Debug.LogError("[EditorLocalServerBuildGuard] 逻辑库自动构建异常，已取消 Play：" + exception);
                 return false;
             }
             finally
             {
-                EditorUtility.ClearProgressBar();
-                buildInProgress = false;
+                if (!background) { EditorUtility.ClearProgressBar(); buildInProgress = false; }
             }
         }
 
@@ -135,6 +162,8 @@ namespace ProjectX.Editor
                 Path.Combine(repositoryRoot, "unityserver", "tools", "Build-UnityServer.ps1")
             })
                 if (File.Exists(file)) yield return file;
+            foreach (string path in Directory.EnumerateFiles(Path.Combine(serverRoot, "embedded"), "*", SearchOption.AllDirectories))
+                if (CompiledExtensions.Contains(Path.GetExtension(path))) yield return path;
             if (!Directory.Exists(sourceRoot)) yield break;
             foreach (string file in Directory.GetFiles(sourceRoot, "*", SearchOption.AllDirectories))
                 if (CompiledExtensions.Contains(Path.GetExtension(file))) yield return file;

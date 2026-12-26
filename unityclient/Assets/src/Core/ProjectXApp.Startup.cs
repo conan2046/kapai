@@ -46,15 +46,6 @@ namespace ProjectX.Core
                 InitializeWorldRedDots();
                 InitializeGameplayRedDots();
                 InitializeDongFuRedDots();
-                // These validations intentionally drive every reconnect step and
-                // assert the intermediate disconnected/login state.  A queued
-                // automatic reconnect can otherwise race an account switch.
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (services.Options.ManualReconnectValidation || services.Options.ScenarioManagedReconnect
-                    || services.Options.GameplayValidation || services.Options.FishValidation
-                    || services.Options.DrawClosureValidation || services.Options.WorldBattleValidation)
-                    services.Config.AutoReconnect = false;
-#endif
                 services.Network.StateChanged += HandleNetworkState;
                 services.Network.Disconnected += HandleDisconnected;
                 services.Protocols.Register(88, HandleGameNoticeResponse);
@@ -241,7 +232,6 @@ namespace ProjectX.Core
             applicationDestroyed = true;
             DisposeUiVisits();
             Application.wantsToQuit -= WaitForSinglePlayerShutdownBeforeQuit;
-            InvalidateConnectionOperations();
             if (services != null)
             {
                 services.Network.StateChanged -= HandleNetworkState;
@@ -255,7 +245,7 @@ namespace ProjectX.Core
             finally
             {
                 Exception[] errors = CleanupSequence.Run(
-                    StopSinglePlayerServer,
+                    CloseGameplaySession,
                     () => services?.State.Change(AppState.ShuttingDown, "ProjectXApp destroyed"),
                     () => services?.Network.Dispose(),
                     () => services?.Dispose());
@@ -513,41 +503,26 @@ namespace ProjectX.Core
             DontDestroyOnLoad(gameObject);
             ResourceLoader.Configure(new UnityResourceLoader());
             AppLaunchOptions launchOptions = AppLaunchOptions.Current();
-            singlePlayerTitleEnabled = ShouldUseSinglePlayerTitle(launchOptions);
-            if (singlePlayerTitleEnabled)
-            {
-                singlePlayerSaves = new SinglePlayerSaveService(ResolveSinglePlayerSaveRoot());
-                InitializeApplication(launchOptions);
-                return;
-            }
-            if (LocalServerSupervisor.ShouldRun(launchOptions))
-            {
-                StartCoroutine(PrepareLocalServerThenInitialize(launchOptions));
-                return;
-            }
+            singlePlayerSaves = new SinglePlayerSaveService(ResolveSinglePlayerSaveRoot());
             InitializeApplication(launchOptions);
-        }
-
-        private static bool ShouldUseSinglePlayerTitle(AppLaunchOptions options)
-        {
-            if (Application.isBatchMode || options == null
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                || options.Automation
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (OfflineCheckRoot() != null) StartCoroutine(RunOfflineCheck());
 #endif
-                || options.HasFlag("-projectXExternalServer")) return false;
-            string[] arguments = Environment.GetCommandLineArgs();
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (arguments.Any(argument => string.Equals(argument,
-                SinglePlayerFlowValidationFlag, StringComparison.OrdinalIgnoreCase))) return true;
-#endif
-            // Interactive Editor Play and packaged launches use the Steam title and Slot saves.
-            // Dedicated validation and external-server flags keep their existing startup paths.
-            return !arguments.Any(argument =>
-                argument != null && argument.StartsWith("-projectX", StringComparison.OrdinalIgnoreCase));
         }
 
         private static string ResolveSinglePlayerSaveRoot()
         {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            string check = OfflineCheckRoot();
+            if (check != null) return check;
+#endif
+#if UNITY_EDITOR
+            // Only explicit, isolated editor checks can redirect saves. No arbitrary directory input.
+            string run = UnityEditor.SessionState.GetString("ProjectX.IsolatedSlotRun", string.Empty);
+            if (Guid.TryParseExact(run, "N", out var id))
+                return Path.Combine(Directory.GetParent(Application.dataPath).Parent.FullName,
+                    ".local", "offline-validation", id.ToString("N"));
+#endif
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             string[] arguments = Environment.GetCommandLineArgs();
             bool validation = arguments.Any(argument => string.Equals(argument,
@@ -570,45 +545,8 @@ namespace ProjectX.Core
 #endif
         }
 
-        private IEnumerator PrepareLocalServerThenInitialize(AppLaunchOptions launchOptions)
-        {
-            Canvas canvas = FindObjectOfType<Canvas>();
-            if (canvas == null)
-            {
-                Fail("Startup Canvas was not found before local-server preparation.");
-                yield break;
-            }
-            startupPreparationUiAssets = new ResourcesUiAssetProvider(canvas.transform);
-            startupPresenter = new StartupPresenter(
-                startupPreparationUiAssets.GetUnityOrCreate("StartupLayer", canvas.transform));
-            startupPresenter.ShowServerPreparation("正在准备本机游戏服务…");
-            localServerSupervisor = LocalServerSupervisor.CreateDefault();
-            localServerSupervisor.Start();
-            while (!localServerSupervisor.IsTerminal)
-            {
-                localServerSupervisor.Tick();
-                startupPresenter.ShowServerPreparation(localServerSupervisor.Detail);
-                yield return null;
-            }
-            if (!localServerSupervisor.IsReady)
-            {
-                string detail = localServerSupervisor.Detail;
-                status = detail;
-                ClientLog.Error("App", detail);
-                startupPresenter.ShowServerFailure(detail);
-                yield break;
-            }
-            startupPresenter.Dispose();
-            startupPresenter = null;
-            startupPreparationUiAssets.Dispose();
-            startupPreparationUiAssets = null;
-            localServerSupervisor.Failed += HandleLocalServerFailure;
-            InitializeApplication(launchOptions);
-        }
-
         private void Update()
         {
-            localServerSupervisor?.Tick();
             services?.Tick();
             TickUiVisits();
             TickStory();
@@ -640,17 +578,11 @@ namespace ProjectX.Core
             using (LuaFunction begin = services.Lua.GetFunction("Begin")) CallLua(begin, "Bootstrap.Begin");
         }
 
-        private void HandleLocalServerFailure(string detail)
+        private void HandleGameplayFailure(string detail)
         {
-            if (!singlePlayerTitleEnabled)
-            {
-                Fail(detail);
-                return;
-            }
-
             ClientLog.Error("SinglePlayer", "Local runtime stopped", detail ?? string.Empty);
             DisconnectForLoginTransition();
-            StopSinglePlayerServer();
+            CloseGameplaySession();
             ShowLoginUi();
             BindLoginClick(false);
             ShowLoginError("当前回忆已中断，请重新进入。");

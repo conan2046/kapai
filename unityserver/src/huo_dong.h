@@ -1999,7 +1999,7 @@ class CFestivalRandomBoxManager
 	bool Init();
 	void TimeOut();
 	bool LoadCfg();
-	bool UseBox( CUser *pUser,uint32 item_id,uint8 pos, int num );
+	bool UseBox( CUser *pUser,uint32 item_id,uint16 pos, int num );
 	bool isFestivalRandomBox( uint32 item_id);
 	void DoOnceRandom( uint32 box_id , FestivalAwardVec &award_vec);
 	void AddAllAward(CUser *pUser,uint32 item_id, FestivalAwardVec &award_vec);
@@ -2087,7 +2087,7 @@ class CXianYuanManager
 	uint32 GetRandomCardByQuality( uint32 quality);
 	bool InitDisPlayCard();
 	bool isCardItemID( uint32 id);
-	bool XianYuanItemToCard( CUser *pUser,uint32 item_id ,uint8 pos,int num);
+	bool XianYuanItemToCard( CUser *pUser,uint32 item_id ,uint16 pos,int num);
 	private:
 	uint32 totalOdds;
 	uint32 totalTenOdds;

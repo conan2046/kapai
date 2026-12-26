@@ -1,4 +1,5 @@
 #include "user_shop_manage.h"
+#include "unity_currency_event_transaction.h"
 #include "rapidjson/document.h"
 #include "init.h"
 #include "user.h"
@@ -466,7 +467,8 @@ void UserShopManager::BuyShopItem(CUser* pUser, CNetMessage& msg)
 	if (gcfg == NULL)
 		return;
 
-	if (gcfg->buyNum.value > 0 && cnt >= gcfg->buyNum.value)
+	if (num == 0 || num > 65535 - cnt || gcfg->percent.empty() || gcfg->cost.empty()
+		|| (gcfg->buyNum.value > 0 && cnt + num > gcfg->buyNum.value))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0198, TIPS_FAILURE_COLOR);
 		return;
@@ -479,7 +481,7 @@ void UserShopManager::BuyShopItem(CUser* pUser, CNetMessage& msg)
 	}
 
 	float sumPer = 0;
-	for (uint16 i = cnt; i < num + cnt; ++i)
+	for (uint32 i = cnt; i < num + cnt; ++i)
 	{
 		if (i >= gcfg->percent.size())
 			sumPer += gcfg->percent[gcfg->percent.size() - 1];
@@ -492,6 +494,20 @@ void UserShopManager::BuyShopItem(CUser* pUser, CNetMessage& msg)
 	{
 		cost[i].costValue *= sumPer;
 	}
+	// Keep a local item purchase, including any overflow mail, in one transaction.
+	std::unique_ptr<CUnityCurrencyEventTransaction> purchase;
+#ifdef PROJECTX_EMBEDDED
+	if (gcfg->item.type < HDAT_MONEY && cost.size() == 1 &&
+		(cost[0].costType == HDAT_YB || cost[0].costType == HDAT_BANG_YB || cost[0].costType == HDAT_MONEY))
+	{
+		purchase.reset(new CUnityCurrencyEventTransaction(pUser));
+		if (!purchase->Ready() || !purchase->IncludeInventory())
+		{
+			msg << PRO_ERROR << MakeStringColor("存档暂时不可用，请重试", TIPS_FAILURE_COLOR);
+			return;
+		}
+	}
+#endif
 	if (!pUser->DelCostMaterial(cost))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_267, TIPS_FAILURE_COLOR);
@@ -509,7 +525,23 @@ void UserShopManager::BuyShopItem(CUser* pUser, CNetMessage& msg)
 		grid->cnt += num;
 	SAwardData ad = gcfg->item;
 	ad.num *= num;
-	pUser->AddMaterial(ad);
+	if (purchase)
+	{
+		string state;
+		SaveData(state);
+		const string sql = "UPDATE role_info SET mysteryShop=" + GlobalEventJournal::Quote(state)
+			+ " WHERE id=" + std::to_string(pUser->GetRoleId());
+		if (state.empty() || !purchase->ApplyAwards(MultiAward{ad}, LANGUAGE_TRANSFORM_1998)
+			|| !pUser->m_unityEventTransactionDb->Query(sql.c_str())
+			|| !purchase->Commit("shop_item",0,0,0))
+		{
+			if (grid) grid->cnt = cnt;
+			else shop->items.erase(tid);
+			msg << PRO_ERROR << MakeStringColor("购买失败，未扣除费用", TIPS_FAILURE_COLOR);
+			return;
+		}
+	}
+	else pUser->AddMaterial(ad);
 	SCostData& scost = cost[0];
 	if (use == 1)
 	{

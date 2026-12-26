@@ -1,4 +1,5 @@
 #include "garden_unity.h"
+#include "gameplay_path.h"
 #include "global_event.h"
 #include "global_event_journal.h"
 #include "garden_growth.h"
@@ -27,7 +28,7 @@ namespace
     std::string Encode(const Value& value){rapidjson::StringBuffer b;rapidjson::Writer<rapidjson::StringBuffer> w(b);value.Accept(w);return b.GetString();}
     void String(Value& value,const char* key,const std::string& text,Alloc& a){value.AddMember(Value(key,a),Value(text.c_str(),a),a);}
     int Number(const Value& row,const char* key){if(!row.IsObject()||!row.HasMember(key)||!row[key].IsInt())throw std::runtime_error(std::string("灵园字段错误：")+key);return row[key].GetInt();}
-    rapidjson::Document Read(const char* path){std::ifstream f(path);if(!f)throw std::runtime_error("灵园配置缺失");std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("灵园配置格式错误");return d;}
+    rapidjson::Document Read(const char* path){std::ifstream f(GameplayPath(path));if(!f)throw std::runtime_error("灵园配置缺失");std::ostringstream s;s<<f.rdbuf();rapidjson::Document d;d.Parse(s.str().c_str());if(d.HasParseError()||!d.IsArray())throw std::runtime_error("灵园配置格式错误");return d;}
     void Send(CUser* user,const std::string& json){CNetMessage m;m.SetType(GardenCommand);m<<static_cast<uint8>(128)<<json;SingletonSocket::instance().SendMsg(user->GetSock(),m);}
     void Bag(CUser* user){CNetMessage m;m.SetType(PRO_ROLE_PACKAGE);user->MakePack(m);SingletonSocket::instance().SendMsg(user->GetSock(),m);}
     void Execute(gyu::db::CDatabaseSql* db,const std::string& sql){if(!db->Query(sql.c_str()))throw std::runtime_error("灵园存档操作失败");}

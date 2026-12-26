@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace ProjectX.Data
@@ -28,14 +29,12 @@ namespace ProjectX.Data
         public string MetadataPath { get; set; }
         public bool Exists { get; set; }
         public bool IsCorrupt { get; set; }
-        public bool IsLegacyImport { get; set; }
         public string Error { get; set; }
         public SinglePlayerSaveMetadata Metadata { get; set; }
     }
 
     /// <summary>
-    /// Owns the ten Steam single-player save slots.  The packaged server is
-    /// started only after one slot has supplied its database path.
+    /// Owns the ten local Steam save slots and their character summaries.
     /// </summary>
     public sealed class SinglePlayerSaveService
     {
@@ -43,19 +42,15 @@ namespace ProjectX.Data
         private const string DatabaseName = "projectx.db";
         private const string MetadataName = "metadata.json";
         private readonly string root;
-        private readonly string legacyDatabasePath;
-        private readonly bool includeLegacyDatabase;
         private DateTime sessionStartedUtc;
         private int sessionSlotId;
         private int pendingCreationSlotId;
 
-        public SinglePlayerSaveService(string persistentDataPath, bool includeLegacyDatabase = false)
+        public SinglePlayerSaveService(string persistentDataPath)
         {
             if (string.IsNullOrWhiteSpace(persistentDataPath))
                 throw new ArgumentException("Persistent data path is required.", nameof(persistentDataPath));
             root = Path.Combine(Path.GetFullPath(persistentDataPath), "Saves");
-            legacyDatabasePath = Path.Combine(Path.GetFullPath(persistentDataPath), "LocalServer", DatabaseName);
-            this.includeLegacyDatabase = includeLegacyDatabase;
         }
 
         public string RootPath => root;
@@ -74,28 +69,27 @@ namespace ProjectX.Data
             string slotDirectory = GetSlotDirectory(slotId);
             string databasePath = Path.Combine(slotDirectory, DatabaseName);
             string metadataPath = Path.Combine(slotDirectory, MetadataName);
-            // Steam save selection owns only Saves/Slot01..10. The old
-            // LocalServer database is a development/compatibility fixture and
-            // must never appear as a second player save unless an explicit
-            // migration flow opts in.
-            bool legacy = includeLegacyDatabase && slotId == 1
-                && !File.Exists(databasePath) && File.Exists(legacyDatabasePath);
-            string resolvedDatabase = legacy ? legacyDatabasePath : databasePath;
-            bool exists = File.Exists(resolvedDatabase) && new FileInfo(resolvedDatabase).Length > 0;
-            bool corrupt = exists && !HasSqliteHeader(resolvedDatabase);
             SinglePlayerSaveMetadata metadata = ReadMetadata(metadataPath, slotId, out string metadataError);
-            // Creation-screen server data becomes a playable save only after role login.
-            // Keep corrupt metadata visible rather than silently hiding a real save.
-            exists = exists && (legacy || metadata.roleId != 0 || !string.IsNullOrEmpty(metadataError));
+            // Only this session's unfinished creation may be treated as a blank slot.
+            // A missing sidecar must never allow New Game to overwrite an existing DB.
+            bool pending = pendingCreationSlotId == slotId && metadata.roleId == 0;
+            bool exists = !pending && (File.Exists(databasePath) || metadata.roleId != 0
+                || !string.IsNullOrEmpty(metadataError));
+            bool corrupt = exists && !HasSqliteHeader(databasePath);
+            if (corrupt) metadataError = "存档数据库缺失或文件头无效";
+            else if (exists && (metadata.roleId == 0 || metadata.localUserId == 0))
+            {
+                corrupt = !TryRecoverIdentity(databasePath, metadata);
+                metadataError = corrupt ? "无法确认存档角色，请保留原档并从备份恢复。" : string.Empty;
+            }
             return new SinglePlayerSaveSlot
             {
                 SlotId = slotId,
-                DatabasePath = resolvedDatabase,
+                DatabasePath = databasePath,
                 MetadataPath = metadataPath,
                 Exists = exists,
                 IsCorrupt = corrupt,
-                IsLegacyImport = legacy,
-                Error = corrupt ? "SQLite 文件头无效" : metadataError,
+                Error = metadataError,
                 Metadata = metadata
             };
         }
@@ -116,25 +110,18 @@ namespace ProjectX.Data
             if (!slot.Exists) throw new InvalidOperationException($"存档 {slotId:00} 尚未创建。");
             if (slot.IsCorrupt) throw new InvalidOperationException($"存档 {slotId:00} 已损坏，请删除后重新创建。");
             Directory.CreateDirectory(slotDirectory);
-            string targetDatabase = Path.Combine(slotDirectory, DatabaseName);
-            if (slot.IsLegacyImport)
-            {
-                File.Copy(legacyDatabasePath, targetDatabase, false);
-                SinglePlayerSaveMetadata imported = slot.Metadata ?? NewMetadata(slotId);
-                imported.slotId = slotId;
-                imported.updatedUtc = DateTime.UtcNow.ToString("o");
-                WriteMetadata(Path.Combine(slotDirectory, MetadataName), imported);
-            }
-            return targetDatabase;
+            return slot.DatabasePath;
         }
 
         public uint ResolveLocalUserId(int slotId, bool startNew, uint legacyFallback)
         {
             ValidateSlotId(slotId);
             string metadataPath = Path.Combine(GetSlotDirectory(slotId), MetadataName);
-            SinglePlayerSaveMetadata metadata = ReadMetadata(metadataPath, slotId, out _) ?? NewMetadata(slotId);
+            var slot = ReadSlot(slotId);
+            if (!startNew && (!slot.Exists || slot.IsCorrupt))
+                throw new InvalidOperationException($"存档 {slotId:00} 无法读取。");
+            SinglePlayerSaveMetadata metadata = slot.Metadata;
             if (startNew) metadata.localUserId = 9100000u + (uint)slotId;
-            else if (metadata.localUserId == 0) metadata.localUserId = Math.Max(1u, legacyFallback);
             metadata.updatedUtc = DateTime.UtcNow.ToString("o");
             WriteMetadata(metadataPath, metadata);
             return metadata.localUserId;
@@ -148,8 +135,6 @@ namespace ProjectX.Data
 
             SinglePlayerSaveSlot slot = ReadSlot(slotId);
             if (!slot.Exists) return;
-            if (slot.IsLegacyImport)
-                throw new InvalidOperationException("本地旧存档尚未导入，不能从档位界面移除。");
 
             string slotDirectory = GetSlotDirectory(slotId);
             if (Directory.Exists(slotDirectory)) Directory.Delete(slotDirectory, true);
@@ -213,7 +198,7 @@ namespace ProjectX.Data
 
             string verifiedStaging = ValidateStagingPath(stagingPath);
             if (!HasSqliteHeader(verifiedStaging))
-                throw new InvalidOperationException("本机服务生成的 SQLite 快照无效。");
+                throw new InvalidOperationException("存档快照无效。");
 
             SinglePlayerSaveMetadata source = ReadSlot(sourceSlotId).Metadata ?? NewMetadata(sourceSlotId);
             long elapsed = Math.Max(0L, (long)(DateTime.UtcNow - sessionStartedUtc).TotalSeconds);
@@ -345,6 +330,71 @@ namespace ProjectX.Data
 
         private string GetSlotDirectory(int slotId) => Path.Combine(root, $"Slot{slotId:00}");
 
+        // Recovery runs only for incomplete metadata. Use the Windows read-only SQLite
+        // API so opening the slot list never creates a gameplay session or a new DB.
+        private static bool TryRecoverIdentity(string path, SinglePlayerSaveMetadata metadata)
+        {
+            IntPtr db = IntPtr.Zero;
+            IntPtr statement = IntPtr.Zero;
+            try
+            {
+                const int readOnly = 1, row = 100, done = 101;
+                if (sqlite3_open_v2(System.Text.Encoding.UTF8.GetBytes(path + "\0"), out db, readOnly, IntPtr.Zero) != 0)
+                    return false;
+                // A saved copy may keep its original slot's user ID. Older databases
+                // also contain test accounts, so never default to the first row.
+                const string query =
+                    "SELECT u.id,r.id,r.name,r.head,r.level,r.zhanDouLi FROM user_info1 u " +
+                    "JOIN role_info r ON r.id=u.role0 WHERE u.id BETWEEN 9100001 AND 9100010 AND r.id>0 LIMIT 2";
+                if (sqlite3_prepare16_v2(db, query, -1, out statement, IntPtr.Zero) != 0
+                    || sqlite3_step(statement) != row) return false;
+
+                long user = sqlite3_column_int64(statement, 0);
+                long role = sqlite3_column_int64(statement, 1);
+                if (role > uint.MaxValue || (metadata.localUserId != 0 && user != metadata.localUserId)
+                    || (metadata.roleId != 0 && role != metadata.roleId)) return false;
+                string name = Marshal.PtrToStringUni(sqlite3_column_text16(statement, 2));
+                int head = sqlite3_column_int(statement, 3);
+                int level = sqlite3_column_int(statement, 4);
+                long power = sqlite3_column_int64(statement, 5);
+                if (sqlite3_step(statement) != done) return false;
+
+                metadata.localUserId = (uint)user;
+                metadata.roleId = (uint)role;
+                metadata.roleName = name ?? string.Empty;
+                metadata.heroPicture = head;
+                metadata.level = Math.Max(0, level);
+                metadata.combatPower = (ulong)Math.Max(0L, power);
+                metadata.updatedUtc = File.GetLastWriteTimeUtc(path).ToString("o");
+                return true;
+            }
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+            finally
+            {
+                if (statement != IntPtr.Zero) sqlite3_finalize(statement);
+                if (db != IntPtr.Zero) sqlite3_close(db);
+            }
+        }
+
+        private const string SqliteLibrary = "winsqlite3";
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_open_v2(byte[] path, out IntPtr db, int flags, IntPtr vfs);
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int sqlite3_prepare16_v2(IntPtr db, string query, int length, out IntPtr stmt, IntPtr tail);
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_step(IntPtr stmt);
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl)]
+        private static extern long sqlite3_column_int64(IntPtr stmt, int index);
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_column_int(IntPtr stmt, int index);
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr sqlite3_column_text16(IntPtr stmt, int index);
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_finalize(IntPtr stmt);
+        [DllImport(SqliteLibrary, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_close(IntPtr db);
+
         private static bool HasSqliteHeader(string path)
         {
             try
@@ -352,7 +402,7 @@ namespace ProjectX.Data
                 byte[] expected = { 0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00 };
                 using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
-                    if (stream.Length < expected.Length) return false;
+                    if (stream.Length < 100) return false; // SQLite database header
                     for (int index = 0; index < expected.Length; index++)
                         if (stream.ReadByte() != expected[index]) return false;
                 }

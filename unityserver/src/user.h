@@ -820,7 +820,7 @@ public:
 
     bool AddPackage(SItemInstance &item,const char *name = NULL,const char *mailMsg=NULL);
     bool AddPackage(int itemId,uint16 num = 1, const char *name = NULL,const char *mailMsg=NULL);
-    bool DelPackage(uint8 pos,uint16 num = 1);
+    bool DelPackage(uint16 pos,uint16 num = 1);
 
     int GetMoney()
     {
@@ -1010,8 +1010,8 @@ public:
 	bool PetCanLearnSkillBook(SPet *pPet,int skillId,uint8 skillPos);
 	uint8 GetPetMaxSkillNumByQuality(uint8 petQuality);
 
-	void UseItem(uint8 pos, int *pAddHp = NULL, int *pAddMp = NULL, uint8 val = 0, uint8 val1 = 0, uint8 num = 1);
-	void UseItem(uint8 pos, uint8 num, uint8 tar);
+	void UseItem(uint16 pos, int *pAddHp = NULL, int *pAddMp = NULL, uint8 val = 0, uint8 val1 = 0, uint8 num = 1);
+	void UseItem(uint16 pos, uint8 num, uint8 tar);
 	bool ResetPet(uint8 petPos); // 洗神将功能
 
 	uint8 GetFightMaxSpeedLevel();
@@ -1298,6 +1298,9 @@ public:
         return m_gensuiPet;
     }
     void SaveData(CDatabaseSql *pDb,bool lock = true);
+#ifdef PROJECTX_EMBEDDED
+    bool FlushSlot(CDatabaseSql *db) { return db && NoLockSaveData(db,true); }
+#endif
 
 	void SaveLoginLog();
 	void SaveLoginLog(CDatabaseSql *pDb);
@@ -1444,7 +1447,7 @@ public:
 
     bool HaveItem(int id);
 	bool HaveItem_PackageBank(int id);
-	uint8 HaveEmptyPack();
+	uint16 HaveEmptyPack();
 	bool HaveLevelItem(int id,int level);
 
 	bool HavePet(uint16 petId);
@@ -1920,7 +1923,7 @@ public:
 		return m_clientData;
 	}
 
-	void UpdatePackage(uint8 pos);
+	void UpdatePackage(uint16 pos);
 	void StopGuaJi();
 	const char *GetLockPass()
 	{
@@ -2238,8 +2241,8 @@ private:
 	uint32 m_shenhunTime;
 
     //如果是使用脚本，返回脚本id
-    CCallScript *NoLockUseItem(uint8 pos,int *pAddHp,int *pAddMp,uint8 val,uint8 val1,uint8 num);
-	void NoLockUseItem(uint8 pos, uint8 num, uint8 tar);
+    CCallScript *NoLockUseItem(uint16 pos,int *pAddHp,int *pAddMp,uint8 val,uint8 val1,uint8 num);
+	void NoLockUseItem(uint16 pos, uint8 num, uint8 tar);
 
     bool m_inJump;
 	SJumpTo m_FuBenBackPoint;
@@ -2248,7 +2251,7 @@ private:
     bool NoLockAddBankItem(SItemInstance &item,uint8 &tolSaveNum);
     void NoLockDelBankItem(uint8 bankPos);
     bool NoLockAddPackage(SItemInstance &item,const char *mailMsg=NULL);
-    bool NoLockDelPackage(uint8 pos,uint16 num = 1);
+    bool NoLockDelPackage(uint16 pos,uint16 num = 1);
     void NoLockDelPet(uint16 petId,bool sendMsg=true);
     bool NoLockAddPet(SharePetPtr &ptr,uint16 *toItemId,uint16 *toItemNum);
 
@@ -2966,7 +2969,7 @@ public:
 	void SendTransFormCardInfo();
 	void SendCurTransFormTimeInfo();
 	void SendUpdateTransFormInfo();
-	void UseTransFormCard(int item_id,uint8 pos,int num);
+	void UseTransFormCard(int item_id,uint16 pos,int num);
 	void ClearTransForm();
 	bool ActiveTransForm(int item_id); 
 	void GetTransFormAttr(StInitAttrInfo &info,bool isForPet = false);
@@ -3049,7 +3052,6 @@ inline CScene *CUser::GetScene()
 
 inline void CUser::SetSock(int sock)
 {
-    if (sock != m_sock) m_userGuanQia.CancelExpedition();
     m_sock = sock;
 }
 inline int CUser::GetSock()

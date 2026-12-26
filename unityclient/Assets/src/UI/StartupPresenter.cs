@@ -33,7 +33,7 @@ namespace ProjectX.UI
         public int StartupResourceCount => bindings.LogoSprite != null
             && bindings.PreloadSprite != null && bindings.TipBackgroundSprite != null ? 3 : 0;
 
-        public void ShowServerPreparation(string detail)
+        public void ShowSlotPreparation(string detail)
         {
             if (bindings.PreloadSprite == null || bindings.TipBackgroundSprite == null)
                 throw new InvalidOperationException("Unity startup textures are incomplete.");
@@ -41,15 +41,7 @@ namespace ProjectX.UI
             background.sprite = bindings.PreloadSprite;
             tipBackground.sprite = bindings.TipBackgroundSprite;
             tipBackground.gameObject.SetActive(true);
-            tip.text = string.IsNullOrWhiteSpace(detail) ? "正在准备本机游戏服务…" : detail;
-        }
-
-        public void ShowServerFailure(string detail)
-        {
-            ShowServerPreparation(string.IsNullOrWhiteSpace(detail)
-                ? "本机游戏服务启动失败，请重新启动客户端。"
-                : detail);
-            tip.color = new Color(1f, 0.82f, 0.72f, 1f);
+            tip.text = string.IsNullOrWhiteSpace(detail) ? "正在准备存档…" : detail;
         }
 
         public IEnumerator Play()

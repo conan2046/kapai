@@ -46,4 +46,4 @@ Select-String -Path .local/*.out,.local/*.err,client/ProjectX/simulator/win32/lo
 - `local_test=1` 可对缺失的非登录关键商店、活动、排行、充值、红点、帮助和登录服在线回写做空响应/降级，但必须保留正式路径。
 - Lua兼容按具体 `call:` 错误补最小绑定；现有范围包括 `CUser*`、`GetFuncOpenLevel`、legacy `bit._*`、题目、日常Boss和任务星级相关接口。`server/script/75.lua` 是缺失可选弹窗脚本的本地占位。
 - 本地创角允许一次性userId，默认等级99并提供测试货币；帮派创建、公告字段和题库最小schema由bootstrap修复。新增字段仍须进入最小schema，不得依赖正式库猜测。
-- workspace MySQL与SQLite职责严格分开：Cocos/离线兼容使用MySQL；Unity Editor/Player用户功能测试使用 `Application.persistentDataPath/LocalServer/projectx.db`。
+- workspace MySQL与SQLite职责严格分开：Cocos/离线兼容使用MySQL；Unity 单机版由进程内逻辑库读写 `Application.persistentDataPath/Saves/SlotNN/projectx.db`，档位编号 01 至 10。旧固定账号库不参与游戏启动。

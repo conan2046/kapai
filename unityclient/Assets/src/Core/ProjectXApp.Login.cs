@@ -24,72 +24,13 @@ namespace ProjectX.Core
         private bool quitAfterShutdown;
         private int singlePlayerPreparationVersion;
 
-        private void HandleLoginClick() => InvokeLuaOrFail(onLoginClicked, "Login.OnLoginClicked");
         private void HandleRoleCreateClick() => InvokeLuaOrFail(onRoleCreateClicked, "Login.OnRoleCreateClicked");
         private void HandleRoleRandomClick() => InvokeLuaOrFail(onRoleRandomClicked, "Login.OnRoleRandomClicked");
 
-        private void HandleAccountSubmit(uint userId, string signature)
-        {
-            services.Config.LocalUserId = userId;
-            loginSignature = string.IsNullOrWhiteSpace(signature) ? "local" : signature;
-            HandleLoginClick();
-        }
-
         private void ReturnFromRoleCreate()
         {
-            if (singlePlayerTitleEnabled)
-            {
-                DisconnectForLoginTransition();
-                StopSinglePlayerServer();
-                ShowLoginUi();
-                BindLoginClick(false);
-                return;
-            }
-            loginPresenter?.ShowLocalServer("本地测试服");
-            services.UiStack.SetRoot(loginView);
-            services.State.Change(AppState.Login, "Returned from role creation");
-            SetStatus("Login UI ready.");
-        }
-
-        private void ShowLoginConnectionFailure(bool timedOut)
-        {
-            if (singlePlayerTitleEnabled)
-            {
-                ClientLog.Warning("SinglePlayer", timedOut
-                    ? "Local save connection timed out"
-                    : "Local save connection failed", disconnectReason ?? string.Empty);
-                ReturnFromConnectionFailure();
-                return;
-            }
-
-            EnsureErrorPresenter();
-            string detail = timedOut
-                ? "无法连接服务器,是否重新连接？\n连接已超时"
-                : "无法连接服务器,是否重新连接？";
-            errorPresenter?.ShowConfirmation("提示", detail,
-                ReconnectFromConnectionFailure, "确认", "取消", false,
-                ReturnFromConnectionFailure);
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            SetStatus(services.Options.PlayerHudValidation
-                ? (timedOut ? "Player HUD reconnect timeout confirmation." : "Player HUD reconnect confirmation.")
-                : services.Options.LoginClosureValidation
-                    ? (timedOut ? "Login connection timeout dialog." : "Login connection dialog.")
-                    : services.Options.GameplayValidation
-                        ? (timedOut ? "Gameplay reconnect timeout confirmation." : "Gameplay reconnect confirmation.")
-                        : services.Options.FengShenStoryValidation
-                            ? (timedOut ? "FengShenStory reconnect timeout confirmation." : "FengShenStory reconnect confirmation.")
-                            : services.Options.StaminaClaimValidation
-                                ? (timedOut ? "StaminaClaim reconnect timeout confirmation." : "StaminaClaim reconnect confirmation.")
-                                : (timedOut ? "Login connection timeout." : "Login connection failed."));
-#else
-            SetStatus(timedOut ? "Login connection timeout." : "Login connection failed.");
-#endif
-        }
-
-        private void ReturnFromConnectionFailure()
-        {
             DisconnectForLoginTransition();
-            if (singlePlayerTitleEnabled) StopSinglePlayerServer();
+            CloseGameplaySession();
             ShowLoginUi();
             BindLoginClick(false);
         }
@@ -97,19 +38,9 @@ namespace ProjectX.Core
         private void DisconnectForLoginTransition()
         {
             ClearAlchemyCache();
-            InvalidateConnectionOperations();
             intentionalLoginTransitionDisconnect = true;
             try { services.Network.Disconnect(); }
             finally { intentionalLoginTransitionDisconnect = false; }
-        }
-
-        private void ReconnectFromConnectionFailure()
-        {
-            mainHudPresenter?.BeginReconnectChatSummary();
-            if (services.Network.State == NetworkState.Disconnected || services.Network.State == NetworkState.Faulted)
-                Reconnect();
-            else
-                Connect(services.Config.GameHost, services.Config.GamePort);
         }
 
         private void HandleNetworkState(NetworkState state)
@@ -126,9 +57,6 @@ namespace ProjectX.Core
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             preserveBagForScenario = HasCommandLineFlag("-projectXBagG4Validation") && IsBagOpen;
 #endif
-            HideLoading("connect");
-            HideLoading("reconnect");
-            HideLoading("auto-reconnect");
             services.ProtocolRegistry.ClearPending();
             ResetBattlePlaybackStateAfterDisconnect();
             disconnectReason = reason;
@@ -174,7 +102,9 @@ namespace ProjectX.Core
             services.FaBao.Clear();
             services.EnhanceMasters.Clear();
             activeHeroCultivationId = 0;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             heroG4ControlValidationRunning = false;
+#endif
             pendingHeroEquipmentPosition = 0;
             heroEquipmentOpenedFromHeroDetails = false;
             heroReplacementOpenedFromHeroHub = false;
@@ -184,76 +114,15 @@ namespace ProjectX.Core
             heroReplacementView?.SetVisible(false);
             heroCultivationView?.SetVisible(false);
             heroAttributesView?.SetVisible(false);
-            if (intentionalLoginTransitionDisconnect) return;
-            if (singlePlayerTitleEnabled)
-            {
-                if (localServerSupervisor != null) ShowLoginConnectionFailure(false);
-                return;
-            }
-            if (services.Config.AutoReconnect)
-            {
-                if (!autoReconnectRunning) _ = RunAutoReconnectAsync();
-            }
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            else if (services.Options.ScenarioManagedReconnect || services.Options.ManualReconnectValidation
-                || services.Options.GameplayValidation)
-            {
-                ShowLoginConnectionFailure(false);
-            }
-#endif
-        }
-
-        private async Task RunAutoReconnectAsync()
-        {
-            if (!services.Config.AutoReconnect) return;
-            CancellationToken token = connectionOperations.Token;
-            autoReconnectRunning = true;
-            try
-            {
-                while (OwnsConnectionOperation(token) && services.Network.State != NetworkState.Connected
-                    && reconnectAttempts < services.Config.MaxReconnectAttempts)
-                {
-                    reconnectAttempts++;
-                    int backoffMultiplier = 1 << ((reconnectAttempts - 1) * 2);
-                    int delayMilliseconds = Math.Min(
-                        services.Config.ReconnectDelayMilliseconds * backoffMultiplier,
-                        20000);
-                    SetStatus($"Auto reconnect {reconnectAttempts}/{services.Config.MaxReconnectAttempts} in {delayMilliseconds} ms...");
-                    await Task.Delay(delayMilliseconds, token);
-                    if (!OwnsConnectionOperation(token) || services.Network.State == NetworkState.Connected) return;
-                    try
-                    {
-                        ShowLoading("auto-reconnect", "正在重新连接…", 25f);
-                        SetStatus($"Auto reconnect {reconnectAttempts}/{services.Config.MaxReconnectAttempts}...");
-                        await services.Network.ReconnectAsync(services.Config.ConnectTimeoutSeconds, token);
-                        if (!OwnsConnectionOperation(token) || !services.Network.IsConnected) return;
-                        reconnectAttempts = 0;
-                        disconnectReason = null;
-                        services.State.Change(AppState.LoadingRole, "Auto reconnect succeeded");
-                        CallLua(onConnected, "Login.OnConnected.AfterAutoReconnect");
-                        return;
-                    }
-                    catch (Exception exception)
-                    {
-                        if (!OwnsConnectionOperation(token)) return;
-                        HideLoading("auto-reconnect");
-                        disconnectReason = exception.Message;
-                        SetStatus($"Auto reconnect {reconnectAttempts}/{services.Config.MaxReconnectAttempts} failed: {exception.Message}");
-                    }
-                }
-            }
-            catch (OperationCanceledException) { }
-            finally
-            {
-                if (token == connectionOperations.Token) autoReconnectRunning = false;
-            }
+            if (!intentionalLoginTransitionDisconnect && activeGameplay != null && !exitRequested)
+                HandleGameplayFailure(reason);
         }
 
         public void ReturnToLogin()
         {
             ResetBattlePlaybackStateAfterDisconnect();
             DisconnectForLoginTransition();
-            if (singlePlayerTitleEnabled) StopSinglePlayerServer();
+            CloseGameplaySession();
             mainHudPresenter?.Dispose();
             mainHudPresenter = null;
             mainTaskTracker?.Dispose();
@@ -297,7 +166,7 @@ namespace ProjectX.Core
             toastPresenter?.Clear();
             rewardPresenter?.Hide();
             ShowLoginUi();
-            if (singlePlayerTitleEnabled) BindLoginClick(false);
+            BindLoginClick(false);
         }
 
         public void InitializePlayer(uint roleId, string name, int sex, int model, int head, int level,
@@ -312,7 +181,7 @@ namespace ProjectX.Core
                 services.Player.ApplyCultivation(checked((ushort)services.JingJie.CurrentId),services.JingJie.Experience,services.JingJie.Power);
             services.Currencies.Initialize(money, premium, boundPremium, soul, guildContribution);
             services.Mails.ConfigureAccount(roleId);
-            if (singlePlayerTitleEnabled && activeSaveSlotId > 0)
+            if (activeSaveSlotId > 0)
             {
                 singlePlayerSaves.UpdatePlayer(activeSaveSlotId, roleId, name, model, services.Player.Level, services.Player.Power);
                 if (singlePlayerSaves.ActiveSlotId != activeSaveSlotId)
@@ -324,14 +193,12 @@ namespace ProjectX.Core
         {
             loginView = services.UiAssets.GetUnityOrCreate("loginLayer");
             loginBackgroundView = services.UiAssets.GetUnityOrCreate("LoginBgLayer");
-            loginServerListView = services.UiAssets.GetUnityOrCreate("SeverListLayer");
             roleCreateView = services.UiAssets.GetUnityOrCreate("RoleCreateLayer");
             services.UiStack.Clear();
             loginBackgroundView?.SetVisible(true);
             loginView?.SetVisible(true);
             loginBackgroundView?.GameObject.transform.SetAsFirstSibling();
             loginView?.GameObject.transform.SetAsLastSibling();
-            loginServerListView?.SetVisible(false);
             roleCreateView?.SetVisible(false);
             noticeView?.SetVisible(false);
             mainView?.SetVisible(false);
@@ -393,42 +260,19 @@ namespace ProjectX.Core
             loginPresenter = loginPresenter ?? new LoginPresenter(
                 loginBackgroundView,
                 loginView,
-                loginServerListView,
                 roleCreateView);
-            if (singlePlayerTitleEnabled) loginPresenter.ShowSinglePlayerTitle();
-            else loginPresenter.ShowLocalServer("本地测试服");
+            loginPresenter.ShowSinglePlayerTitle();
             EnsureErrorPresenter();
             EnsureCommonPresenters();
             services.State.Change(AppState.Login, "Login UI shown");
-            SetStatus(singlePlayerTitleEnabled ? "Single-player title ready." : "Login UI ready.");
+            SetStatus("Single-player title ready.");
         }
 
         public void BindLoginClick(bool autoInvoke)
         {
-            try
-            {
-                if (singlePlayerTitleEnabled)
-                {
-                    loginPresenter.BindSinglePlayerControls(
-                        StartNewSinglePlayerGame,
-                        () => ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.Continue),
-                        ShowTitleSettings,
-                        ExitApplication);
-                    return;
-                }
-                loginPresenter.BindLoginControls(HandleLoginClick, HandleAccountSubmit, ShowLoginError);
-                Button button = loginView.FindNode(LoginButtonPath)?.GetComponent<Button>();
-                loginView.BindClick(LoginServerButtonPath, () => loginPresenter.ShowServerList(
-                    HandleLoginClick, () => SetStatus("Login UI ready.")));
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (autoInvoke || HasCommandLineFlag("-projectXS8StartupAcceptance")
-                    || HasCommandLineFlag("-projectXSteamHudExclusionAcceptance"))
-#else
-                if (autoInvoke)
-#endif
-                    StartCoroutine(InvokeButtonNextFrame(button));
-            }
-            catch (Exception exception) { Fail(exception.Message); }
+            loginPresenter.BindSinglePlayerControls(StartNewSinglePlayerGame,
+                () => ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.Continue),
+                ShowTitleSettings, ExitApplication);
         }
 
         private void StartNewSinglePlayerGame()
@@ -511,10 +355,10 @@ namespace ProjectX.Core
         private async Task SaveCurrentSinglePlayerSlotAsync(int targetSlotId)
         {
             if (activeSaveSlotId <= 0 || singlePlayerSaves?.ActiveSlotId != activeSaveSlotId
-                || localServerSupervisor?.IsReady != true || !services.Player.IsLoaded)
+                || activeGameplay?.Ready.Status != TaskStatus.RanToCompletion || !services.Player.IsLoaded)
                 throw new InvalidOperationException("当前游戏尚未进入可保存状态。");
 
-            LocalServerSupervisor supervisor = localServerSupervisor;
+            GameplaySession supervisor = activeGameplay;
             SinglePlayerSaveService saves = singlePlayerSaves;
             int sourceSlotId = activeSaveSlotId;
             uint roleId = services.Player.RoleId;
@@ -525,7 +369,7 @@ namespace ProjectX.Core
             string stagingPath = saves.CreateSnapshotStagingPath(targetSlotId);
             try
             {
-                await supervisor.CreateSnapshotAsync(stagingPath);
+                await supervisor.SaveAs(stagingPath);
                 if (targetSlotId == sourceSlotId)
                 {
                     saves.DiscardSnapshotStaging(stagingPath);
@@ -536,7 +380,7 @@ namespace ProjectX.Core
                     saves.CommitCurrentSnapshot(sourceSlotId, targetSlotId, stagingPath,
                         roleId, roleName, model, level, power);
                 }
-                if (this && !applicationDestroyed && !exitRequested && localServerSupervisor == supervisor)
+                if (this && !applicationDestroyed && !exitRequested && activeGameplay == supervisor)
                     SetStatus($"当前进度已保存到存档 {targetSlotId:00}。");
             }
             catch (Exception exception)
@@ -556,14 +400,14 @@ namespace ProjectX.Core
 
         private void BeginSinglePlayerSlot(int slotId, bool startNew)
         {
-            if (localSaveServerStarting || applicationDestroyed || exitRequested || !singlePlayerSaveTask.IsCompleted
-                || localServerSupervisor != null) return;
+            if (openingSaveSlot || applicationDestroyed || exitRequested || !singlePlayerSaveTask.IsCompleted
+                || activeGameplay != null) return;
             StartCoroutine(PrepareSinglePlayerSlotThenLogin(slotId, startNew, ++singlePlayerPreparationVersion));
         }
 
         private IEnumerator PrepareSinglePlayerSlotThenLogin(int slotId, bool startNew, int version)
         {
-            localSaveServerStarting = true;
+            openingSaveSlot = true;
             while (!singlePlayerStopTask.IsCompleted) yield return null;
             if (!this || applicationDestroyed || exitRequested || version != singlePlayerPreparationVersion) yield break;
             oldMemoryPresenter?.Hide();
@@ -571,54 +415,58 @@ namespace ProjectX.Core
             Canvas canvas = FindObjectOfType<Canvas>();
             if (canvas == null)
             {
-                localSaveServerStarting = false;
+                openingSaveSlot = false;
                 ShowLoginError("启动界面不存在，无法读取存档。");
                 yield break;
             }
             startupPresenter?.Dispose();
             startupPresenter = new StartupPresenter(
                 services.UiAssets.GetUnityOrCreate("StartupLayer", canvas.transform));
-            startupPresenter.ShowServerPreparation(startNew ? "正在创建新的回忆…" : "正在读取旧的回忆…");
+            startupPresenter.ShowSlotPreparation(startNew ? "正在创建新的回忆…" : "正在读取旧的回忆…");
             try
             {
                 string databasePath = singlePlayerSaves.PrepareForPlay(slotId, startNew);
                 services.Config.LocalUserId = singlePlayerSaves.ResolveLocalUserId(
                     slotId, startNew, services.Options.LocalUserId);
                 activeSaveSlotId = slotId;
-                localServerSupervisor = LocalServerSupervisor.CreateForDatabase(
-                    databasePath, formalSinglePlayerSeed: true);
-                localServerSupervisor.Start();
+                string repo = Directory.GetParent(Application.dataPath).Parent.FullName;
+                string root = Application.isEditor
+                    ? Path.Combine(repo, "unityserver")
+                    : Path.Combine(Application.streamingAssetsPath, "ProjectXGameplay");
+                string runtime = Application.isEditor
+                    ? Path.Combine(repo, ".local", "gameplay-build", "Debug")
+                    : root;
+                string schema = Path.Combine(root, Application.isEditor ? "sql/sqlite" : "sqlite", "001_initial_schema.sql");
+                uint expected = startNew ? 0u : singlePlayerSaves.ReadSlot(slotId).Metadata.roleId;
+                activeGameplay = new GameplaySession(Path.Combine(runtime, "ProjectXGameplay.dll"),
+                    Path.Combine(root, "config"), databasePath, schema, services.Config.LocalUserId, expected, startNew);
             }
             catch (Exception exception)
             {
                 ClientLog.Error("SinglePlayer", "Save preparation failed", exception.Message);
                 startupPresenter.Dispose();
                 startupPresenter = null;
-                StopSinglePlayerServer();
+                CloseGameplaySession();
                 ShowLoginUi();
                 BindLoginClick(false);
                 ShowLoginError("存档准备失败，请重试。");
                 yield break;
             }
-            LocalServerSupervisor preparedSupervisor = localServerSupervisor;
-            while (localServerSupervisor == preparedSupervisor && !preparedSupervisor.IsTerminal)
-            {
-                preparedSupervisor.Tick();
-                yield return null;
-            }
+            GameplaySession opening = activeGameplay;
+            while (activeGameplay == opening && !opening.Ready.IsCompleted) yield return null;
             if (!this || applicationDestroyed || exitRequested || version != singlePlayerPreparationVersion
-                || localServerSupervisor != preparedSupervisor) yield break;
-            if (!localServerSupervisor.IsReady)
+                || activeGameplay != opening) yield break;
+            if (opening.Ready.IsFaulted || opening.Failure != null)
             {
-                string detail = localServerSupervisor.Detail;
+                string detail = (opening.Ready.Exception?.GetBaseException() ?? opening.Failure)?.Message;
                 ClientLog.Error("SinglePlayer", "Save runtime preparation failed", detail ?? string.Empty);
-                StopSinglePlayerServer();
+                CloseGameplaySession();
                 while (!singlePlayerStopTask.IsCompleted) yield return null;
                 if (!this || applicationDestroyed || exitRequested) yield break;
                 startupPresenter.Dispose();
                 startupPresenter = null;
                 activeSaveSlotId = 0;
-                localSaveServerStarting = false;
+                openingSaveSlot = false;
                 ShowLoginUi();
                 BindLoginClick(false);
                 ShowLoginError("存档准备失败，请重试。");
@@ -626,11 +474,18 @@ namespace ProjectX.Core
             }
             startupPresenter.Dispose();
             startupPresenter = null;
-            localServerSupervisor.Failed += HandleLocalServerFailure;
-            loginPresenter.ShowLocalServer($"本地存档 {slotId:00}");
             loginView.SetVisible(false);
-            localSaveServerStarting = false;
-            HandleLoginClick();
+            openingSaveSlot = false;
+            try
+            {
+                services.Network.Attach(opening);
+                services.State.Change(AppState.LoadingRole, "读取本地角色");
+                CallLua(onConnected, "Login.OpenSlot", opening.Ready.Result);
+            }
+            catch (Exception error)
+            {
+                HandleGameplayFailure(error.Message);
+            }
         }
 
         private void ShowTitleSettings()
@@ -650,20 +505,18 @@ namespace ProjectX.Core
             catch (Exception exception) { ShowLoginError("设置打开失败：" + exception.Message); }
         }
 
-        private void StopSinglePlayerServer()
+        private void CloseGameplaySession()
         {
             singlePlayerPreparationVersion++;
-            localSaveServerStarting = false;
+            openingSaveSlot = false;
             if (!singlePlayerStopTask.IsCompleted) return;
-            LocalServerSupervisor supervisor = localServerSupervisor;
-            localServerSupervisor = null;
+            GameplaySession supervisor = activeGameplay;
+            activeGameplay = null;
             activeSaveSlotId = 0;
-            localSaveServerStarting = false;
-            if (supervisor != null) supervisor.Failed -= HandleLocalServerFailure;
-            singlePlayerStopTask = StopSinglePlayerServerAsync(supervisor, singlePlayerSaves, singlePlayerSaveTask);
+            singlePlayerStopTask = CloseGameplaySessionAsync(supervisor, singlePlayerSaves, singlePlayerSaveTask);
         }
 
-        private static async Task StopSinglePlayerServerAsync(LocalServerSupervisor supervisor,
+        private static async Task CloseGameplaySessionAsync(GameplaySession supervisor,
             SinglePlayerSaveService saves, Task pendingSave)
         {
             // Accepted saves finish their existing staging/commit transaction before shutdown.
@@ -672,10 +525,10 @@ namespace ProjectX.Core
             Exception[] errors = CleanupSequence.Run(() => saves?.CompleteSession());
             try
             {
-                if (supervisor != null) await supervisor.DisposeAsync();
+                if (supervisor != null) await supervisor.CloseAsync();
                 saves?.DiscardPendingCreation();
             }
-            catch (Exception exception) { ClientLog.Error("SinglePlayer", "本机服务关闭失败。", exception.ToString()); }
+            catch (Exception exception) { ClientLog.Error("SinglePlayer", "存档关闭失败。", exception.ToString()); }
             foreach (Exception error in errors)
                 ClientLog.Error("SinglePlayer", "结束存档会话时发生错误，已继续执行清理。", error.ToString());
         }
@@ -685,7 +538,7 @@ namespace ProjectX.Core
             if (exitRequested) return;
             exitRequested = true;
             if (services != null) DisconnectForLoginTransition();
-            StopSinglePlayerServer();
+            CloseGameplaySession();
             await singlePlayerStopTask;
             // Even an already-finished shutdown must return from wantsToQuit before requesting quit again.
             await Task.Yield();
@@ -700,14 +553,13 @@ namespace ProjectX.Core
 
         private bool WaitForSinglePlayerShutdownBeforeQuit()
         {
-            if (quitAfterShutdown || !singlePlayerTitleEnabled || applicationDestroyed) return true;
+            if (quitAfterShutdown || applicationDestroyed) return true;
             ExitApplication();
             return false;
         }
 
         public void ShowRoleCreateUi()
         {
-            HideRoleCreateConnectionLoading();
             loginPresenter?.ShowRoleCreate(HandleRoleCreateClick, HandleRoleRandomClick,
                 ReturnFromRoleCreate, ShowLoginError, false);
             services.State.Change(AppState.Login, "Role creation UI shown");
@@ -718,7 +570,6 @@ namespace ProjectX.Core
         {
             try
             {
-                HideRoleCreateConnectionLoading();
                 loginPresenter?.ShowRoleCreate(HandleRoleCreateClick, HandleRoleRandomClick,
                     ReturnFromRoleCreate, ShowLoginError, false);
                 if (autoInvoke && loginPresenter != null)
@@ -730,13 +581,6 @@ namespace ProjectX.Core
             catch (Exception exception) { Fail(exception.Message); }
         }
 
-        private void HideRoleCreateConnectionLoading()
-        {
-            HideLoading("connect");
-            HideLoading("reconnect");
-            HideLoading("auto-reconnect");
-        }
-
         public void ApplyRoleNameCandidates(string first, string second, string third)
         {
             loginPresenter?.ApplyRandomNames(new[] { first, second, third });
@@ -745,7 +589,7 @@ namespace ProjectX.Core
         public void ShowLoginError(string detail)
         {
             EnsureErrorPresenter();
-            errorPresenter?.Show("提示", string.IsNullOrWhiteSpace(detail) ? "登录失败" : detail);
+            errorPresenter?.Show("提示", string.IsNullOrWhiteSpace(detail) ? "无法读取角色" : detail);
             SetStatus("Login error: " + (detail ?? string.Empty));
         }
 

@@ -505,6 +505,22 @@ syncHeroMirror = function()
     end
 end
 
+-- The character update contains absolute experience even if no level changed.
+function M.readExperienceUpdate(message)
+    local changed = false
+    local count = message:ReadByte()
+    for _ = 1, count do
+        local id = message:ReadWord()
+        local experience = message:ReadUInt()
+        local hero = FormationModel:GetPetById(id)
+        if hero and hero.experience ~= experience then
+            hero.experience = experience
+            changed = true
+        end
+    end
+    if changed then syncHeroMirror() end
+end
+
 syncRenderMirror = function()
     syncHeroMirror()
     Bridge:BeginFormationUpdate(FormationModel.useId, FormationModel:GetFormationCount())

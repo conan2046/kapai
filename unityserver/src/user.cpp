@@ -3803,7 +3803,7 @@ int CUser::CanSellPackage(uint8 pos,uint8 num)
 	return pItem->jiage*num;
 }
 
-bool CUser::DelPackage(uint8 pos,uint16 num)
+bool CUser::DelPackage(uint16 pos,uint16 num)
 {
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
 	return NoLockDelPackage(pos,num);
@@ -4231,12 +4231,11 @@ bool CUser::NoLockAddPackage(SItemInstance &item,const char *mailMsg)
 	// 背包满发邮件
 	SMailData mdata;
 	mdata.AddAward(item.tmplId, 0, addNum);
-	if(m_unityAlchemyDb != nullptr || m_unityEventTransactionDb != nullptr)
-		return CUnityAlchemyService::OverflowMail(this,item.tmplId,addNum,mailMsg);
-	if(mailMsg == NULL)
-		SendSystemMail(m_roleId,LANGUAGE_TRANSFORM_1998,&mdata);
-	else
-		SendSystemMail(m_roleId,mailMsg,&mdata);
+	const char* reason = mailMsg ? mailMsg : LANGUAGE_TRANSFORM_1998;
+	bool sent = (m_unityAlchemyDb != nullptr || m_unityEventTransactionDb != nullptr)
+		? CUnityAlchemyService::OverflowMail(this,item.tmplId,addNum,reason)
+		: SendSystemMail(m_roleId,reason,&mdata);
+	if (!sent) return false;
 	SendSysInfo(this,MakeStringColor(LANGUAGE_TRANSFORM_1999,TIPS_FAILURE_COLOR).c_str());
 	return true;
 }
@@ -4318,7 +4317,7 @@ void CUser::SendYaBiaoMissionState(uint8 type,uint8 quality)
 	UpdateUserInfo(this,ESRT_HuSong);
 }
 
-bool CUser::NoLockDelPackage(uint8 pos,uint16 num)
+bool CUser::NoLockDelPackage(uint16 pos,uint16 num)
 {
 	if(pos < MAX_PACKAGE_NUM2)
 	{
@@ -5640,7 +5639,7 @@ const char *pLiHuaMsg[] =
 	LANGUAGE_TRANSFORM_2074,
 };
 
-CCallScript *CUser::NoLockUseItem(uint8 pos,int *pAddHp,int *pAddMp,uint8 val,uint8 val1,uint8 num)
+CCallScript *CUser::NoLockUseItem(uint16 pos,int *pAddHp,int *pAddMp,uint8 val,uint8 val1,uint8 num)
 {
 	if(pos >= MAX_PACKAGE_NUM)
 		return NULL;
@@ -5786,7 +5785,7 @@ CCallScript *CUser::NoLockUseItem(uint8 pos,int *pAddHp,int *pAddMp,uint8 val,ui
 	return NULL;
 }
 
-void CUser::UpdatePackage(uint8 pos)
+void CUser::UpdatePackage(uint16 pos)
 {
 	if(pos >= MAX_PACKAGE_NUM2)
 		return;
@@ -5821,7 +5820,7 @@ void CUser::ClearAskForJoinTeam()
 	sock.SendMsg(m_sock,msg);
 }
 
-void CUser::UseItem(uint8 pos,int *pAddHp,int *pAddMp,uint8 val,uint8 val1,uint8 num)
+void CUser::UseItem(uint16 pos,int *pAddHp,int *pAddMp,uint8 val,uint8 val1,uint8 num)
 {
 	/*if(m_fightId != 0)
 		return;*/
@@ -5837,13 +5836,13 @@ void CUser::UseItem(uint8 pos,int *pAddHp,int *pAddMp,uint8 val,uint8 val1,uint8
 	}
 }
 
-void CUser::UseItem(uint8 pos, uint8 num, uint8 tar)
+void CUser::UseItem(uint16 pos, uint8 num, uint8 tar)
 {
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
 	NoLockUseItem(pos, num, tar);
 }
 
-void CUser::NoLockUseItem(uint8 pos, uint8 num, uint8 tar)
+void CUser::NoLockUseItem(uint16 pos, uint8 num, uint8 tar)
 {
 	if (pos >= MAX_PACKAGE_NUM || tar == 0)
 		return;
@@ -7339,7 +7338,7 @@ void CUser::AddBangpaiMission()
 
 int CUser::EmptyPackage()
 {
-	uint8 num = 0;
+	int num = 0;
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
 	for(uint16 i = 0; i < MAX_PACKAGE_NUM; i++)
 	{
@@ -7356,7 +7355,7 @@ bool CUser::CanSavePackage(SItemInstance **pItem,uint8 num)
 	if(num == 0)
 		return true;
 
-	uint8 emptyNum = 0;
+	uint16 emptyNum = 0;
 	for(uint16 i = 0; i < MAX_PACKAGE_NUM; i++)
 	{
 		if(m_package[i].tmplId == 0)
@@ -8798,6 +8797,7 @@ void CUser::SaveLoginLog(CDatabaseSql *pDb)
 		return;
 	
 	char sql[1024];
+#ifndef PROJECTX_EMBEDDED
 	char tab[64];
 	sockaddr_in addr;
 	socklen_t len = sizeof(addr);
@@ -8809,6 +8809,7 @@ void CUser::SaveLoginLog(CDatabaseSql *pDb)
 	snprintf(sql,sizeof(sql),"INSERT INTO %s (role_id,level,login_time,ip,net_info,mac,IMEI,IDFA,ad) VALUES (%u,%d,from_unixtime(%lu),'%s','%s','%s','%s','%s',%u)",
 		tab,m_roleId,m_level,m_loginTime,ip,m_netInfo.c_str(),m_mac.c_str(),m_IMEI.c_str(),m_IDFA.c_str(),m_ad);
 	pDb->Query(sql);
+#endif
 }
 
 void CUser::GetPetDrawRatio(double &chengRatio,double &zi3Ratio,double &zi2Ratio)
@@ -11815,9 +11816,9 @@ bool CUser::HaveItem_PackageBank(int id)
 	return false;
 }
 
-uint8 CUser::HaveEmptyPack()
+uint16 CUser::HaveEmptyPack()
 {
-	uint8 num = 0;
+	uint16 num = 0;
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
 	for(int i = 0; i < MAX_PACKAGE_NUM; i++)
 	{
@@ -13936,7 +13937,7 @@ int CUser::NoLockGetItemNum(int id, int level)
 	else
 	{
 		int num = 0;
-		for(uint8 pos = 0; pos < MAX_PACKAGE_NUM; pos++)
+		for(uint16 pos = 0; pos < MAX_PACKAGE_NUM; pos++)
 		{
 			if(m_package[pos].tmplId == id)
 			{
@@ -14012,7 +14013,7 @@ bool CUser::DelPackageByIdLevel(int id, int level, int num)
 	if(num < 0)
 		num = 0xffff;
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
-	for(uint8 pos = 0; pos < MAX_PACKAGE_NUM2; pos++)
+	for(uint16 pos = 0; pos < MAX_PACKAGE_NUM2; pos++)
 	{
 		if(m_package[pos].tmplId == id)
 		{
@@ -14050,7 +14051,7 @@ int CUser::GetWeiJianDingShuiJingNum()
 {
 	int num = 0;
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
-	for(uint8 pos = 0; pos < MAX_PACKAGE_NUM; pos++)
+	for(uint16 pos = 0; pos < MAX_PACKAGE_NUM; pos++)
 	{
 		if(m_package[pos].tmplId == 615)
 		{
@@ -14069,7 +14070,7 @@ bool CUser::DelWeiJianDingShuiJing(int num)
 	if(num < 0)
 		num = 0xffff;
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
-	for(uint8 pos = 0; pos < MAX_PACKAGE_NUM2; pos++)
+	for(uint16 pos = 0; pos < MAX_PACKAGE_NUM2; pos++)
 	{
 		if(m_package[pos].tmplId == 615)
 		{
@@ -20429,7 +20430,7 @@ void CUser::SendUpdateTransFormInfo()
 	msg<<GetTransFormMonsterID( GetCurTransFormID())<<tranState;
 	SingletonSocket::instance().SendMsg(GetSock(),msg);
 }
-void CUser::UseTransFormCard(int item_id,uint8 pos,int num)
+void CUser::UseTransFormCard(int item_id,uint16 pos,int num)
 {
 	if( item_id == 0 || num ==0 )
 		return;
@@ -22162,7 +22163,7 @@ bool CUser::HeroLevelUp(CNetMessage &msg)
 		pPet->exp += addexp;
 		//pPet->AddCost(SPet::PCT_Level, HDAT_EXP, addexp);
 		uint32 levelUpExp = petMgr.GetLevelUpExp(pPet->level);
-		while(pPet->exp >= levelUpExp && levelUpExp > 0)
+		while(pPet->exp >= levelUpExp && levelUpExp > 0 && pPet->level < m_level)
 		{
 			pPet->exp -= levelUpExp;
 			pPet->level++;
@@ -22255,7 +22256,8 @@ bool CUser::HeroAutoLevelUp(CNetMessage &msg)
 			needExp += petMgr.GetLevelUpExp(i);
 		}
 		needExp -= pPet->exp;
-		for (U16tU32MapIt it = itemExp.begin(); it != itemExp.end(); ++it)
+		// Stored battle experience can cover the target without consuming pills.
+		for (U16tU32MapIt it = itemExp.begin(); needExp > 0 && it != itemExp.end(); ++it)
 		{
 			uint16 cid = it->first;
 			uint32 addExp = it->second;
@@ -22366,6 +22368,7 @@ bool CUser::HeroBreak(CNetMessage &msg)
 		}
 		pPet->breakLevel++;
 		pPet->Init(this, true);
+		updatePower = pPet->chuzhanFlag == 1;
 		if (tx && (!tx->Queue("hero_break_state", EMQCT_20, 1, 0) || !tx->Commit("hero_break", HeroBreakSuccess, 1, petId))) { msg << PRO_ERROR << "神将突破保存失败，请重试"; return true; }
 		NoLockUpdatePet(petId);
  		msg<<PRO_SUCCESS;
@@ -22684,8 +22687,18 @@ bool CUser::HeroChongSheng(CNetMessage &msg)
 {
 	uint16 petId;
 	msg >> petId;
-	if (GetTongBao(1) < 50)
-		return true;
+	if (GetTongBao(1) < 50) { msg << PRO_ERROR << "绑定元宝不足"; return true; }
+	CGetDbConnect probe;
+	CDatabaseSql* db = probe.GetDbConnect();
+	if (!db) { msg << PRO_ERROR << "神将数据读取失败"; return true; }
+	std::unique_ptr<CUnityCurrencyEventTransaction> tx;
+	if (db->IsSqlite()) {
+		tx.reset(new CUnityCurrencyEventTransaction(this));
+		if (!tx->Ready() || !tx->IncludeInventory() || !tx->IncludeBattle()) {
+			msg << PRO_ERROR << "神将数据同步失败";
+			return true;
+		}
+	}
 	SPet* pPet = NULL;
 	MultiCost allCost;
 	{
@@ -22702,11 +22715,29 @@ bool CUser::HeroChongSheng(CNetMessage &msg)
 		pPet->xiuLianLevel = 0;
 		pPet->curXiuLianCnts.clear();
 		pPet->exp = 0;
+		pPet->Init(this);
 	}
-	AddTongBao(-50, 1);
+	if (tx) {
+		MultiAward refunds;
+		for (const auto& cost : allCost) {
+			if (cost.costValue <= 0) continue;
+			SAwardData reward;
+			reward.type = cost.costType;
+			reward.typeId = cost.typeId;
+			reward.num = cost.costValue;
+			refunds.push_back(reward);
+		}
+		if (!AddTongBao(-50, 1) || !tx->ApplyAwards(refunds, "重生返还：背包已满")
+		    || !tx->Commit("hero_rebirth", 0, 0, 0)) {
+			msg << PRO_ERROR << "神将重生保存失败，请检查背包后重试";
+			return true;
+		}
+	} else {
+		AddTongBao(-50, 1);
+		AddMultiCost(allCost);
+	}
 	ItemCurrencyLog(GetRoleId(), MUT_HChongSheng, 1, HDAT_BANG_YB, 50,
 		GetMaterial(HDAT_BANG_YB), MUT_HChongSheng);
-	AddMultiCost(allCost);
 	msg << PRO_SUCCESS;
 	MakeMultiCostMsg(allCost, msg);
 	UpdatePet(petId);

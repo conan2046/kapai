@@ -146,6 +146,22 @@ namespace ProjectX.Data
 
         public bool TryGet(int slot, out BagItemRecord item) => bySlot.TryGetValue(slot, out item);
         public int GetQuantity(int slot) => bySlot.TryGetValue(slot, out BagItemRecord item) ? item.Quantity : 0;
+
+        // A single visible stack may represent multiple physical slots. Resolve
+        // the same group as DisplayStacks, retaining the selected slot for split stacks.
+        public IReadOnlyList<BagItemRecord> GetUseStacks(BagItemRecord selected)
+        {
+            if (!TryGet(selected.Slot, out var current)
+                || current.ItemId != selected.ItemId) return Array.Empty<BagItemRecord>();
+            if (current.Quantity == selected.Quantity) return new[] { current };
+
+            var stacks = bySlot.Values.Where(item => item.ItemId == selected.ItemId)
+                .OrderBy(item => item.Slot).ToArray();
+            if (stacks[0].Slot != selected.Slot || selected.Quantity > current.MaxStack
+                || stacks.Sum(item => item.Quantity) != selected.Quantity)
+                return Array.Empty<BagItemRecord>();
+            return stacks;
+        }
         public int GetTotalQuantityByItemId(int itemId) => bySlot.Values
             .Where(item => item.ItemId == itemId && item.Quantity > 0)
             .Sum(item => item.Quantity);

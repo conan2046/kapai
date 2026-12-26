@@ -33,8 +33,20 @@ namespace ProjectX.Core
                 services.Bag.GetTotalQuantityByItemId,
                 (item, quantity, target) =>
                 {
+                    var stacks = services.Bag.GetUseStacks(item);
+                    if (quantity <= 0 || stacks.Count == 0 || quantity > item.Quantity)
+                    {
+                        ShowToast("物品数量已变化，请重新选择", 2f);
+                        return;
+                    }
                     BeginBagUseRewardCapture(item);
-                    InvokeLuaOrFail(onBagUseClicked, "Bag.OnUseClicked", item.Slot, quantity, target);
+                    foreach (var stack in stacks)
+                    {
+                        int amount = Math.Min(quantity, stack.Quantity);
+                        InvokeLuaOrFail(onBagUseClicked, "Bag.OnUseClicked", stack.Slot, amount, target);
+                        quantity -= amount;
+                        if (quantity == 0) break;
+                    }
                 },
                 CloseBagForItemJump,
                 HandleBagSourceRoute,

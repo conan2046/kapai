@@ -568,6 +568,15 @@ namespace ProjectX.UI
                 int captured = digit;
                 number.BindClick($"Layer/Panel/Bg/BtnList/Btn{digit}", () => AppendDigit(captured), true);
             }
+            // The existing full-screen panel must consume clicks outside the keypad.
+            var panel = number.FindNode("Layer/Panel");
+            Image blocker = panel.GetComponent<Image>();
+            if (blocker == null)
+            {
+                blocker = panel.AddComponent<Image>();
+                blocker.color = new Color(0f, 0f, 0f, 0.4f);
+            }
+            blocker.raycastTarget = true;
             number.BindClick("Layer/Panel/Bg/BtnList/Btn10", DeleteDigit, true);
             number.BindClick("Layer/Panel/Bg/BtnList/Btn12", ConfirmNumber, true);
             number.BindClick("Layer/Panel/Bg/Close", () => number.SetVisible(false), true);

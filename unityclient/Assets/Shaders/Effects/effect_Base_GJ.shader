@@ -140,7 +140,7 @@ Shader "effect/effect_Base_GJ " {
 
             float4 frag(VertexOutput i , fixed facing : VFACE) : COLOR {	
 				//DoubleFace
-				float3 FaceColor = (1,1,1) ;
+				float3 FaceColor = float3(1.0, 1.0, 1.0);
 				#if IsDoubleFace
 				float DoubleFace = (facing >= 0 ?  1 : 0);
 					 FaceColor = (DoubleFace * _FaceOurColor + (1 - DoubleFace) *_FaceInColor ).rgb;
@@ -168,7 +168,7 @@ Shader "effect/effect_Base_GJ " {
 				# endif
                 float4 _BaseMap_var = tex2D(_BaseMap,  TRANSFORM_TEX(_BaseUV, _BaseMap));
 				//Disslove
-				float2 _DissolveUV =(_TurbulenceTex_var.r*i.uv1.b ) + (i.uv0+(_DissolvePannerX * _Time.g ,_DissolvePannerY * _Time.g));
+				float2 _DissolveUV = i.uv0 + float2(_DissolvePannerX, _DissolvePannerY) * _Time.g + _TurbulenceTex_var.r * i.uv1.b;
 				float4 _DissolveTex_var = tex2D(_DissolveTex, TRANSFORM_TEX(_DissolveUV, _DissolveTex));
 				float _DissolveOut = pow (( saturate (_DissolveTex_var.r*_DissolveTex_var.a  - saturate(i.uv1.a)*2 -  _AnDissolve ) ), _DisSoftness ) ;
 	                                                

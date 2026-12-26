@@ -200,6 +200,9 @@ namespace ProjectX.UI
                     action?.Invoke();
                 });
             Render();
+            // A reward is modal. Keep taps outside the card off the underlying
+            // claim, shop and navigation controls until the player closes it.
+            view.FindNode("Mask")?.SetActive(true);
             view.ShowPopup();
         }
 

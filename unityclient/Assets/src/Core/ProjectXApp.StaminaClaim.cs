@@ -45,14 +45,19 @@ namespace ProjectX.Core
             services.StaminaClaim.ApplyClaimFailure(index, error);
             ShowToast(error, 3f);
         }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         private bool staminaClaimPaidCancelObserved;
+#endif
         private void ShowStaminaClaimPaidConfirmation(byte index)
         {
             EnsureErrorPresenter();
+            System.Action onCancel = null;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             staminaClaimPaidCancelObserved = false;
+            onCancel = () => staminaClaimPaidCancelObserved = true;
+#endif
             errorPresenter.ShowConfirmation("补领体力", "是否花费20元宝补领体力？",
-                () => RequestStaminaClaim(index, true), "确定", "取消", false,
-                () => staminaClaimPaidCancelObserved = true);
+                () => RequestStaminaClaim(index, true), onCancel: onCancel);
         }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public void CompleteStaminaClaimValidation()

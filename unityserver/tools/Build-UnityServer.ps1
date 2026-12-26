@@ -10,6 +10,8 @@ param(
     [string]$VcpkgRoot = "",
     [string]$BuildDir = "",
     [ValidateRange(1,64)][int]$ParallelJobs = 1,
+    [switch]$Embedded,
+    [switch]$CheckSlots,
     [switch]$SkipAppLocal,
     [switch]$BuildDatabaseSmoke
 )
@@ -17,7 +19,8 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 if (-not $BuildDir) {
-    $BuildDir = Join-Path $Root ".local\unityserver-build\server-win"
+    $BuildDir = if ($Embedded) { Join-Path $Root ".local\gameplay-build" }
+        else { Join-Path $Root ".local\unityserver-build\server-win" }
 }
 elseif (-not [System.IO.Path]::IsPathRooted($BuildDir)) {
     $BuildDir = Join-Path $Root $BuildDir
@@ -87,7 +90,7 @@ if ($VcpkgRoot) {
     }
 }
 
-if (-not $MySqlIncludeDir) {
+if (-not $Embedded -and -not $MySqlIncludeDir) {
     foreach ($version in "8.4", "8.0") {
         $candidate = "C:\Program Files\MySQL\MySQL Server $version\include"
         if (Test-Path (Join-Path $candidate "mysql.h")) {
@@ -97,7 +100,7 @@ if (-not $MySqlIncludeDir) {
     }
 }
 
-if (-not $MySqlLibrary) {
+if (-not $Embedded -and -not $MySqlLibrary) {
     foreach ($version in "8.4", "8.0") {
         $candidate = "C:\Program Files\MySQL\MySQL Server $version\lib\libmysql.lib"
         if (Test-Path $candidate) {
@@ -107,7 +110,7 @@ if (-not $MySqlLibrary) {
     }
 }
 
-if (-not $MySqlIncludeDir -or -not $MySqlLibrary) {
+if (-not $Embedded -and (-not $MySqlIncludeDir -or -not $MySqlLibrary)) {
     throw "MySQL headers/library not found. Run Install-LocalDeps.ps1 -IncludeMySql or pass -MySqlIncludeDir/-MySqlLibrary."
 }
 if (-not $LuaIncludeDir -or -not $LuaLibrary) {
@@ -128,10 +131,10 @@ if (Test-Path -LiteralPath $CachePath) {
         throw "Build cache uses another source tree; choose a fresh Unity build directory: $BuildDir"
     }
 }
-$configure = @("-S", $UnitySource, "-B", $BuildDir)
+$configure = @("-S", $UnitySource, "-B", $BuildDir, "-DPROJECTX_EMBEDDED:BOOL=$($Embedded.IsPresent)")
 if ($BoostRoot) { $configure += "-DBOOST_ROOT=$BoostRoot" }
-if ($MySqlIncludeDir) { $configure += "-DMYSQL_INCLUDE_DIR=$MySqlIncludeDir" }
-if ($MySqlLibrary) { $configure += "-DMYSQL_LIBRARY=$MySqlLibrary" }
+if (-not $Embedded -and $MySqlIncludeDir) { $configure += "-DMYSQL_INCLUDE_DIR=$MySqlIncludeDir" }
+if (-not $Embedded -and $MySqlLibrary) { $configure += "-DMYSQL_LIBRARY=$MySqlLibrary" }
 if ($SqliteIncludeDir) { $configure += "-DSQLITE3_INCLUDE_DIR=$SqliteIncludeDir" }
 if ($SqliteLibrary) { $configure += "-DSQLITE3_LIBRARY=$SqliteLibrary" }
 if ($LuaIncludeDir) { $configure += "-DLUA_INCLUDE_DIR=$LuaIncludeDir" }
@@ -169,14 +172,18 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # All targets deploy vcpkg DLLs into one output directory. Concurrent post-build
 # copies can fail with Win32 sharing violation 32, so serialize by default.
-& $Cmake --build $BuildDir --config $Configuration --parallel $ParallelJobs
+if ($CheckSlots -and (-not $Embedded -or $SkipAppLocal)) { throw "Slot checks require the embedded runtime and its dependencies." }
+$targets = if ($CheckSlots) { @("--target", "offline_slot_lifecycle") }
+    elseif ($Embedded) { @("--target", "kapai") } else { @() }
+& $Cmake --build $BuildDir --config $Configuration --parallel $ParallelJobs @targets
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (-not $SkipAppLocal) {
     $OutputDir = Join-Path $BuildDir $Configuration
-    $ExePath = Join-Path $OutputDir "kapai.exe"
+    $artifact = if ($Embedded) { "ProjectXGameplay.dll" } else { "kapai.exe" }
+    $ExePath = Join-Path $OutputDir $artifact
     if (-not (Test-Path $ExePath)) {
-        throw "Build succeeded but kapai.exe was not found: $ExePath"
+        throw "Build succeeded but the requested artifact was not found: $ExePath"
     }
 
     # CMake's vcpkg app-local step is not emitted for this legacy target on all
@@ -203,6 +210,12 @@ if (-not $SkipAppLocal) {
         }
     }
 
+    if ($CheckSlots) {
+        $CTest = Join-Path (Split-Path -Parent (Get-Command $Cmake).Source) "ctest.exe"
+        & $CTest --test-dir $BuildDir -C $Configuration -R "^offline_slot_lifecycle$" --no-tests=error --timeout 120 --output-on-failure
+        exit $LASTEXITCODE
+    }
+    if ($Embedded) { exit 0 }
     $ConfigDir = Join-Path $Root "unityserver\runtime"
     foreach ($DllName in "libmysql.dll", "libssl-3-x64.dll", "libcrypto-3-x64.dll") {
         $DllPath = Join-Path $ConfigDir $DllName

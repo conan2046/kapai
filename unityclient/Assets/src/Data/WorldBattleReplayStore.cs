@@ -80,15 +80,6 @@ namespace ProjectX.Data
         public bool ProtectorDead => (ProtectorState & 0x01) != 0;
     }
 
-    public sealed class ExpeditionTactic
-    {
-        public byte Position;
-        public string Name;
-        public ushort Cost, Cooldown;
-        public byte Gauge;
-        public bool Ready;
-    }
-
     public sealed class WorldBattleReplayStore
     {
         private readonly List<WorldBattleUnitRecord> units = new List<WorldBattleUnitRecord>();
@@ -112,57 +103,6 @@ namespace ProjectX.Data
         public IReadOnlyList<WorldBattleActionRecord> Actions => actions;
         public int StatisticsCount => units.Count(value => value.HasStatistics);
         public bool HasAuthoritativeReplay { get; private set; }
-
-        public byte[] ActionGauges { get; private set; } = Array.Empty<byte>();
-        public bool Live { get; private set; }
-        public bool Finished { get; private set; }
-        public uint Sequence { get; private set; }
-        public int Rage { get; private set; }
-        public int RageLimit { get; private set; }
-        public readonly List<ExpeditionTactic> Tactics = new List<ExpeditionTactic>();
-
-        public bool AppendExpeditionFrame(IProtocolMessageReader message)
-        {
-            message.ReadByte();
-            uint id = message.ReadUInt(), sequence = message.ReadUInt();
-            if (sequence == 0 && Live && FightId == id) return false;
-            if (sequence != 0 && (!Live || FightId != id || sequence <= Sequence)) return false;
-            if (sequence != 0 && sequence != Sequence + 1) throw new InvalidDataException("出征行动序号不连续");
-            if (sequence == 0) Clear(false);
-            Live = true;
-            Sequence = sequence;
-            Finished = message.ReadByte() != 0;
-            ushort turn = message.ReadUShort();
-            Rage = message.ReadUShort();
-            RageLimit = message.ReadUShort();
-            Tactics.Clear();
-            int slots = message.ReadByte();
-            for (int i = 0; i < slots; i++)
-            {
-                var tactic = new ExpeditionTactic {
-                    Position = message.ReadByte(), Name = message.ReadString(), Cost = message.ReadUShort(),
-                    Cooldown = message.ReadUShort(), Ready = message.ReadByte() != 0, Gauge = message.ReadByte()
-                };
-                if (!string.IsNullOrEmpty(tactic.Name)) Tactics.Add(tactic);
-            }
-            int positions = message.ReadByte();
-            if (ActionGauges.Length != positions) ActionGauges = new byte[positions];
-            for (int i = 0; i < positions; i++) ActionGauges[i] = message.ReadByte();
-            int packets = message.ReadUShort();
-            for (int i = 0; i < packets; i++)
-            {
-                var packet = message.ReadNestedPacket();
-                if (packet.Command == 21 && sequence == 0) ReadEnter(packet.OpenBody());
-                else if (packet.Command == 22) { parsedRound = turn; ReadAction(packet.OpenBody()); }
-                else if (packet.Command == 23 && Finished) ReadResult(packet.OpenBody());
-                else throw new InvalidDataException("未知出征战斗帧");
-            }
-            if (FightId != id || FightType != 16 || units.Count == 0 || message.Remaining != 0)
-                throw new InvalidDataException("出征战斗数据不完整");
-            HasAuthoritativeReplay = Finished;
-            Changed?.Invoke();
-            return true;
-        }
 
         public void Load(IProtocolMessageReader message, byte expectedOperation = 5)
         {
@@ -191,9 +131,6 @@ namespace ProjectX.Data
 
         private void Clear(bool notify)
         {
-            Live = Finished = false;
-            Sequence = 0;
-            Tactics.Clear();
             FightId = 0;
             FightType = 0;
             CanSkip = false;

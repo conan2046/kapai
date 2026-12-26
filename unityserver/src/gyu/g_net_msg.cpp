@@ -401,6 +401,7 @@ bool CNetMessage::RecvComplete()
 	return bodyLen > 0 && m_msgData.size() >= totalLen;
 }
 
+#ifndef PROJECTX_EMBEDDED
 int CNetMessage::RecvMsg(int sockId)
 {
 	char buf[4096];
@@ -435,6 +436,7 @@ int CNetMessage::SendMsg(int sockId)
 	return ret;
 }
 
+#endif
 bool CNetMessage::SendComplete()
 {
 	return m_sendBegin >= m_msgData.size();

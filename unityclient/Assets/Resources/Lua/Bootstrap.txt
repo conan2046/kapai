@@ -1,3 +1,7 @@
+-- Only packaged Lua modules are needed. Disable the native module fallback before loading gameplay.
+package.cpath = ""
+package.loadlib = nil
+
 local Protocol = require("Protocol")
 local LoginController = require("Login.LoginController")
 local BagController = require("Bag.BagController")
@@ -47,7 +51,7 @@ PetEquipRouter:register("XunBao", { 28, 29, 30, 31, 36 }, XunBaoController.onOpe
 PetEquipRouter:register("HeroBuild", { 43, 44 }, HeroBuildController.onOperation)
 
 function Begin() LoginController.begin() end
-function OnConnected() LoginController.onConnected() end
+function OnConnected(roleId) LoginController.openSlot(roleId) end
 function OnDisconnected(reason)
     BagController.onDisconnected()
     HeroController.reset()

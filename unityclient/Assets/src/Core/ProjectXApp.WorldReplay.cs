@@ -29,6 +29,7 @@ namespace ProjectX.Core
         {
             public bool PendingResult;
             public int PendingStars;
+            public int ActionIndex;
             public bool SuppressSettlementForSkippedPlayback;
         }
 
@@ -144,22 +145,27 @@ namespace ProjectX.Core
                 worldBattleStatisticsView?.SetVisible(false);
                 GetBattlePlaybackRuntime(context).PendingResult = false;
                 worldBattleInFlight = false;
-                if (worldChainNextStageId == 0
-                    && (worldChainAuto || worldChainAutoNext))
+                if (worldChainNextStageId == 0 && (worldChainAuto || worldChainAutoNext) && !StoryBlocksAutoNext)
                     ContinueBattleOutcomeControl();
+                else
+                {
+                    // The gameplay transaction has already awarded this fight. Defer only its UI.
+                    worldBattleRuntime.PendingStars = stars;
+                    worldResultWaitingInCity = true;
+                }
                 SetStatus("World battle completed in background because the current chapter view is not active.");
                 return;
             }
             worldOutcomePresenter.SetReplayStore(GetBattleReplayStore(context));
             if (!fengShenStory)
             {
-                // 本章已结束（Lua 侧 chainNextNodeId == 0 才走这条）：收起连战布点层
-                // kapaiguaiwuLayer，回大底图 DadituuiLayer。胜败都走这里 —— 失败时
-                // 服务端下发的是本章第一关（≠0），会继续连战，不会到这一步。
+                // 首领胜利和未开自动挑战的战败都需要收起布点层。胜负由战报决定。
+                if (worldResultRewards != null && !ReferenceEquals(services.Rewards.Items, worldResultRewards))
+                    services.Rewards.Replace("关卡结算", worldResultRewards);
                 worldPresenter?.ReleaseStageWalkHold();
                 worldPresenter?.EndChainStage();
             }
-            worldOutcomePresenter.ShowBattle(stars, false);
+            worldOutcomePresenter.ShowBattle(stars, showStars: false, allowReplay: fengShenStory);
             SetStatus($"{(fengShenStory ? "FengShenStory" : "World")} battle result active: stars={stars}, rewards={services.Rewards.Count}.");
             // 龙崖 Boss 胜利：任一自动流程开启时，结算面板展示 2 秒后自动执行“继续”。
             // 普通关和失败不走这里；两个自动开关都关闭时必须等待玩家点击。
@@ -179,57 +185,15 @@ namespace ProjectX.Core
                 worldBattleInFlight = false;
         }
 
-        private bool expeditionAutomatic = true, expeditionWaiting;
-        private float expeditionSentAt;
-
-        private void ReceiveExpeditionFrame(LegacyTcpMessage message)
-        {
-            var fight = services.WorldBattleReplay;
-            if (!fight.AppendExpeditionFrame(message)) return;
-            expeditionWaiting = false;
-            if (fight.Sequence == 0)
-            {
-                battlePlaybackContext = BattlePlaybackContext.World;
-                BeginWorldBattlePlayback();
-            }
-            RefreshExpeditionControls();
-        }
-
-        private void RefreshExpeditionControls()
-        {
-            worldBattleWorldPresenter?.RefreshExpeditionControls(expeditionAutomatic, expeditionWaiting,
-                SendExpeditionStep, ToggleExpeditionTactics);
-        }
-
-        private void ToggleExpeditionTactics()
-        {
-            expeditionAutomatic = !expeditionAutomatic;
-            RefreshExpeditionControls();
-        }
-
-        private void SendExpeditionStep(byte slot)
-        {
-            var fight = services.WorldBattleReplay;
-            if (expeditionWaiting || !fight.Live || fight.Finished) return;
-            var request = LegacyTcpMessage.New();
-            request.WriteWord(320);
-            request.WriteByte(30);
-            request.WriteUInt(fight.FightId);
-            request.WriteUInt(fight.Sequence);
-            request.WriteByte(slot);
-            request.WriteByte((byte)(expeditionAutomatic ? 1 : 0));
-            expeditionWaiting = true;
-            expeditionSentAt = Time.realtimeSinceStartup;
-            try { services.Network.Send(request); }
-            catch (Exception e) { StopExpedition(e.Message); return; }
-            RefreshExpeditionControls();
-        }
-
         public void StopExpedition(string reason)
         {
             if (worldBattlePlaybackCoroutine != null) StopCoroutine(worldBattlePlaybackCoroutine);
             worldBattlePlaybackCoroutine = null;
-            worldBattleInFlight = expeditionWaiting = false;
+            worldBattleInFlight = false;
+            worldBattleForegroundRequested = false;
+            worldBattleRuntime.PendingResult = false;
+            worldResultWaitingInCity = false;
+            worldResultRewards = null;
             worldBattleWorldPresenter?.Hide();
             services.WorldBattleReplay.Clear();
             CancelWorldChain();
@@ -295,6 +259,9 @@ namespace ProjectX.Core
 
             worldBattleRuntime.PendingResult = false;
             worldBattleRuntime.PendingStars = 0;
+            worldResultWaitingInCity = false;
+            worldResultRewards = null;
+            pendingAutoNextChapter = 0;
             worldBattleRuntime.SuppressSettlementForSkippedPlayback = false;
             fengShenBattleRuntime.PendingResult = false;
             fengShenBattleRuntime.PendingStars = 0;
@@ -302,7 +269,6 @@ namespace ProjectX.Core
             monopolyBattleRuntime.PendingResult = false;
             monopolyBattleRuntime.PendingStars = 0;
             monopolyBattleRuntime.SuppressSettlementForSkippedPlayback = false;
-            expeditionWaiting = false;
             services.WorldBattleReplay.Clear();
             services.FengShenBattleReplay.Clear();
             services.MonopolyBattleReplay.Clear();
@@ -336,8 +302,6 @@ namespace ProjectX.Core
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             bool captureFengShenStory = services.Options.BattleFengShenStoryValidation
                 && battlePlaybackContext == BattlePlaybackContext.FengShenStory;
-#else
-            const bool captureFengShenStory = false;
 #endif
             bool backgroundAtStart = battlePlaybackContext == BattlePlaybackContext.World
                 && !CanShowWorldBattleUi();
@@ -355,8 +319,6 @@ namespace ProjectX.Core
                 if (replay.Units.Count > 0)
                     MarkValidationControl("WORLD-29-BATTLE-UNIT-IDENTITY");
             }
-#endif
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (captureFengShenStory)
             {
                 yield return new WaitForEndOfFrame();
@@ -383,20 +345,21 @@ namespace ProjectX.Core
                 yield return new WaitForEndOfFrame();
                 ScreenCapture.CaptureScreenshot(BuildUiMigrationPath("world-battle-entry.png"));
             }
-#endif
             if (captureFengShenStory)
             {
                 yield return new WaitForEndOfFrame();
                 ScreenCapture.CaptureScreenshot(BuildUiMigrationPath("BFS-BATTLE-STAND.png"));
             }
+#endif
             // Small local-test fights may contain only one to three authoritative
             // action groups.  Playing every group at the old fixed 0.78 seconds
             // made the complete battle disappear behind the packet/scene refresh
             // and look like a direct jump to settlement.  Preserve every /22
             // action while guaranteeing a readable action phase at normal speed;
             // the explicit x3 control still accelerates it.
-            float normalActionDuration = replay.Live ? .8f : Mathf.Max(1.35f, 4.2f / Mathf.Max(1, replay.Actions.Count));
-            int actionIndex = 0;
+            float normalActionDuration = Mathf.Max(1.35f, 4.2f / Mathf.Max(1, replay.Actions.Count));
+            runtime.ActionIndex = 0;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             bool shakeFrameCaptured = false;
             bool normalAttackFrameCaptured = false;
             bool skillFrameCaptured = false;
@@ -410,23 +373,11 @@ namespace ProjectX.Core
             bool fengDamageFrameCaptured = false;
             bool fengStatusFrameCaptured = false;
             bool fengDeathFrameCaptured = false;
+#endif
             bool preservePassiveDamage = false;
-            while (actionIndex < replay.Actions.Count || (replay.Live && !replay.Finished))
+            foreach (WorldBattleActionRecord action in replay.Actions)
             {
-                if (replay.Live && (actionIndex >= replay.Actions.Count || worldBattlePlaybackPresenter.SkipRequested))
-                {
-                    if (worldBattlePlaybackPresenter.SkipRequested) actionIndex = replay.Actions.Count;
-                    if (replay.Finished) break;
-                    if (expeditionWaiting && Time.realtimeSinceStartup - expeditionSentAt > 15f)
-                    {
-                        StopExpedition("出征连接超时，请重新出征");
-                        yield break;
-                    }
-                    SendExpeditionStep(0);
-                    yield return null;
-                    continue;
-                }
-                WorldBattleActionRecord action = replay.Actions[actionIndex++];
+                int actionIndex = ++runtime.ActionIndex;
                 if (worldBattlePlaybackPresenter.SkipRequested)
                 {
                     ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayInterruptedBeforeAction index={actionIndex} skip=true");
@@ -492,18 +443,21 @@ namespace ProjectX.Core
                 float configuredDuration = worldBattlePlaybackPresenter.RecommendedActionDurationSeconds;
                 float actionDuration = Mathf.Max(normalActionDuration, configuredDuration)
                     / Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
                 bool canonicalLightningSkill = action.SkillId == 191;
                 bool skillAction = action.SkillId > 0 || action.FirstActionType == 2 || action.FirstActionType == 3;
                 float actionCaptureProgress = canonicalLightningSkill
                     ? worldBattlePlaybackPresenter.RecommendedSkillCaptureProgress
                     : Mathf.Clamp(worldBattlePlaybackPresenter.ImpactProgress + .02f, .45f, .96f);
-                float elapsed = 0f;
                 bool actionFrameCaptured = false;
+#endif
+                float elapsed = 0f;
                 while (elapsed < actionDuration && !worldBattlePlaybackPresenter.SkipRequested)
                 {
                     elapsed += Time.unscaledDeltaTime;
                     float progress = elapsed / actionDuration;
                     worldBattlePlaybackPresenter.SetActionProgress(progress);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
                     if (captureFengShenStory && !fengMoveFrameCaptured && action.FirstActionType == 1 && progress >= .25f)
                     {
                         fengMoveFrameCaptured = true;
@@ -516,7 +470,6 @@ namespace ProjectX.Core
                         yield return new WaitForEndOfFrame();
                         ScreenCapture.CaptureScreenshot(BuildUiMigrationPath("BFS-BATTLE-SKILL.png"));
                     }
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
                     if (services.Options.WorldBattleValidation && !shakeFrameCaptured
                         && worldBattlePlaybackPresenter.IsCameraShaking)
                     {
@@ -580,15 +533,16 @@ namespace ProjectX.Core
                     yield return null;
                 }
                 worldBattlePlaybackPresenter.EndAction();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if (action.SourceDead)
                     stableDeadPositions.Add(action.FirstSourcePosition);
                 foreach (WorldBattleTargetRecord target in action.Targets.Where(value => value.Dead))
                     stableDeadPositions.Add(target.Position);
                 if (!deathFrameCaptured && stableDeadPositions.Count >= (captureFengShenStory ? 1 : 2))
                     stableDeathCaptureRound = Mathf.Max(stableDeathCaptureRound, action.Round + 1);
+#endif
                 if (worldBattlePlaybackPresenter.SkipRequested)
                 {
-                    if (replay.Live) continue;
                     ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayInterruptedAfterAction index={actionIndex} skip=true");
                     break;
                 }
@@ -598,6 +552,7 @@ namespace ProjectX.Core
             if (preservePassiveDamage && !worldBattlePlaybackPresenter.SkipRequested)
                 yield return new WaitForSecondsRealtime(.5f
                     / Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed));
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             // The current LieZhuan fixture resolves every action in round one.
             // There is therefore no next-round action on which the generic
             // stable-death capture can trigger. Preserve the final sw pose for
@@ -611,6 +566,7 @@ namespace ProjectX.Core
                 ScreenCapture.CaptureScreenshot(BuildUiMigrationPath("BFS-BATTLE-DEATH.png"));
                 fengDeathFrameCaptured = true;
             }
+#endif
             if (battlePlaybackContext == BattlePlaybackContext.FengShenStory
                 && worldBattlePlaybackPresenter.SkipRequested)
             {
@@ -628,6 +584,7 @@ namespace ProjectX.Core
                 ClearBattlePlaybackCoroutine(battlePlaybackContext);
                 InvokeLuaOrFail(onFengShenStoryClicked, "FengShenStory.BattleDirectReturn");
                 SetStatus("FengShenStory fightType=19 returned directly to the parent map without Unity settlement.");
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if (captureFengShenStory)
                 {
                     yield return new WaitForEndOfFrame();
@@ -637,6 +594,7 @@ namespace ProjectX.Core
                     // the product-correct skip-without-settlement map frame.
                     ScreenCapture.CaptureScreenshot(BuildUiMigrationPath("BFS-BATTLE-SKIP-RETURN.png"));
                 }
+#endif
                 yield break;
             }
             if (battlePlaybackContext == BattlePlaybackContext.World && !CanShowWorldBattleUi())
@@ -721,6 +679,8 @@ namespace ProjectX.Core
             // sibling playback overlay otherwise remains above the refreshed
             // World UI and leaves the player looking at a dead battlefield.
             worldBattleRuntime.PendingResult = false;
+            worldResultWaitingInCity = false;
+            worldResultRewards = null;
             worldBattleWorldPresenter?.Hide();
             // 本章内逐关续战由 Lua 在存在下一关时处理；结算层区分 Boss 胜利与失败。
             if (worldChainNextStageId != 0)
@@ -734,10 +694,9 @@ namespace ProjectX.Core
             else if (worldChainAutoNext && !StoryBlocksAutoNext)
             {
                 // nextNodeId == 0 表示本章 Boss 胜利；此时才允许「自动挑战下一章」切章。
-                uint completed = expeditionChapterId;
-                uint nextChapter = services.World.Chapters.Where(c => c.Id > completed && c.Id <= services.World.CurrentChapterId
-                        && c.OpenLevel <= services.Player.Level).OrderBy(c => c.Id).Select(c => c.Id).FirstOrDefault();
-                bool hasChapter = nextChapter != 0;
+                // 旧版龙崖按最远进度续战。回打旧章和末章通关都沿用进度关卡。
+                uint nextChapter = services.World.CurrentChapterId;
+                bool hasChapter = nextChapter > 0 && services.World.Chapters.Any(c => c.Id == nextChapter);
                 if (hasChapter)
                 {
                     pendingAutoNextChapter = nextChapter;
@@ -748,13 +707,8 @@ namespace ProjectX.Core
                 else
                 {
                     pendingAutoNextChapter = 0;
-                    if (worldChainAuto)
-                    {
-                        worldPresenter?.BeginChainStage();
-                        worldBattleInFlight = true;
-                        InvokeLuaOrFail(onWorldRestartChain, "World.RestartChain");
-                    }
-                    else worldPresenter?.ShowChapterPage();
+                    worldPresenter?.ShowChapterPage();
+                    SetStatus("World chain auto next chapter: no progress chapter available.");
                 }
             }
             else if (worldChainAuto && !StoryBlocksAutoNext)

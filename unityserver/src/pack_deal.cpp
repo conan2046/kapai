@@ -1,4 +1,5 @@
 #include "pack_deal.h"
+#include "gameplay_path.h"
 #include "jingjie_unity.h"
 #include "story_unity.h"
 #include "garden_unity.h"
@@ -61,8 +62,12 @@ extern vector<uint32> topBangPai;
 
 static bool UseFormalSinglePlayerSeed()
 {
+#ifdef PROJECTX_EMBEDDED
+	return true;
+#else
 	const char *value = std::getenv("PROJECTX_SINGLE_PLAYER_FORMAL_SEED");
 	return value != NULL && strcmp(value, "1") == 0;
+#endif
 }
 
 struct SUnityAnswerSettings
@@ -298,7 +303,9 @@ CPackageDeal::CPackageDeal():
 
 	std::vector<SCommand> cmdFun;
 	cmdFun.reserve(192);
+#ifndef PROJECTX_EMBEDDED
 	cmdFun.push_back(SCommand{PRO_USER_LOGIN,boost::bind(&CPackageDeal::UserLogin,this,_1,_2)});
+#endif
 	cmdFun.push_back(SCommand{PRO_ROLE_NAME_CHECK,boost::bind(&CPackageDeal::RoleNameOption,this,_1,_2)});
 	cmdFun.push_back(SCommand{PRO_CREATE_ROLE,boost::bind(&CPackageDeal::CreateRole,this,_1,_2)});
 	cmdFun.push_back(SCommand{PRO_SELECT_ROLE,boost::bind(&CPackageDeal::SelectRole,this,_1,_2)});
@@ -475,6 +482,7 @@ CPackageDeal::CPackageDeal():
 	cout << "[local] CPackageDeal: add command deal count=" << cmdFun.size() << endl;
 	despatch.AddCommandDeal(cmdFun.data(), cmdFun.size());
 
+#ifndef PROJECTX_EMBEDDED
 	cout << "[local] CPackageDeal: CheckBangPaiId" << endl;
 	CheckBangPaiId();
 	cout << "[local] CPackageDeal: BangPaiMgr.Init" << endl;
@@ -496,6 +504,7 @@ CPackageDeal::CPackageDeal():
 		cout<<"connect login db error"<<endl;
 		exit(0);
 	}
+#endif
 	cout << "[local] CPackageDeal: GetHuoDongConfig" << endl;
 	GetHuoDongConfig();
 	cout << "[local] CPackageDeal: GetDengJiLiBaoInfo" << endl;
@@ -536,7 +545,7 @@ void CPackageDeal::GetDengJiLiBaoInfo()
 void CPackageDeal::GetExitHuoDongConfig()
 {
 	FILE *file = NULL;
-	file = fopen(EXIT_HUODONG_FILE,"r");
+	file = fopen(GameplayPath(EXIT_HUODONG_FILE).c_str(),"r");
 	if(file == NULL)
 		return;
 	const int num = 11;
@@ -605,7 +614,7 @@ void CPackageDeal::GetHuoDongConfig(int day)
 	char buf[512] = {0};
 	int len;
 	int count;
-	file = fopen(HUODONG_FILE,"r");
+	file = fopen(GameplayPath(HUODONG_FILE).c_str(),"r");
 	if(file == NULL)
 		return;
 	if(day == -1)
@@ -780,6 +789,43 @@ struct SSortRole
 
 const int CAN_SAVE_TIME = 7*24*3600;
 
+#ifdef PROJECTX_EMBEDDED
+// Resolve the role from the slot itself. No account, signature or test grants.
+bool AttachSlotPlayer(uint32 userId, uint32 expectedRole, int zone, bool create, uint32& roleId)
+{
+	if (!userId || zone < 1) return false;
+	auto& users = SingletonOnlineUser::instance();
+	if (users.GetUserBySock(1).get()) return false;
+	CGetDbConnect lease;
+	auto db = lease.GetDbConnect();
+	if (!db || !db->IsSqlite()) return false;
+	const auto query = "SELECT role0,money,bd_money FROM " + GetUserInfoTab(zone)
+		+ " WHERE id=" + std::to_string(userId);
+	if (!db->Query(query.c_str())) return false;
+	char **row = db->GetRow();
+	roleId = row && row[0] ? static_cast<uint32>(strtoul(row[0],nullptr,10)) : 0;
+	if ((create && roleId) || (!create && !roleId) || (expectedRole && roleId != expectedRole)) return false;
+	const uint32 money = row && row[1] ? static_cast<uint32>(strtoul(row[1],nullptr,10)) : 0;
+	const uint32 bound = row && row[2] ? static_cast<uint32>(strtoul(row[2],nullptr,10)) : 0;
+	if (roleId) {
+		const auto check = "SELECT id FROM role_info WHERE id=" + std::to_string(roleId);
+		if (!db->Query(check.c_str()) || !db->GetRow() || !RepairLocalRoleNullFields(db,roleId)) return false;
+	}
+	auto user = users.AddUser(1,userId);
+	if (!user) return false;
+	user->SetServerId(zone);
+	user->SetAd(1);
+	user->SetTongBao(money,0);
+	user->SetTongBao(bound,1);
+	user->SetMobileType(0);
+	string source = "single_player";
+	user->SetMobileInfo(source);
+	if (roleId) user->AddRole(roleId);
+	return true;
+}
+#endif
+
+#ifndef PROJECTX_EMBEDDED
 void CPackageDeal::UserLogin(CNetMessage *pMsg,int sock)
 {
 	GET_MSG
@@ -1088,6 +1134,8 @@ void CPackageDeal::UserLogin(CNetMessage *pMsg,int sock)
 	cout << "[local] UserLogin: done" << endl;
 #endif
 }
+
+#endif
 
 #ifdef KUA_FU
 void CPackageDeal::KuaFuLoginRet(CNetMessage *pMsg,int sock)
@@ -1524,6 +1572,7 @@ void CPackageDeal::SelectRole(CNetMessage *pMsg,int sock)
 	}
 
 	bool useSrcInfo = false;//使用已在线用户的信息
+#ifndef PROJECTX_EMBEDDED
 	uint32 userRoles[MAX_ROLE_NUM] = {0};
 	pUser->GetRoles(userRoles);
 	for(uint8 i = 0; i < MAX_ROLE_NUM; i++)
@@ -1581,6 +1630,7 @@ void CPackageDeal::SelectRole(CNetMessage *pMsg,int sock)
 			}
 		}
 	}
+#endif
 	CRankMgr& rmgr = SingletonCRankMgr::instance();
 	if(localTestLog)
 		cout << "[local] SelectRole: before ReadData roleId=" << roleId << " useSrcInfo=" << useSrcInfo << endl;
@@ -6005,6 +6055,7 @@ void CPackageDeal::ChatChannel(CNetMessage *pMsg,int sock)
 }
 
 //以前是潜能聊天，后来改为管理员功能
+#ifndef PROJECTX_EMBEDDED
 static bool AllowIp(in_addr_t ip)
 {
 	const in_addr_t ALLOW_IP_LIST[] =
@@ -6021,8 +6072,12 @@ static bool AllowIp(in_addr_t ip)
 	return false;
 }
 
+#endif
 void CPackageDeal::SpecChat(CNetMessage *pMsg,int sock)
 {
+#ifdef PROJECTX_EMBEDDED
+	return;
+#else
 	GET_MSG
 	sockaddr_in addr;
 	socklen_t len = sizeof(addr);
@@ -6033,6 +6088,10 @@ void CPackageDeal::SpecChat(CNetMessage *pMsg,int sock)
 		if(pUser->AdminLevel() <= 0)
 			return;
 	}
+#endif
+#ifdef PROJECTX_EMBEDDED
+	GET_MSG
+#endif
 	uint32 roleId;
 	uint8 type;
 	msg>>type>>roleId;
@@ -6081,7 +6140,9 @@ void CPackageDeal::SpecChat(CNetMessage *pMsg,int sock)
 				ShareUserPtr p = m_onlineUser.GetUserByRoleId(roleId);
 				if(p.get() != NULL)
 				{
+#ifndef PROJECTX_EMBEDDED
 					shutdown(p->GetSock(),SHUT_RD);
+#endif
 				}
 			}
 			break;
@@ -10389,7 +10450,7 @@ void CPackageDeal::FuncHotPointOption(CNetMessage *pMsg,int sock)
 				if(pDb == NULL)
 					return;
 				char sql[256];
-				snprintf(sql, sizeof(sql), "select id from xin_shi where deleted=0 and to_id=%u and unix_timestamp(time)>%lu limit 1", pUser->GetRoleId(), GetSysTime()-Mail_Time_Limit);
+				snprintf(sql, sizeof(sql), "select id from xin_shi where deleted=0 and to_id=%u and unix_timestamp(time)>%lld limit 1", pUser->GetRoleId(), static_cast<long long>(GetSysTime()) - Mail_Time_Limit);
 				if(!pDb->Query(sql))
 					return;
 				uint8 show = (pDb->GetRowNum() == 0) ? EHPointS_NotShow : EHPointS_Show;
@@ -10905,6 +10966,10 @@ void CPackageDeal::Charge(CNetMessage *pMsg,int sock)
 	msg>>type>>orderId>>data>>money>>netInfo>>mac>>IMEI>>IDFA;
 
 	// 201 IOSAppStore
+#ifdef PROJECTX_EMBEDDED
+	return;
+	string ip_str;
+#else
 	if(type != 201)
 		return;
 	sockaddr_in addr;
@@ -10914,6 +10979,7 @@ void CPackageDeal::Charge(CNetMessage *pMsg,int sock)
 	if(ip == NULL)
 		return;
 	string ip_str = ip;
+#endif
 	msg.ReWrite();
 	msg.SetType(PRO_CHARGE);
 
@@ -11158,15 +11224,15 @@ void CPackageDeal::QueryScene(CNetMessage *pMsg,int sock)
 	msg>>sceneId;
 	char name[32];
 	snprintf(name,sizeof(name),"dat/%d.map",sceneId);
-	if(access(name,R_OK) != 0)
+	if(access(GameplayPath(name).c_str(),R_OK) != 0)
 	{
 		// This checkout stores local map data as dat/map<ID>.map.
 		// Keep the legacy production path first and use the repository naming as fallback.
 		snprintf(name,sizeof(name),"dat/map%d.map",sceneId);
-		if(access(name,R_OK) != 0)
+		if(access(GameplayPath(name).c_str(),R_OK) != 0)
 			return;
 	}
-	FILE *file = fopen(name,"r");
+	FILE *file = fopen(GameplayPath(name).c_str(),"r");
 	if(file == NULL)
 		return;
 	const int MAX_MAP_SIZE = 1024*4;
@@ -11447,7 +11513,11 @@ void CPackageDeal::ServerMgr(CNetMessage *pMsg,int sock)
 
 	sockaddr_in addr;
 	socklen_t len = sizeof(addr);
+#ifdef PROJECTX_EMBEDDED
+	return;
+#else
 	getpeername(sock, (sockaddr*)&addr,&len);
+#endif
 //	if(!AllowIp(addr.sin_addr.s_addr))
 //	{
 //		if((pUser == NULL) || (pUser->GetRoleId() == 0))
@@ -11539,7 +11609,9 @@ void CPackageDeal::ServerMgr(CNetMessage *pMsg,int sock)
 				ShareUserPtr p = m_onlineUser.GetUserByRoleId(roleId);
 				if(p.get() != NULL)
 				{
+#ifndef PROJECTX_EMBEDDED
 					shutdown(p->GetSock(),SHUT_RD);
+#endif
 				}
 
 				snprintf(sql,sizeof(sql),"update role_info set state=2 where id=%d",roleId);
@@ -11919,6 +11991,36 @@ void CPackageDeal::WriteAdminLog(uint32 roleId,const char *fmt, ...)
 	}
 }
 
+// Check the whole attachment before granting any part of it. Stack space
+// belongs to one item type, while empty slots are shared by all types.
+static bool FitsMailItems(CUser* user, const MultiAward& awards)
+{
+	std::map<int, int64> needed;
+	for (const auto& award : awards)
+	{
+		if (award.type <= 0 || award.num <= 0) return false;
+		if (award.type < HDAT_MONEY) needed[award.type] += award.num;
+	}
+	int64 freeSlots = user->EmptyPackage();
+	for (const auto& entry : needed)
+	{
+		auto cfg = SingletonItemManager::instance().GetItem(entry.first);
+		if (!cfg || !cfg->maxStack) return false;
+		int64 remaining = entry.second;
+		SItemInstance plain;
+		plain.tmplId = entry.first;
+		for (uint16 pos = 0; remaining > 0 && pos < user->GetMaxPackageNum(); ++pos)
+		{
+			auto item = user->GetItem(pos);
+			if (item && *item == plain && item->num < cfg->maxStack)
+				remaining -= cfg->maxStack - item->num;
+		}
+		if (remaining > 0) freeSlots -= (remaining + cfg->maxStack - 1) / cfg->maxStack;
+		if (freeSlots < 0) return false;
+	}
+	return true;
+}
+
 void CPackageDeal::XinShi(CNetMessage *pMsg,int sock)
 {
 	GET_MSG
@@ -12120,24 +12222,54 @@ void CPackageDeal::XinShi(CNetMessage *pMsg,int sock)
 			return;
 		}
 		
-		// 添加物品和神将
+		MultiAward attachments;
 		if(row[3] != NULL && strlen(row[3]) > 2)
 		{
 			uint8 pBuf[4096];
 			uint32 pos = 0;
 			uint32 bufLen = StrToHex(row[3],pBuf,sizeof(pBuf));
-			uint8 num = pBuf[pos++];
+			uint8 num = bufLen ? pBuf[pos++] : 0;
+			if (!num || bufLen != 1 + num * 3 * sizeof(int))
+			{
+				msg<<PRO_ERROR<<MakeStringColor("邮件附件异常，请保留邮件",TIPS_FAILURE_COLOR);
+				m_socketServer.SendMsg(pUser->GetSock(),msg);
+				return;
+			}
 			for(uint8 i=0;i < num;i++)
 			{
 				SAwardData award;
 				ReadDataFromBuf((char *)pBuf, &award.type, sizeof(award.type), pos, bufLen);
 				ReadDataFromBuf((char *)pBuf, &award.typeId, sizeof(award.typeId), pos, bufLen);
 				ReadDataFromBuf((char *)pBuf, &award.num, sizeof(award.num), pos, bufLen);
-				pUser->AddMaterial(award);
+				attachments.push_back(award);
 			}
 		}
-		snprintf(sql, sizeof(sql), "update xin_shi set deleted=1 where id=%u and to_id=%u", id, pUser->GetRoleId());
-		pDb->Query(sql);
+		if (!FitsMailItems(pUser, attachments))
+		{
+			msg<<PRO_ERROR<<MakeStringColor("背包空间不足，请整理后再领取",TIPS_FAILURE_COLOR);
+			m_socketServer.SendMsg(pUser->GetSock(),msg);
+			return;
+		}
+		snprintf(sql, sizeof(sql), "update xin_shi set deleted=1 where deleted=0 and id=%u and to_id=%u", id, pUser->GetRoleId());
+		bool itemsOnly = !attachments.empty();
+		for (const auto& award : attachments) if (award.type >= HDAT_MONEY) itemsOnly = false;
+		if (pDb->IsSqlite() && itemsOnly)
+		{
+			CUnityCurrencyEventTransaction claim(pUser);
+			if (!claim.Ready() || !claim.IncludeInventory()
+				|| !pUser->m_unityEventTransactionDb->Query(sql)
+				|| !claim.ApplyAwards(attachments, NULL) || !claim.Commit("mail_items",0,0,0))
+			{
+				msg<<PRO_ERROR<<MakeStringColor("附件领取失败，请重试",TIPS_FAILURE_COLOR);
+				m_socketServer.SendMsg(pUser->GetSock(),msg);
+				return;
+			}
+		}
+		else
+		{
+			for (auto& award : attachments) pUser->AddMaterial(award);
+			pDb->Query(sql);
+		}
 		msg<<PRO_SUCCESS<<MakeStringColor(LANGUAGE_TRANSFORM_1383,TIPS_WARNING_COLOR);
 		m_socketServer.SendMsg(pUser->GetSock(),msg);
 	}
@@ -22013,8 +22145,12 @@ void CPackageDeal::ErrorProtocolDeal(uint16 protocol,int sock)
 	
 	sockaddr_in addr;
 	socklen_t len = sizeof(addr);
+#ifdef PROJECTX_EMBEDDED
+	const char *p = nullptr;
+#else
 	getpeername(sock, (sockaddr*)&addr,&len);
 	char *p = inet_ntoa(addr.sin_addr);
+#endif
 	string ip;
 	if(p != NULL)
 		ip = p;
@@ -26061,9 +26197,8 @@ void CPackageDeal::DealPetEquipOperate(CNetMessage *pMsg, int sock)
 	case 5: // 分解
 		equipMgr.CFenJiePetEquip(pUser, msg);
 		break;
-	case 8: // 多件分解
-		equipMgr.MutilFenJiePetEquip(pUser, msg);
-		break;
+	case 8: // Retired legacy path credited currency without a confirmed preview.
+		return;
 	case 11: // 装备合成
 		equipMgr.EquipHeCheng(pUser, msg);
 		break;
@@ -26291,18 +26426,6 @@ void CPackageDeal::DealGuanQia(CNetMessage *pMsg, int sock)
 			if (reply.GetDataLenExceptHead()) m_socketServer.SendMsg(sock,reply);
 			return;
 		}
-	case 30: {
-		uint32 id, sequence; uint8 slot, automatic;
-		msg >> id >> sequence >> slot >> automatic;
-		CNetMessage reply;
-		reply.SetType(MSG_GUANQIA);
-		gq.AdvanceExpedition(pUser,id,sequence,slot,automatic != 0,reply);
-		if (reply.GetDataLenExceptHead()) m_socketServer.SendMsg(sock,reply);
-		return;
-	}
-	case 29:
-		gq.CancelExpedition();
-		return;
 	}
 	m_socketServer.SendMsg(sock, msg);
 }

@@ -17,9 +17,9 @@
 #define __has_include(x) 0
 #endif
 
-#if __has_include(<mysql/mysql.h>)
+#if !defined(PROJECTX_EMBEDDED) && __has_include(<mysql/mysql.h>)
 #include <mysql/mysql.h>
-#elif __has_include(<mysql.h>)
+#elif !defined(PROJECTX_EMBEDDED) && __has_include(<mysql.h>)
 #include <mysql.h>
 #else
 #define GYU_NO_MYSQL_HEADERS 1
@@ -1005,6 +1005,21 @@ void CDbPool::SetSqliteConfigure(std::string databasePath)
 	m_pData->m_useSqlite = true;
 	m_pData->m_sqlitePath = databasePath;
 }
+
+#ifdef PROJECTX_EMBEDDED
+// Called on the sole gameplay worker after all role data and leases are released.
+bool CDbPool::CloseSlot()
+{
+	if (!m_pData) return true;
+	while (!m_pData->m_dbStack.empty()) {
+		delete m_pData->m_dbStack.top();
+		m_pData->m_dbStack.pop();
+	}
+	delete m_pData;
+	m_pData = nullptr;
+	return true;
+}
+#endif
 
 bool CDbPool::AddDbConnect()
 {

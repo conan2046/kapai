@@ -419,7 +419,7 @@ namespace ProjectX.UI
             if (Find(mapView, "bg/Button_1") != null)
             {
                 Bind(mapView, "bg/Button_1", () => { chainStageActive = true; showChapters = false; Render(); challenge(); Mark("WORLD-14-CHALLENGE"); });
-                SetButtonLabel(mapView, "bg/Button_1", "出征");
+                SetButtonLabel(mapView, "bg/Button_1", "挑战");
             }
             GameObject autoNode = Find(mapView, "bg/CheckBox_1");
             if (autoNode != null)
@@ -469,8 +469,11 @@ namespace ProjectX.UI
             SetActive(mapView, "Layer/Panel_zuoshang", true);
         }
 
+        public bool Suspended { get; set; }
+
         public void Render()
         {
+            if (Suspended) return;
             // 出征时展示行进地图，区域选择与奖励预览共用章节页。
             stageView.GameObject.SetActive(!showChapters && chainStageActive);
             // chapterPage 常驻显示（prefab 默认关闭，这里恒定激活）：自带全屏章节底图 +

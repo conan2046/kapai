@@ -190,7 +190,7 @@ void CChouKaManager::SaveData(string & str)
 	int pos = 0;
 	uint8 data[1024 * 10] = { 0 };
 
-	// 挑战次数
+	// 鎸戞垬娆℃暟
 	data[pos++] = m_chouKa.size();
 	for (ChouKaJiLuMapIt bit = m_chouKa.begin(); bit != m_chouKa.end(); ++bit)
 	{
@@ -219,7 +219,7 @@ void CChouKaManager::LoadData(const char * str)
 		return;
 	}
 
-	// 挑战次数
+	// 鎸戞垬娆℃暟
 	uint8 nSize = data[pos++];
 	for (uint8 ni = 0; ni < nSize; ++ni)
 	{
@@ -300,7 +300,7 @@ bool CChouKaManager::ChouKa(CUser * user, CNetMessage & msg)
 	SAwardData singleAward;
 	switch (sType)
 	{
-	case 1: // 单抽
+	case 1: // 鍗曟娊
 		if (jilu->freeTimes != 0 && jilu->freeCd <= curTime)
 		{
 			jilu->freeCd = curTime + base->freeCd;
@@ -353,7 +353,7 @@ bool CChouKaManager::ChouKa(CUser * user, CNetMessage & msg)
 		sCMissionManager.UpdateQuestState(user, EMQCT_2, 1);
 		break;
 
-	case 2: // 十连
+	case 2: // 鍗佽繛
 		if (user->GetMaterial(base->costId) < base->costNum * 10)
 		{
 			char buf[128];

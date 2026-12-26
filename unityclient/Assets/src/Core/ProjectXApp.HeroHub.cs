@@ -193,6 +193,13 @@ namespace ProjectX.Core
                 return;
             }
             bool showBag = pendingHeroEntry == HeroEntry.Bag;
+            bool preserveHeroEquipmentSubpage = !heroEntryRequestPending && IsHeroEquipmentSubpageVisible;
+            if (preserveHeroEquipmentSubpage)
+            {
+                BindHeroEquipmentCultivationPortrait();
+                SetStatus($"Hero equipment state synchronized without navigation: heroes={services.Heroes.Count}, formation={services.Formation.ActiveFormationId}.");
+                return;
+            }
             if (ShouldPresentHeroHubFromSnapshot && heroCultivationView?.GameObject.activeInHierarchy != true
                 && heroLevelUpView?.GameObject.activeInHierarchy != true)
             {
@@ -213,13 +220,6 @@ namespace ProjectX.Core
                 return;
             }
             bool preserveHeroBook = !explicitEntry && heroBookView?.GameObject.activeSelf == true;
-            bool preserveHeroEquipmentSubpage = !explicitEntry && IsHeroEquipmentSubpageVisible;
-            if (preserveHeroEquipmentSubpage)
-            {
-                BindHeroEquipmentCultivationPortrait();
-                SetStatus($"Hero equipment state synchronized without navigation: heroes={services.Heroes.Count}, formation={services.Formation.ActiveFormationId}.");
-                return;
-            }
             if (preserveHeroBook)
             {
                 SetStatus($"HeroBook hero state synchronized without navigation: heroes={services.Heroes.Count}, formation={services.Formation.ActiveFormationId}.");

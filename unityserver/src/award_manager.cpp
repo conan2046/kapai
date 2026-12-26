@@ -1,4 +1,5 @@
 #include "award_manager.h"
+#include "item.h"
 #include "utility.h"
 #include "user.h"
 #include "script_call.h"
@@ -506,6 +507,28 @@ void AwardManager::GetActivityDrop(CUser* pUser, uint32 activityId, int type, st
 
 // ---------------------------------------
 // 通过奖励id获取奖励
+// Keep original relative weights for inventory drops that exist in this client.
+// Never discard a guaranteed reward or modify the shared group.
+bool AwardManager::GetInventoryAwardById(uint32 aid, std::vector<SAwardData>& result)
+{
+    const auto it = m_weightRewards.find(aid);
+    if (it == m_weightRewards.end()) return false;
+    AwardWeight available;
+    const auto valid = [](const SAwardData& a) {
+        return a.type >= HDAT_MONEY || SingletonItemManager::instance().GetItem(a.type) != NULL;
+    };
+    for (const auto& row : it->second.fixedAwards) {
+        if (!std::all_of(row.awards.begin(), row.awards.end(), valid)
+            || !UnityRewards::AppendRow(available, row, 1)) return false;
+    }
+    for (const auto& row : it->second.awards) {
+        if (std::all_of(row.awards.begin(), row.awards.end(), valid)
+            && !UnityRewards::AppendRow(available, row, 2)) return false;
+    }
+    if (!it->second.awards.empty() && available.awards.empty()) return false;
+    return UnityRewards::Roll(available, 1, true, true, result, UnityRewards::RandomInclusive);
+}
+
 bool AwardManager::GetAwardById(uint32 aid, std::vector<SAwardData> &awvec, int num, bool isRepeat, bool clear, bool isMerge)
 {
     if (clear) awvec.clear(); // Preserve the public API on failed lookups as well.

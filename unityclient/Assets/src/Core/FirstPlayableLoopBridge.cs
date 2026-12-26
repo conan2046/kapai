@@ -92,17 +92,7 @@ namespace ProjectX.LuaRuntime
             GUI.color = previous;
         }
 
-        public async void Connect(string host, int port)
-        {
-            try
-            {
-                SetStatus($"Connecting to {host}:{port}...");
-                await network.ConnectAsync(host, port);
-                SetStatus("Connected. Lua is sending PRO_USER_LOGIN/1001...");
-                onConnected?.Call();
-            }
-            catch (Exception exception) { Fail($"Connect failed: {exception.Message}"); }
-        }
+        public void Connect(string host, int port) => Fail("请从单机标题界面进入游戏。");
 
         public void Send(LegacyTcpMessage message)
         {

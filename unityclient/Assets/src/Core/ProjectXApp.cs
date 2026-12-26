@@ -221,24 +221,21 @@ namespace ProjectX.Core
         private LuaFunction onFundsClicked;
         private UnityUiView loginBackgroundView;
         private UnityUiView loginView;
-        private UnityUiView loginServerListView;
         private UnityUiView roleCreateView;
         private UnityUiView noticeView;
         private StartupPresenter startupPresenter;
         private ResourcesUiAssetProvider startupPreparationUiAssets;
-        private LocalServerSupervisor localServerSupervisor;
+        private GameplaySession activeGameplay;
         private LoginPresenter loginPresenter;
         private UnityUiView oldMemoryView;
         private OldMemoryPresenter oldMemoryPresenter;
         private SinglePlayerSaveService singlePlayerSaves;
-        private bool singlePlayerTitleEnabled;
-        private bool localSaveServerStarting;
+        private bool openingSaveSlot;
         private int activeSaveSlotId;
         private NoticePresenter noticePresenter;
         private readonly List<NoticeRecord> pendingGameNotices = new List<NoticeRecord>();
         private bool gameNoticeRequested;
         private bool loginCreatedRole;
-        private string loginSignature = "local";
         private UnityUiView mainView;
         private UnityUiView mainCloudView;
         private IUiStackView bagView;
@@ -331,7 +328,9 @@ namespace ProjectX.Core
         private HeroPresenter heroPresenter;
         private int activeHeroCultivationId;
         private bool heroCultivationG4ValidationRunning;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         private bool heroG4ControlValidationRunning;
+#endif
         private UnityUiView formationPopupView;
         private FormationPopupPresenter formationPopupPresenter;
         private LuaFunction onFormationMove;
@@ -448,7 +447,9 @@ namespace ProjectX.Core
         private long validationShopExpectedCurrency;
         private int validationShopRewardType;
         private uint validationShopRewardAmount;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         private int validationShopQuantity = 1;
+#endif
         private UnityUiView friendView;
         private FriendPresenter friendPresenter;
         private readonly List<FriendRecord> pendingFriendRecords = new List<FriendRecord>();
@@ -488,7 +489,9 @@ namespace ProjectX.Core
         private bool worldG4ResetValidated;
         private bool worldG4BattleStatisticsValidated;
         private bool worldG4BattleReplayValidated;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         private bool worldAchievementAuthoritativeResponse;
+#endif
         private UnityUiView welfareView;
         private UnityUiView welfareSignView;
         private UnityUiView welfareOnlineView;
@@ -612,8 +615,6 @@ namespace ProjectX.Core
         private string status = "Starting ProjectX...";
         private string completionStatus = string.Empty;
         private string disconnectReason;
-        private int reconnectAttempts;
-        private bool autoReconnectRunning;
 
         public static ProjectXApp Instance { get; private set; }
         public string Status => status;
@@ -1231,8 +1232,11 @@ namespace ProjectX.Core
         {
             ulong previous = services.Player.Power;
             services.Player.SetPower(checked((ulong)value));
-            if (CurrentAppState == AppState.Main && previous != services.Player.Power
-                && worldBattlePlaybackPresenter?.IsVisible != true)
+            if (previous == services.Player.Power) return;
+            if (activeSaveSlotId > 0 && services.Player.IsLoaded && singlePlayerSaves?.ActiveSlotId == activeSaveSlotId)
+                singlePlayerSaves.UpdatePlayer(activeSaveSlotId, services.Player.RoleId, services.Player.Name,
+                    services.Player.Model, services.Player.Level, services.Player.Power);
+            if (CurrentAppState == AppState.Main && worldBattlePlaybackPresenter?.IsVisible != true)
                 ShowPlayerPowerChange(previous, services.Player.Power);
         }
 
@@ -1258,7 +1262,7 @@ namespace ProjectX.Core
         public void SetPlayerLevelAndPower(int level, double value)
         {
             services.Player.SetLevelAndPower(unchecked((ushort)level), checked((ulong)value));
-            if (singlePlayerTitleEnabled && activeSaveSlotId > 0)
+            if (activeSaveSlotId > 0)
                 singlePlayerSaves?.UpdatePlayer(activeSaveSlotId, services.Player.RoleId,
                     services.Player.Name, services.Player.Model, level, checked((ulong)value));
             ApplySteamHudFunctionUnlocks();
@@ -1334,25 +1338,11 @@ namespace ProjectX.Core
 
         public void ShowLoading(string key, string message = null, float autoClearSeconds = 15f)
         {
-            if (singlePlayerTitleEnabled && IsNetworkLoadingKey(key))
-            {
-                loadingPresenter?.Hide(key);
-                Debug.Log($"[ProjectX][SinglePlayer] Network activity | "
-                    + (string.IsNullOrWhiteSpace(message) ? key : message));
-                return;
-            }
             EnsureCommonPresenters();
             loadingPresenter.Show(key, message, autoClearSeconds);
         }
 
         public void HideLoading(string key) => loadingPresenter?.Hide(key);
-
-        private static bool IsNetworkLoadingKey(string key)
-        {
-            return string.Equals(key, "connect", StringComparison.Ordinal)
-                || string.Equals(key, "reconnect", StringComparison.Ordinal)
-                || string.Equals(key, "auto-reconnect", StringComparison.Ordinal);
-        }
 
         public void ShowToast(string message, float visibleSeconds = 2f)
         {
@@ -4153,8 +4143,89 @@ namespace ProjectX.Core
             }
         }
 
+        private uint[] dismantleIds;
+        private int dismantleSession;
+
+        private void RequestDismantle(uint[] ids, int op)
+        {
+            if (dismantleIds != null && dismantleSession == services.Network.SessionVersion) return;
+            if (CurrentStoryStep > 0) { ShowToast("完成新手教学后可分解装备"); return; }
+            var packet = LegacyTcpMessage.New();
+            packet.WriteWord(319);
+            packet.WriteByte(op);
+            packet.WriteByte(2);
+            packet.WriteByte(ids.Length);
+            foreach (var id in ids) packet.WriteUInt(id);
+            dismantleIds = ids;
+            dismantleSession = services.Network.SessionVersion;
+            try { services.Network.Send(packet); }
+            catch { dismantleIds = null; throw; }
+        }
+
+        private void ApplyDismantle(LegacyTcpMessage message, int op)
+        {
+            var ids = dismantleIds;
+            int session = dismantleSession;
+            dismantleIds = null;
+            if (ids == null || session != services.Network.SessionVersion) return;
+            int error = message.ReadByte();
+            if (error != 0)
+            {
+                ShowToast(error == 2 ? "请先卸下装备并解除词条锁定" : error == 3 ? "该装备暂不支持分解" :
+                    error == 4 ? "分解未完成，请检查背包和资源上限" : "装备已变化，请重新选择");
+                return;
+            }
+            var rewards = new List<string>();
+            int count = message.ReadByte();
+            for (int i = 0; i < count; i++)
+            {
+                int type = message.ReadWord();
+                message.ReadUInt();
+                int value = message.ReadInt();
+                string name = type == 60025 ? "星宿精华" : type == 60000 ? "金币"
+                    : services.EquipmentCatalog.GetItem(type)?.Name ?? $"物品{type}";
+                rewards.Add($"{name}×{value}");
+            }
+            string gain = string.Join("、", rewards);
+            if (op == 33)
+            {
+                heroEquipmentPresenter?.FinishDismantle();
+                var list = LegacyTcpMessage.New();
+                list.WriteWord(319);
+                list.WriteByte(1);
+                services.Network.Send(list);
+                ShowToast("分解成功，获得" + gain, 3f);
+                return;
+            }
+            if (!IsHeroEquipmentOpen || count == 0) return;
+            var names = new List<string>();
+            foreach (uint uid in ids)
+            {
+                if (!services.HeroEquipment.TryGet(uid, out var item)) return;
+                names.Add(item.Definition.Name);
+            }
+            EnsureErrorPresenter();
+            errorPresenter.ShowConfirmation("分解装备", string.Join("、", names) +
+                "\n可获得" + gain + "\n分解后无法恢复，确定继续吗？", () =>
+            {
+                if (session == services.Network.SessionVersion && IsHeroEquipmentOpen)
+                    RequestDismantle(ids, 33);
+            }, "分解", "取消", true);
+        }
+
         private void DispatchToLua(ushort command, LegacyTcpMessage message)
         {
+            if (command == 319 && message.Remaining >= 2)
+            {
+                int start = message.Position;
+                int op = message.ReadByte();
+                if ((op == 32 || op == 33) && message.ReadByte() == 2)
+                {
+                    ApplyDismantle(message, op);
+                    return;
+                }
+                message.Position = start;
+            }
             if (command == 324) { ApplyGardenPacket(message); return; }
             if (command == 325) { ApplySpiritPacket(message); return; }
             if (command == 326) { ApplyLibraryPacket(message); return; }
@@ -4171,12 +4242,6 @@ namespace ProjectX.Core
                 // authoritative owner; UI visibility is only presentation state
                 // and can still point at Monopoly while a World fight runs in the
                 // background.
-                if (operation == 6)
-                {
-                    try { ReceiveExpeditionFrame(message); }
-                    catch (Exception e) { StopExpedition("出征数据异常：" + e.Message); }
-                    return;
-                }
                 if (operation == 5)
                 {
                     try
@@ -4525,7 +4590,7 @@ namespace ProjectX.Core
 
         private void ApplySteamHudFunctionUnlocks()
         {
-            if (!singlePlayerTitleEnabled || mainView == null || services?.Player == null) return;
+            if (mainView == null || services?.Player == null) return;
             int level = services.Player.Level;
 
             // Unity equivalent of Cocos MainUI:SetButtonVisible/dealFunctionOpen.
@@ -5021,7 +5086,7 @@ namespace ProjectX.Core
                 throw new InvalidOperationException("Unity Settings SystemLayer/OneLevelLayer view was not found.");
             settingsPresenter = settingsPresenter ?? new SettingsPresenter(settingsView, frame,
                 services.Player, services.Currencies, services.Resources, () => HandleBack(), ReturnToLogin,
-                SetStatus, singlePlayerTitleEnabled,
+                SetStatus, true,
                 () => ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.SaveCurrent), ExitApplication);
         }
 
@@ -5207,7 +5272,6 @@ namespace ProjectX.Core
         private void ShowHeroCultivation(int heroId)
         {
             if (!services.Heroes.TryGet(heroId, out HeroRecord hero)) return;
-            activeHeroCultivationId = heroId;
             EnsureHeroCultivationPresenter();
             SetHeroHubTabStripVisible(false);
             SetHeroFramePageVisibility(false, false, false, true, false);
@@ -5406,7 +5470,11 @@ namespace ProjectX.Core
                 id => InvokeLuaOrFail(onHeroCultivationActivate, "Hero.CultivationActivate", id),
                 RestoreHeroFormationView, message => ShowToast(message, 2f),
                 (parent, picture) => ShowRuntimeHeroModel(parent, picture),
-                id => InvokeLuaOrFail(onHeroSelected, "HeroCultivation.Select", id), RedDotTemplate, services.Currencies);
+                id =>
+                {
+                    activeHeroCultivationId = id;
+                    InvokeLuaOrFail(onHeroSelected, "HeroCultivation.Select", id);
+                }, RedDotTemplate, services.Currencies);
             EnsureHeroHubContentHierarchyOrder();
         }
 
@@ -5763,6 +5831,7 @@ namespace ProjectX.Core
                     bool selected = index + 1 == heroEnhanceMasterType;
                     Transform tab = row.Find("Button") ?? row;
                     SetTabText(tab, tabs[index], selected);
+                    tab.Find("Prompt")?.gameObject.SetActive(false);
                     Button button = EnsureRuntimeButton(tab);
                     button.onClick.RemoveAllListeners();
                     int type = index + 1;
@@ -5778,6 +5847,9 @@ namespace ProjectX.Core
                         tabState = row.gameObject.AddComponent<CanvasGroup>();
                     tabState.alpha = selected ? 1f : 0.62f;
                 }
+                // shop_bg also contains shop tabs. Keep only the six master rows interactive.
+                foreach (Transform row in list)
+                    row.gameObject.SetActive(Array.IndexOf(orderedRows, row) >= 0);
                 NormalizeRuntimeTabSiblingOrder(list, orderedRows, firstRowIndex);
             }
             view.BindClick("Layer/shopBg/Popup/Btn_close", () => HandleBack(), true);
@@ -5944,6 +6016,7 @@ namespace ProjectX.Core
             heroEquipmentDivineEffectView?.SetVisible(false);
             heroEquipmentOpenedFromEnhanceMaster = false;
             SetOneLevelFrameVisible(true);
+            HideOneLevelChildrenForEnhanceMaster();
             ConfigureHeroEnhanceMasterFrame(gameplayView);
             gameplayView?.SetVisible(true);
             BindHeroEnhanceMaster(heroEnhanceMasterView, heroEnhanceMasterPosition);
@@ -6283,6 +6356,8 @@ namespace ProjectX.Core
             UnityUiView binding = heroEquipmentFragmentView;
             GameObject empty = binding.FindNode("Layer/suipianUI/Point");
             if (empty != null) empty.SetActive(fragments.Length == 0);
+            Text emptyText = empty?.GetComponentInChildren<Text>(true);
+            if (emptyText != null) emptyText.text = "当前没有装备碎片";
 
             BagItemRecord preferred = fragments.FirstOrDefault(item =>
                 item.ItemId == selectedHeroEquipmentFragmentId);
@@ -7895,6 +7970,7 @@ namespace ProjectX.Core
                     SetStatus(message);
                     ShowToast(message, 2f);
                 }, cultivationOnly, CanCultivateEquipment, RedDotTemplate);
+            heroEquipmentPresenter.PreviewDismantle = ids => RequestDismantle(ids, 32);
             if (presenterCreated) heroEquipmentPresenterCultivationOnly = cultivationOnly;
             if (!cultivationOnly && !heroEquipmentFragmentBagSubscribed)
             {
@@ -8838,14 +8914,9 @@ namespace ProjectX.Core
             if (mainHudPresenter != null) return;
             mainView = mainView ?? services.UiRouter.FindByKey(UiPrefabKey.MainHud, true);
             if (mainView == null) throw new InvalidOperationException("Main HUD view was not found.");
-            if (!singlePlayerTitleEnabled)
-            {
-                chatMiniView = chatMiniView ?? services.UiRouter.FindByKey("ChatLayer");
-                if (chatMiniView == null) throw new InvalidOperationException("HUD ChatLayer view was not found.");
-            }
             mainHudPresenter = new MainHudPresenter(mainView, chatMiniView, services.Player,
                 services.Currencies, services.Chat, services.Resources,
-                seedStableRedDots: !singlePlayerTitleEnabled, realm: services.JingJie,
+                seedStableRedDots: false, realm: services.JingJie,
                 realmConfig: jingJieConfig ?? (jingJieConfig = new JingJieConfigData()));
             if (services.Player.IsLoaded)
                 using (var request = services.Lua.GetFunction("OnRoleVisualSnapshotRequested"))
