@@ -58,7 +58,7 @@ namespace ProjectX.Core
                 EquipmentDefinition definition = services.EquipmentCatalog.GetFaBao(checked((int)rewardId));
                 int picture = int.TryParse(definition.Picture, out int pictureId) ? pictureId : 0;
                 described = new RewardRecord(type, rewardId, rewardAmount, definition.Name,
-                    picture, definition.Quality);
+                    picture, definition.Quality, definition.Picture);
             }
             else
             {
@@ -66,7 +66,7 @@ namespace ProjectX.Core
             }
             if (pendingXunBaoRewards.TryGetValue(key, out RewardRecord current))
                 described = new RewardRecord(described.Type, described.Id, checked(current.Amount + rewardAmount),
-                    described.Name, described.Picture, described.Quality);
+                    described.Name, described.Picture, described.Quality, described.FaBaoPicture);
             pendingXunBaoRewards[key] = described;
         }
         public void EndXunBaoRewardBatch()

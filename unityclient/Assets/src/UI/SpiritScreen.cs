@@ -118,7 +118,12 @@ namespace ProjectX.UI
             pending=false;state=value;productionReceivedAt=Time.realtimeSinceStartup;confirm.interactable=true;
             for(int i=0;i<bonusValues.Length;i++){
                 var root=value.Roots?.FirstOrDefault(r=>r.Type==i+1);
-                string effect=root==null?"":root.Growth>0?"成长 -"+(root.Growth/100m).ToString("0.##")+"%":root.Yield>0?"收获 +"+(root.Yield/100m).ToString("0.##")+"%":root.Attributes?.Length>0?Attribute(root.Attributes[0]):"暂无加成";
+                string effect="";
+                if(root!=null){
+                    if(root.Growth>0)effect="缩时 "+(root.Growth/100m).ToString("0.##")+"%";
+                    if(root.Yield>0)effect+=(effect.Length>0?"\n":"")+"增收 "+(root.Yield/100m).ToString("0.##")+"%";
+                    if(effect.Length==0)effect=root.Attributes?.Length>0?"本级"+Attribute(root.Attributes[0]):"暂无加成";
+                }
                 bonusValues[i].text=RootNames[i+1]+" "+(root?.Configured==true?root.Level+"级":"待配置")+"\n"+effect;
                 if(rootNames!=null&&i<rootNames.Length)rootNames[i].text=root?.Configured==true?root.Name:"待配置";
                 rootButtons[i].interactable=value.Configured&&value.Unlocked;

@@ -213,12 +213,16 @@ bool CSkillMgr::InitHeroSkillRoleCfg()
 		}
 		m_heroSkillRoles[cfg.heroId] = cfg;
 	}
-	if (m_heroSkillRoles.size() != 59)
+	// Preserve the complete base roster, including breakthrough tactics.
+	for (uint16 hero = 10; hero <= 69; ++hero)
 	{
-		cout << "CSkillMgr::InitHeroSkillRoleCfg >> expected 59 rows, got " << m_heroSkillRoles.size() << endl;
-		return false;
+		if (m_heroSkillRoles.find(hero) == m_heroSkillRoles.end())
+		{
+			cout << "CSkillMgr::InitHeroSkillRoleCfg >> missing hero " << hero << endl;
+			return false;
+		}
 	}
-	cout << "hero_skill_role.json >> loaded 59 hero role mappings" << endl;
+	cout << "hero_skill_role.json >> loaded " << m_heroSkillRoles.size() << " hero role mappings" << endl;
 	return true;
 }
 

@@ -109,6 +109,7 @@ namespace ProjectX.UI
         private readonly Action<string> showFeedback;
         private readonly VirtualList<DisplayPair> list;
         private readonly VirtualList<DisplayPair> changeList;
+        private VirtualList<string> divineEffects;
         private readonly Text number;
         private readonly GameObject emptyState;
         private readonly GameObject recycleButton;
@@ -514,7 +515,12 @@ namespace ProjectX.UI
 
         public void Render()
         {
-            if (cultivationOnly) { ApplyRedDots(); return; }
+            if (cultivationOnly)
+            {
+                RefreshCultivationTarget();
+                ApplyRedDots();
+                return;
+            }
             uint selectedUid = selected.Uid;
             HeroEquipmentKind selectedKind = selected.Kind;
             bool detailWasVisible = detailView.GameObject.activeSelf;
@@ -553,6 +559,8 @@ namespace ProjectX.UI
                         && item.FormationPosition == formationPosition)
                     : items.FindIndex(item => item.Uid == selectedUid && item.Kind == selectedKind);
                 if (followSlot && index < 0) HideDetails();
+                // The bag can hide worn items while the enhancement panel still uses one.
+                else if (index < 0 && preservedCultivationMode >= 0) RefreshCultivationTarget();
                 if (index >= 0)
                 {
                     bool preservedReturnTarget = returnToListOnDetailClose;
@@ -572,6 +580,13 @@ namespace ProjectX.UI
             ApplyRedDots();
         }
 
+        private void RefreshCultivationTarget()
+        {
+            if (activeCultivationMode < 0 || !cultivateView.GameObject.activeInHierarchy) return;
+            if (TryResolveTarget(selected.Uid, selected.Kind, out var current))
+                ShowCultivationTab(current, activeCultivationMode);
+        }
+
         public void Dispose()
         {
             boundListCells.Clear();
@@ -581,6 +596,7 @@ namespace ProjectX.UI
             if (faBao != null) faBao.Changed -= Render;
             list?.Dispose();
             changeList?.Dispose();
+            divineEffects?.Dispose();
         }
 
         private void BindRow(RectTransform row, DisplayPair pair, int index)
@@ -917,6 +933,7 @@ namespace ProjectX.UI
             showCultivationFrame?.Invoke(0, item.Kind);
             int currentLevel = item.StrengthLevel;
             int nextLevel = Mathf.Min(currentLevel + 1, catalog.MaxStrengthLevel);
+            bool canAdvance = nextLevel > currentLevel;
             SetBoundText(strengthView, "Layer/zhuangbeiqianghuaUI/qianghua/jichushuxing/Level_1", $"{currentLevel}级");
             SetBoundText(strengthView, "Layer/zhuangbeiqianghuaUI/qianghua/jichushuxing/Level_2", $"{nextLevel}级");
             int[] strengthAttribute = item.Definition.GetPrimaryStrengthAttribute();
@@ -926,9 +943,9 @@ namespace ProjectX.UI
             SetText(panel, "Value_0", AttributeName(attrType));
             SetText(panel, "Value_1", (perLevel * currentLevel).ToString());
             SetText(panel, "Value_2", (perLevel * nextLevel).ToString());
-            SetText(panel, "Value_3", perLevel.ToString());
+            SetText(panel, "Value_3", canAdvance ? perLevel.ToString() : "0");
             SetBoundText(strengthView, "Layer/zhuangbeiqianghuaUI/qianghua/qianghuaxiaohao/ConsumeBg/Value",
-                catalog.GetStrengthCost(nextLevel, item.Definition.Quality).ToString());
+                canAdvance ? catalog.GetStrengthCost(nextLevel, item.Definition.Quality).ToString() : "—");
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/Name", item.Definition.Name);
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/Name/addnum", $"+{currentLevel}");
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/level_text", "等级：");
@@ -972,12 +989,14 @@ namespace ProjectX.UI
                 strengthAll.onClick.AddListener(() => strengthAllEquipment?.Invoke(formationPosition));
             }
             strengthOnceButton.onClick.RemoveAllListeners();
+            strengthOnceButton.interactable = canAdvance;
             strengthOnceButton.onClick.AddListener(() => strengthEquipment?.Invoke(item.Uid));
             Button strengthFive = HeroEquipmentNodeIds.Get(strengthView,
                 "Layer/zhuangbeiqianghuaUI/qianghua/qianghuaxiaohao/qianghua5Btn")?.GetComponent<Button>();
             if (strengthFive != null)
             {
                 strengthFive.gameObject.SetActive(true);
+                strengthFive.interactable = canAdvance;
                 strengthFive.onClick.RemoveAllListeners();
                 strengthFive.onClick.AddListener(() => strengthFiveEquipment?.Invoke(item.Uid));
             }
@@ -1013,22 +1032,22 @@ namespace ProjectX.UI
                 showFeedback?.Invoke("该养成方式不适用于当前对象");
                 return false;
             }
-            if (kind == HeroEquipmentKind.Equipment)
-            {
-                if (equipment.TryGet(uid, out HeroEquipmentRecord equipmentValue))
-                    target = new DisplayRecord(equipmentValue);
-            }
-            else if (kind == HeroEquipmentKind.FaBao)
-            {
-                if (faBao.TryGet(uid, out FaBaoRecord faBaoValue))
-                    target = new DisplayRecord(faBaoValue);
-            }
-            if (target.Uid == 0)
+            if (!TryResolveTarget(uid, kind, out target))
             {
                 showFeedback?.Invoke("未找到对应养成对象");
                 return false;
             }
             return CanOpenCultivation(target, mode);
+        }
+
+        private bool TryResolveTarget(uint uid, HeroEquipmentKind kind, out DisplayRecord target)
+        {
+            target = default;
+            if (kind == HeroEquipmentKind.Equipment && equipment.TryGet(uid, out var gear))
+                target = new DisplayRecord(gear);
+            else if (kind == HeroEquipmentKind.FaBao && faBao.TryGet(uid, out var treasure))
+                target = new DisplayRecord(treasure);
+            return target.Uid != 0;
         }
 
         public bool PrepareCultivation(uint uid, int selectedFormationPosition, HeroEquipmentKind kind, int mode)
@@ -1059,6 +1078,25 @@ namespace ProjectX.UI
             showCultivationFrame?.Invoke(0, HeroEquipmentKind.FaBao);
             int currentLevel = item.StrengthLevel;
             int nextLevel = Mathf.Min(currentLevel + 1, catalog.MaxFaBaoStrengthLevel);
+            if (currentLevel >= catalog.MaxFaBaoStrengthLevel) selectedFaBaoMaterials.Clear();
+            if (selectedFaBaoMaterials.Count > 0)
+            {
+                var available = new HashSet<uint>(GetEligibleFaBaoMaterials().Select(value => value.Uid));
+                selectedFaBaoMaterials.RemoveAll(value => !available.Contains(value.Uid));
+            }
+            int selectedExperience = selectedFaBaoMaterials.Sum(value => Mathf.Max(0, value.Definition.ExperienceValue));
+            if (selectedExperience > 0)
+            {
+                long remaining = (long)item.Experience + selectedExperience;
+                nextLevel = currentLevel;
+                while (nextLevel < catalog.MaxFaBaoStrengthLevel)
+                {
+                    int cost = catalog.GetFaBaoStrengthExperience(nextLevel + 1, item.Definition.Quality);
+                    if (remaining < cost || (cost == 0 && nextLevel + 1 < catalog.MaxFaBaoStrengthLevel)) break;
+                    remaining -= cost;
+                    nextLevel++;
+                }
+            }
             SetBoundText(faBaoStrengthView,
                 "Layer/fabaoqianghuaUI/qianghua/qianghuaxiaohao/Tips",
                 $"（法宝强化上限为{catalog.MaxFaBaoStrengthLevel}级）");
@@ -1074,16 +1112,10 @@ namespace ProjectX.UI
             SetText(panel, "Value_0", AttributeName(attrType));
             SetText(panel, "Value_1", (baseValue + perLevel * currentLevel).ToString());
             SetText(panel, "Value_2", (baseValue + perLevel * nextLevel).ToString());
-            SetText(panel, "Value_3", perLevel.ToString());
+            SetText(panel, "Value_3", (perLevel * (nextLevel - currentLevel)).ToString());
             int required = catalog.GetFaBaoStrengthExperience(currentLevel + 1, item.Definition.Quality);
-            if (selectedFaBaoMaterials.Count > 0)
-            {
-                var available = new HashSet<uint>(GetEligibleFaBaoMaterials().Select(value => value.Uid));
-                selectedFaBaoMaterials.RemoveAll(value => !available.Contains(value.Uid));
-            }
-            int selectedExperience = selectedFaBaoMaterials.Sum(value => Mathf.Max(0, value.Definition.ExperienceValue));
-            SetBoundText(faBaoStrengthView,
-                "Layer/fabaoqianghuaUI/qianghua/qianghuaxiaohao/Slider_Bg/Value", $"{item.Experience}/{required}");
+            BindExperience(faBaoStrengthView, "Layer/fabaoqianghuaUI/qianghua/qianghuaxiaohao/Slider_Bg",
+                item.Experience, required);
             SetBoundText(faBaoStrengthView,
                 "Layer/fabaoqianghuaUI/qianghua/qianghuaxiaohao/Slider_Bg/Value/Value_up",
                 selectedExperience > 0 ? $"+{selectedExperience}" : string.Empty);
@@ -1098,6 +1130,7 @@ namespace ProjectX.UI
             Button autoAdd = RequireButton(faBaoStrengthView,
                 "Layer/fabaoqianghuaUI/qianghua/qianghuaxiaohao/yijiantianjiaBtn");
             autoAdd.onClick.RemoveAllListeners();
+            autoAdd.interactable = currentLevel < catalog.MaxFaBaoStrengthLevel;
             autoAdd.onClick.AddListener(() =>
             {
                 selectedFaBaoMaterials.Clear();
@@ -1107,6 +1140,7 @@ namespace ProjectX.UI
             });
             Button action = RequireButton(faBaoStrengthView,
                 "Layer/fabaoqianghuaUI/qianghua/qianghuaxiaohao/qianghuaBtn");
+            action.interactable = currentLevel < catalog.MaxFaBaoStrengthLevel;
             action.onClick.RemoveAllListeners();
             action.onClick.AddListener(() => strengthFaBao?.Invoke(item.Uid,
                 selectedFaBaoMaterials.Select(value => value.Uid).ToArray()));
@@ -1147,7 +1181,7 @@ namespace ProjectX.UI
             SetBoundText(faBaoRefineView, "Layer/fabaojuexing_layer/juexing/jinglianxiaohao/Name",
                 essenceDefinition?.Name ?? "法宝精华");
             SetBoundText(faBaoRefineView, "Layer/fabaojuexing_layer/juexing/jinglianxiaohao/Value",
-                $"{bag.GetTotalQuantityByItemId(essenceItemId)}/{essence}");
+                nextLevel > currentLevel ? $"{bag.GetTotalQuantityByItemId(essenceItemId)}/{essence}" : "已满级");
             ApplyMaterialIcon(HeroEquipmentNodeIds.Get(faBaoRefineView,
                 "Layer/fabaojuexing_layer/juexing/jinglianxiaohao/Item")?.GetComponent<Image>(), essenceDefinition);
             Image essenceFrame = HeroEquipmentNodeIds.Get(faBaoRefineView,
@@ -1157,8 +1191,9 @@ namespace ProjectX.UI
             SetBoundText(faBaoRefineView, "Layer/fabaojuexing_layer/juexing/jinglianxiaohao/ConsumeBg/Value", gold.ToString());
             Button action = RequireButton(faBaoRefineView,
                 "Layer/fabaojuexing_layer/juexing/jinglianxiaohao/Btn_shenzhu");
+            action.interactable = nextLevel > currentLevel;
             action.onClick.RemoveAllListeners();
-            action.onClick.AddListener(() => refineFaBao?.Invoke(item.Uid, nextLevel));
+            if (action.interactable) action.onClick.AddListener(() => refineFaBao?.Invoke(item.Uid, nextLevel));
             BindCultivationShell(item);
             listView?.SetVisible(false);
             detailView?.SetVisible(false);
@@ -1321,6 +1356,9 @@ namespace ProjectX.UI
             {
                 Transform row = UnityEngine.Object.Instantiate(template, content).transform;
                 row.name = $"FaBaoMaterialRow_{index / 2}";
+                // The imported row is a list template. Only the outer list should handle input.
+                var nestedScroll = row.GetComponent<ScrollRect>();
+                if (nestedScroll != null) nestedScroll.enabled = false;
                 row.gameObject.SetActive(true);
                 BindFaBaoMaterialCell(row.Find("Item1"), candidates[index]);
                 Transform second = row.Find("Item2");
@@ -1328,13 +1366,18 @@ namespace ProjectX.UI
                 else if (second != null) second.gameObject.SetActive(false);
             }
             template.SetActive(false);
+            var input = viewportObject.GetComponent<Image>() ?? viewportObject.AddComponent<Image>();
+            if (input.sprite == null) input.color = Color.clear;
+            input.raycastTarget = true;
             ScrollRect scroll = viewportObject.GetComponent<ScrollRect>() ?? viewportObject.AddComponent<ScrollRect>();
+            scroll.scrollSensitivity = 36f;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
             scroll.viewport = viewportObject.GetComponent<RectTransform>();
             scroll.content = content;
             scroll.horizontal = false;
             scroll.vertical = true;
             if (viewportObject.GetComponent<RectMask2D>() == null) viewportObject.AddComponent<RectMask2D>();
-            SetBoundText(faBaoMaterialChooserView, "Layer/ChooseUI/Popup/Number/Value", selectedFaBaoMaterials.Count.ToString());
+            SetBoundText(faBaoMaterialChooserView, "Layer/ChooseUI/Popup/Number/Value", $"{selectedFaBaoMaterials.Count}/8");
             SetBoundText(faBaoMaterialChooserView, "Layer/ChooseUI/Popup/Btn_Choose/Text", "确定");
             Button confirm = RequireButton(faBaoMaterialChooserView, "Layer/ChooseUI/Popup/Btn_Choose");
             confirm.onClick.RemoveAllListeners();
@@ -1363,9 +1406,15 @@ namespace ProjectX.UI
                 toggle.onValueChanged.AddListener(isOn =>
                 {
                     selectedFaBaoMaterials.RemoveAll(item => item.Uid == value.Uid);
-                    if (isOn && selectedFaBaoMaterials.Count < 8) selectedFaBaoMaterials.Add(value);
+                    if (isOn && selectedFaBaoMaterials.Count >= 8)
+                    {
+                        toggle.SetIsOnWithoutNotify(false);
+                        showFeedback?.Invoke("最多选择8件强化材料");
+                        return;
+                    }
+                    if (isOn) selectedFaBaoMaterials.Add(value);
                     SetBoundText(faBaoMaterialChooserView, "Layer/ChooseUI/Popup/Number/Value",
-                        selectedFaBaoMaterials.Count.ToString());
+                        $"{selectedFaBaoMaterials.Count}/8");
                 });
             }
         }
@@ -1393,15 +1442,15 @@ namespace ProjectX.UI
             BindCultivationAttributes(refineView,
                 "Layer/zhuangbeijinglianUI/jinglian/jichushuxing/ListView/Panel_1",
                 item.Definition.RefineAttributes, currentLevel, nextLevel);
-            SetBoundText(refineView, "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/Slider_Bg/Value",
-                $"{item.Experience}/{catalog.GetRefineExperience(currentLevel, item.Definition.Quality)}");
+            int requiredExperience = catalog.GetRefineExperience(currentLevel, item.Definition.Quality);
+            BindExperience(refineView, "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/Slider_Bg",
+                item.Experience, requiredExperience);
             SetBoundText(refineView, "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/Level", $"当前：{currentLevel}阶");
             IReadOnlyList<int> materialIds = catalog.GetRefineMaterialIds();
             BagItemRecord material = bag.Items.FirstOrDefault(value => catalog.GetRefineMaterialExperience(value.ItemId) > 0
                 && value.Quantity > 0);
             int materialId = material.ItemId > 0 ? material.ItemId : materialIds.FirstOrDefault();
             int perItem = Mathf.Max(1, catalog.GetRefineMaterialExperience(materialId));
-            int requiredExperience = catalog.GetRefineExperience(currentLevel, item.Definition.Quality);
             int remaining = Mathf.Max(1, (requiredExperience > 0 ? requiredExperience : config?.Experience ?? perItem) - (int)item.Experience);
             int requested = Mathf.Max(1, Mathf.CeilToInt(remaining / (float)perItem));
             int count = Mathf.Min(material.Quantity, requested);
@@ -1411,6 +1460,9 @@ namespace ProjectX.UI
             SetButtonLabel(refineView,
                 "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/jinglianyijiBtn", "精炼一级");
             refineOnceButton.onClick.RemoveAllListeners();
+            refineOnceButton.interactable = requiredExperience > 0;
+            RequireButton(refineView, "Layer/zhuangbeijinglianUI/jinglian/jinglianxiaohao/yijianjinglianBtn")
+                .interactable = requiredExperience > 0;
             refineOnceButton.onClick.AddListener(() =>
             {
                 if (requiredExperience <= 0) { showFeedback?.Invoke("精炼已达上限"); return; }
@@ -1442,11 +1494,17 @@ namespace ProjectX.UI
                 item.Definition.AwakenAttributes, currentLevel, nextLevel);
             int gold = config?.Cost?.FirstOrDefault(value => value != null && value.Length >= 3 && value[0] == 60000)?[2] ?? 0;
             BindAwakenMaterialCosts(config);
+            var bonuses = catalog.GetAwakenAdditionalAttributes(item.Slot, currentLevel);
+            SetBoundText(awakenView, "Layer/zhuangbeijuexingUI/juexing/fujiashuxing/Text_1", "累计加成");
+            SetBoundText(awakenView, "Layer/zhuangbeijuexingUI/juexing/fujiashuxing/Text_2",
+                bonuses.Count == 0 ? "当前未激活附加属性" : string.Join("  ", bonuses.Select(row =>
+                    $"{AttributeName(row[0])} +{row[1] / 100d:0.##}%")));
             SetBoundText(awakenView, "Layer/zhuangbeijuexingUI/juexing/juexingxiaohao/ConsumeBg/Value", gold.ToString());
             awakenOnceButton.onClick.RemoveAllListeners();
+            awakenOnceButton.interactable = config != null;
             awakenOnceButton.onClick.AddListener(() => awakenEquipment?.Invoke(item.Uid));
             SetButtonLabel(awakenView,
-                "Layer/zhuangbeijuexingUI/juexing/juexingxiaohao/yijianjinglianBtn", "觉醒");
+                "Layer/zhuangbeijuexingUI/juexing/juexingxiaohao/yijianjinglianBtn", config == null ? "已满级" : "觉醒");
             SetStrengthAllVisible(false);
             SetEquipmentCultivationSubview(2);
         }
@@ -1458,6 +1516,10 @@ namespace ProjectX.UI
             Transform template = HeroEquipmentNodeIds.Get(awakenView, root + "Item")?.transform;
             if (template == null) throw new InvalidOperationException("Awaken material template is missing.");
             Transform parent = template.parent;
+            RectTransform layout = (RectTransform)template;
+            Text sample = template.Find("Value").GetComponent<Text>();
+            float spacing = Mathf.Clamp(((RectTransform)parent).rect.width / Mathf.Max(1, materials.Length),
+                sample.rectTransform.rect.width, 110f);
             foreach (Transform child in parent)
                 if (child.name.StartsWith("RuntimeAwakenCost_", StringComparison.Ordinal)) child.gameObject.SetActive(false);
             for (int i = 0; i < materials.Length; i++)
@@ -1468,11 +1530,8 @@ namespace ProjectX.UI
                 if (item == null) { item = UnityEngine.Object.Instantiate(template.gameObject, parent, false).transform; item.name = nodeName; }
                 item.gameObject.SetActive(true);
                 RectTransform rect = (RectTransform)item;
-                rect.anchorMin = rect.anchorMax = new Vector2(.5f, 0f);
-                rect.pivot = new Vector2(.5f, .5f);
-                rect.anchoredPosition = new Vector2((i - (materials.Length - 1) * .5f) * 110f, 150f);
-                rect.sizeDelta = new Vector2(70f, 70f);
-                rect.localScale = Vector3.one;
+                rect.anchoredPosition = layout.anchoredPosition +
+                    Vector2.right * ((i - (materials.Length - 1) * .5f) * spacing);
                 EquipmentMaterialDefinition definition = catalog.GetItem(cost[0]);
                 ApplyMaterialIcon(item.GetComponent<Image>(), definition);
                 Text value = item.Find("Value")?.GetComponent<Text>();
@@ -1480,14 +1539,8 @@ namespace ProjectX.UI
                 {
                     int owned = bag.GetTotalQuantityByItemId(cost[0]);
                     value.text = $"{definition?.Name ?? cost[0].ToString()}\n{owned}/{cost[2]}";
-                    value.fontSize = 14;
-                    value.horizontalOverflow = HorizontalWrapMode.Overflow;
-                    value.verticalOverflow = VerticalWrapMode.Overflow;
-                    value.alignment = TextAnchor.MiddleCenter;
-                    value.rectTransform.anchorMin = value.rectTransform.anchorMax = new Vector2(.5f, .5f);
-                    value.rectTransform.anchoredPosition = new Vector2(0f, -52f);
-                    value.rectTransform.sizeDelta = new Vector2(110f, 48f);
-                    value.color = owned >= cost[2] ? Color.white : new Color(.85f,.16f,.12f,1f);
+                    value.color = owned >= cost[2] ? sample.color
+                        : new Color(.72f,.12f,.08f,1f);
                 }
             }
             template.gameObject.SetActive(false);
@@ -1536,6 +1589,10 @@ namespace ProjectX.UI
             int gold = config?.Money?.FirstOrDefault(value => value != null && value.Length >= 3 && value[0] == 60000)?[2] ?? 0;
             SetBoundText(divineView, "Layer/zhuangbeijuexingUI/shenzhu/juexingxiaohao/ConsumeBg/Value", gold.ToString());
             divineOnceButton.onClick.RemoveAllListeners();
+            divineOnceButton.interactable = config != null;
+            int[] skill = currentConfig?.PartSkills?.FirstOrDefault(row => row?.Length == 3 && row[0] == item.Slot);
+            string effect = skill == null ? "当前神铸等级无特效" : HeroCatalog.DescribeSkill(skill[1], skill[2]);
+            SetBoundText(divineView, "Layer/zhuangbeijuexingUI/shenzhu/fujiashuxing/Text_1", effect);
             divineOnceButton.onClick.AddListener(() =>
             {
                 if (config == null)
@@ -1561,14 +1618,36 @@ namespace ProjectX.UI
                 divineEquipment?.Invoke(item.Uid);
             });
             SetButtonLabel(divineView,
-                "Layer/zhuangbeijuexingUI/shenzhu/juexingxiaohao/Btn_shenzhu", "神铸");
+                "Layer/zhuangbeijuexingUI/shenzhu/juexingxiaohao/Btn_shenzhu", config == null ? "已满级" : "神铸");
             SetStrengthAllVisible(false);
-            BindButton(divineView, "Layer/zhuangbeijuexingUI/shenzhu/fujiashuxing/Btn_xiangxi", () =>
-            {
-                BindButton(divineEffectView, "Layer/Popup/Btn_close", () => divineEffectView.SetVisible(false));
-                ShowPopup(divineEffectView);
-            });
+            UnityEngine.Events.UnityAction showEffects = () => ShowDivineEffects(item);
+            BindButton(divineView, "Layer/zhuangbeijuexingUI/shenzhu/fujiashuxing/Btn_xiangxi", showEffects);
+            BindButton(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/shenzhu/Btn_shenzhutexiao", showEffects);
             SetEquipmentCultivationSubview(3);
+        }
+
+        private void ShowDivineEffects(DisplayRecord item)
+        {
+            if (divineEffects == null)
+            {
+                var template = Require(divineEffectView, "Layer/Popup/Item");
+                divineEffects = new VirtualList<string>(Require(divineEffectView, "Layer/Popup/ListView"),
+                    template, template.GetComponent<RectTransform>().rect.height,
+                    (row, text, index) => SetText(row, "Content", text));
+            }
+            int currentLevel = item.Equipment.GetLevel(4);
+            var rows = new List<string>();
+            foreach (var level in catalog.DivineLevels)
+            {
+                var skill = level.PartSkills?.FirstOrDefault(x => x?.Length == 3 && x[0] == item.Slot);
+                if (skill == null) continue;
+                string status = level.Level == currentLevel ? "当前" : level.Level < currentLevel ? "已达成" : "未达成";
+                rows.Add($"{level.Name} · {status}\n{HeroCatalog.DescribeSkill(skill[1], skill[2])}");
+            }
+            if (rows.Count == 0) rows.Add("该部位暂无神铸特效");
+            BindButton(divineEffectView, "Layer/Popup/Btn_close", () => divineEffectView.SetVisible(false));
+            ShowPopup(divineEffectView);
+            divineEffects.SetItems(rows);
         }
 
         private void SetEquipmentCultivationSubview(int mode)
@@ -1587,12 +1666,6 @@ namespace ProjectX.UI
                 () => { BindPopupDismiss(exchangeView, false); ShowPopup(exchangeView); });
             BindButton(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/juexing/Btn_yijianshengxing",
                 () => { BindPopupDismiss(autoStarView, false); ShowPopup(autoStarView); });
-            BindButton(divineView, "Layer/zhuangbeijuexingUI/shenzhu/fujiashuxing/Btn_xiangxi",
-                () =>
-                {
-                    BindButton(divineEffectView, "Layer/Popup/Btn_close", () => divineEffectView.SetVisible(false));
-                    ShowPopup(divineEffectView);
-                });
             BindButton(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/shenzhu/Btn_yijianshengjie",
                 () => { BindPopupDismiss(autoDivineView, false); ShowPopup(autoDivineView); });
             BindButton(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/shenzhu/Btn_yijianshengceng",
@@ -2306,6 +2379,13 @@ namespace ProjectX.UI
         {
             Text text = root.Find(path)?.GetComponent<Text>();
             if (text != null) text.text = value;
+        }
+
+        private static void BindExperience(UnityUiView view, string path, uint current, int required)
+        {
+            SetBoundText(view, path + "/Value", required > 0 ? $"{current}/{required}" : "已满级");
+            var bar = Require(view, path + "/LoadingBar").GetComponent<Image>();
+            bar.fillAmount = required > 0 ? Mathf.Clamp01(current / (float)required) : 1f;
         }
 
         private static void SetBoundText(UnityUiView view, string path, string value)

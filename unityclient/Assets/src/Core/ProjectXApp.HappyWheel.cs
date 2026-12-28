@@ -99,8 +99,9 @@ namespace ProjectX.Core
 
         private void OpenHappyWheelShop()
         {
-            TryHandleHappyWheelBack();
-            ShowShop();
+            if (!TryHandleHappyWheelBack()) return;
+            gameplayContentView?.SetVisible(false);
+            HandleShopClick();
         }
 
         private bool TryHandleHappyWheelBack()
@@ -151,6 +152,7 @@ namespace ProjectX.Core
             if (rewards == null || rewards.Count == 0) return;
             string summary = string.Join("、", rewards.GroupBy(value => value.Name)
                 .Select(group => $"{group.Key} +{group.Sum(value => (long)value.Amount)}"));
+            ShowToast($"获得{summary}", 2f);
             SetStatus($"HappyWheel reward received: {summary}; inventory and currencies remain server-authoritative.");
         }
 

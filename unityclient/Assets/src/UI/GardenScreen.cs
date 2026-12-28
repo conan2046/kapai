@@ -118,7 +118,7 @@ namespace ProjectX.UI
             states.Clear();foreach (GardenPlotSnapshot p in envelope.Plots) states[p.Id] = p;
             foreach (GameObject row in rows.Values) row.GetComponent<GardenCropRowView>().SetStock(0);
             foreach (GardenSeedStock seed in envelope.Stock ?? Array.Empty<GardenSeedStock>())
-                if(rows.TryGetValue(seed.CropId,out GameObject row))row.GetComponent<GardenCropRowView>().SetStock(seed.Count);
+                if(rows.TryGetValue(seed.CropId,out GameObject row))row.GetComponent<GardenCropRowView>().SetStock(seed.Count,seed.DurationMs);
             if(envelope.Operation==1){notice.text="种植成功";}
             if(envelope.Operation==4){confirmation.SetActive(false);actions.SetActive(false);ShowPlanting(true);notice.text="已铲除，可重新种植";}
             if(envelope.Operation==5){actions.SetActive(false);notice.text="收获成功";}
@@ -175,7 +175,8 @@ namespace ProjectX.UI
                 actions.SetActive(false);confirmation.SetActive(false);
                 Act(5);return;
             }
-            ShowPlanting(true);actions.SetActive(p.CropId>0);confirmation.SetActive(false);Refresh();
+            ShowPlanting(p.CropId == 0, keepSelection: true);
+            actions.SetActive(p.CropId>0);confirmation.SetActive(false);Refresh();
         }
         private void TogglePlanting()
         {
@@ -210,10 +211,10 @@ namespace ProjectX.UI
             seedPurchaseMinus.interactable=seedPurchaseMinus10.interactable=!pending&&purchaseQuantity>1;
             seedPurchasePlus.interactable=seedPurchasePlus10.interactable=!pending&&purchaseQuantity<limit;
         }
-        private void ShowPlanting(bool open)
+        private void ShowPlanting(bool open, bool keepSelection = false)
         {
             planting.SetActive(open);
-            if(!open){selected=0;RefreshSelection();}
+            if(!open && !keepSelection){selected=0;RefreshSelection();}
             if(drawerAnimation!=null)
             {
                 // Position and arrow states are authored in the prefab's clips.

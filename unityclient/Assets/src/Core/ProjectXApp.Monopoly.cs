@@ -203,7 +203,8 @@ namespace ProjectX.Core
         {
             EnsureErrorPresenter();
             if (bought >= maximum) return;
-            errorPresenter.ShowConfirmation("购买骰子", $"消耗{checked((uint)price)}（货币类型{checked((uint)useType)}）购买1次骰子？\n本轮已购买 {checked((uint)bought)}/{checked((uint)maximum)} 次。",
+            string currency = services.ShopCatalog.DescribeServerReward(checked((int)useType), 0, 1).Name;
+            errorPresenter.ShowConfirmation("购买骰子", $"消耗 {checked((uint)price)} {currency} 购买 1 次投掷机会？\n本轮已购买 {checked((uint)bought)}/{checked((uint)maximum)} 次。",
                 () => InvokeLuaOrFail(onMonopolyBuyRoll, "Monopoly.BuyRoll"));
         }
 
@@ -304,18 +305,7 @@ namespace ProjectX.Core
             monopolyHandView?.SetVisible(false);
             bool popped = PopUiStackWithHudRefresh();
             if (popped) gameplayContentView?.SetVisible(true);
-            if (popped && worldBattleInFlight)
-            {
-                // Restore the owner that was active before the guard overlay.
-                // Without this, ShowWorld() sees a stale Monopoly context and
-                // refuses to resume the ordinary World battle.
-                battlePlaybackContext = BattlePlaybackContext.World;
-                worldBattleBackgrounded = false;
-                worldBattleForegroundRequested = true;
-                if (worldChainNextStageId != 0
-                    && worldChainContinueCoroutine == null)
-                    ContinueWorldChain(worldChainNextStageId);
-            }
+            if (popped) ResumeWorldAfterOverlay(BattlePlaybackContext.Monopoly);
             return popped;
         }
     }

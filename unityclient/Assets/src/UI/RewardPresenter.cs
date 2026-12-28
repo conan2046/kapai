@@ -73,14 +73,24 @@ namespace ProjectX.UI
 
         public void SuspendSharedViewRendering()
         {
-            sharedViewRenderingSuspended = true;
+            SetStoryLayout(true);
             foreach (GameObject cell in cells)
                 if (cell != null) cell.SetActive(false);
         }
 
+        // Story renders a cloned row inside ListView. Other rewards use the original sibling.
+        private void SetStoryLayout(bool active)
+        {
+            sharedViewRenderingSuspended = active;
+            Require("ItemList").SetActive(!active);
+            Require("ListView").SetActive(active);
+            if (active) view.FindNode("Mask")?.SetActive(true);
+            else if (tips != null) tips.gameObject.SetActive(true);
+        }
+
         public void ResumeSharedViewRendering()
         {
-            sharedViewRenderingSuspended = false;
+            SetStoryLayout(false);
             closeButton.onClick.RemoveAllListeners();
             closeButton.onClick.AddListener(HandleClose);
             Render();
@@ -109,10 +119,10 @@ namespace ProjectX.UI
                 GameObject cell = cells[index];
                 string renderedName = names[index]?.text ?? string.Empty;
                 string renderedAmount = amounts[index]?.text ?? string.Empty;
-                if (!cell.activeSelf || renderedName != item.Name || renderedAmount != $"×{item.Amount}")
+                if (!cell.activeSelf || renderedName != item.Name || renderedAmount != item.Amount.ToString())
                 {
                     detail = $"cell={index}, active={cell.activeSelf}, name='{renderedName}'/'{item.Name}', "
-                        + $"amount='{renderedAmount}'/'×{item.Amount}'";
+                        + $"amount='{renderedAmount}'/'{item.Amount}'";
                     return false;
                 }
                 int visualQuality = ResolveVisualQuality(item);
@@ -243,7 +253,7 @@ namespace ProjectX.UI
                 if (!occupied) continue;
                 RewardRecord item = items[index];
                 names[index].text = item.Name;
-                amounts[index].text = $"×{item.Amount}";
+                amounts[index].text = item.Amount.ToString();
                 ApplyQualityFrame(qualityFrames[index], item);
                 ApplyIcon(icons[index], item);
                 Button itemButton = cell.GetComponent<Button>() ?? cell.AddComponent<Button>();
@@ -289,6 +299,7 @@ namespace ProjectX.UI
 
         private int ResolveVisualQuality(RewardRecord item)
         {
+            if (!string.IsNullOrEmpty(item.FaBaoPicture)) return item.Quality;
             RewardRecord configured = catalog.DescribeReward(item.Type, checked((int)item.Id), item.Amount);
             return configured.Quality > 0 ? configured.Quality : item.Quality;
         }
@@ -296,7 +307,11 @@ namespace ProjectX.UI
         private void ApplyIcon(Image image, RewardRecord item)
         {
             if (image == null) return;
-            Sprite sprite = itemIconResolver?.Invoke(item) ?? resources.LoadItemIcon(item.Picture);
+            Sprite sprite = !string.IsNullOrEmpty(item.FaBaoPicture)
+                ? resources.LoadFaBaoIcon(item.FaBaoPicture, out _)
+                : itemIconResolver?.Invoke(item) ?? (catalog.IsCocosHeroSoul(item.Type)
+                    ? resources.LoadHeroPortrait(item.Picture)
+                    : resources.LoadItemIcon(item.Picture));
             image.sprite = sprite;
             image.enabled = sprite != null;
             image.preserveAspect = true;

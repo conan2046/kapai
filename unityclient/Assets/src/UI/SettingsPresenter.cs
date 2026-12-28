@@ -33,6 +33,7 @@ namespace ProjectX.UI
         private readonly Toggle fullScreenToggle;
         private readonly List<Vector2Int> resolutionOptions = new List<Vector2Int>();
         private readonly Button saveDisplayButton;
+        private readonly Button desktopButton;
         private readonly Button returnToLoginButton;
         private readonly Button announcementButton;
         private readonly Button activationButton;
@@ -51,7 +52,7 @@ namespace ProjectX.UI
             PlayerStore player,
             CurrencyStore currencies, IUiResourceProvider resources, Action close, Action returnToLogin,
             Action<string> setStatus, bool singlePlayerMode = false, Action saveGame = null,
-            Action exitGame = null)
+            Action exitGame = null, Action desktopMode = null)
         {
             this.view = view ?? throw new ArgumentNullException(nameof(view));
             this.oneLevelFrame = oneLevelFrame ?? throw new ArgumentNullException(nameof(oneLevelFrame));
@@ -61,6 +62,10 @@ namespace ProjectX.UI
             this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
             this.setStatus = setStatus ?? (_ => { });
             this.singlePlayerMode = singlePlayerMode;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if (singlePlayerMode && desktopMode != null)
+                desktopButton = BindClick(view, "Layer/Panel/BtnList/DesktopMode", desktopMode);
+#endif
             musicMuted = Require<Toggle>(view, "Layer/Panel/SystemBg/CheckBox_1");
             musicSlider = Require<Slider>(view, "Layer/Panel/SystemBg/CheckBox_1/Slider");
             effectsMuted = Require<Toggle>(view, "Layer/Panel/SystemBg/CheckBox_2");
@@ -78,7 +83,8 @@ namespace ProjectX.UI
 
             if (singlePlayerMode)
             {
-            announcementButton = BindClick(view, "Layer/Panel/BtnList/Btn_1",
+                SetText(saveDisplayButton.transform.Find("BtnName"), "应用显示");
+                announcementButton = BindClick(view, "Layer/Panel/BtnList/Btn_1",
                     saveGame ?? throw new ArgumentNullException(nameof(saveGame)), true);
                 SetText(view, "Layer/Panel/BtnList/Btn_1/BtnName", "保存游戏");
             activationButton = BindClick(view, "Layer/Panel/BtnList/Btn_5", () => { }, true);
@@ -116,6 +122,7 @@ namespace ProjectX.UI
 
         public void Refresh()
         {
+            if (desktopButton != null) desktopButton.gameObject.SetActive(singlePlayerMode);
             SetActive(frameView, "Layer/GoldCheck", true);
             SetActive(frameView, "Layer/Panel_12/Bg/Btn_ListView", true);
             SetActive(view, "Layer/Panel/SystemBg/ImageBg", true);
@@ -147,6 +154,7 @@ namespace ProjectX.UI
 
         public void RefreshForTitle()
         {
+            if (desktopButton != null) desktopButton.gameObject.SetActive(false);
             ConfigureFrame(null);
             SetText(frameView, "Layer/Panel_12/Title/TitleName", "游戏设置");
             SetActive(frameView, "Layer/GoldCheck", false);
@@ -284,7 +292,7 @@ namespace ProjectX.UI
             resolutionDropdown.onValueChanged.AddListener(NormalizePendingResolutionSelection);
             fullScreenToggle.onValueChanged.AddListener(_ =>
             {
-                if (!refreshingDisplay) setStatus("显示模式已修改，点击保存后生效。");
+                if (!refreshingDisplay) setStatus("显示模式已修改，应用后生效。");
             });
             RefreshDisplayControls();
         }
@@ -319,10 +327,10 @@ namespace ProjectX.UI
                 resolutionDropdown.SetValueWithoutNotify(resolvedIndex);
                 resolutionDropdown.RefreshShownValue();
                 refreshingDisplay = false;
-                setStatus($"{requested.x} x {requested.y} 超过当前屏幕 {displayLimit.x} x {displayLimit.y}，已重置为 {resolved.x} x {resolved.y}；点击保存后生效。");
+                setStatus($"{requested.x} x {requested.y} 超过当前屏幕 {displayLimit.x} x {displayLimit.y}，已重置为 {resolved.x} x {resolved.y}，应用后生效。");
                 return;
             }
-            setStatus($"已选择 {resolved.x} x {resolved.y}，点击保存后生效。");
+            setStatus($"已选择 {resolved.x} x {resolved.y}，应用后生效。");
         }
 
         private void SaveDisplaySelection()

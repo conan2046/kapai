@@ -40,6 +40,7 @@ namespace ProjectX.UI
         private readonly Button closedBoxButton;
         private readonly Button openedBoxButton;
         private readonly List<Button> rewardIconButtons = new List<Button>();
+        private readonly List<WorldConfiguredReward> levelRewards = new List<WorldConfiguredReward>(3);
         private readonly Dictionary<int, Button> sourceRouteButtons = new Dictionary<int, Button>();
         private readonly Dictionary<int, Button> stageHitButtons = new Dictionary<int, Button>();
         private GameObject modal;
@@ -274,19 +275,24 @@ namespace ProjectX.UI
             CloseImportedModals();
             errorPresenter.ShowHelp("每章节有4个列传关卡，玩家可通过关卡了解神将的传奇故事。\n每日挑战次数有限，挑战消耗5点体力。");
         }
-        public void ShowItemSource()
+        private void ShowItemSource(int index)
         {
+            if (index < 0 || index >= levelRewards.Count) return;
+            WorldConfiguredReward reward = levelRewards[index];
+            string name = reward.Type == CurrencyIds.Gold ? "金币"
+                : reward.Type == CurrencyIds.BoundPremium ? "绑定元宝"
+                : reward.Type == CurrencyIds.Soul ? "将魂" : "关卡奖励";
             CloseImportedModals();
             resumeLevelAfterModal = levelView?.GameObject?.activeSelf == true;
             if (resumeLevelAfterModal) levelView.SetVisible(false);
             SetViewText(itemSourceView, "Layer/Popup/Title/Title", "获取途径");
-            SetViewText(itemSourceView, "Layer/Popup/Panel_name/txt_name", "关卡奖励");
+            SetViewText(itemSourceView, "Layer/Popup/Panel_name/txt_name", $"{name} ×{reward.Amount}");
             SetViewText(itemSourceView, "Layer/Popup/Panel_name/txt_tips", "挑战列传关卡可获得");
             SetViewText(itemSourceView, "Layer/Popup/Panel_name/txt_num", string.Empty);
             Image sourceIcon = FindViewNode(itemSourceView, "Layer/Popup/Panel_name/Panel_icon/Icon")?.GetComponent<Image>();
             if (sourceIcon != null)
             {
-                sourceIcon.sprite = resources.LoadItemIcon(3005);
+                sourceIcon.sprite = resources.LoadItemIcon(RewardPicture(reward.Type));
                 sourceIcon.preserveAspect = true;
                 sourceIcon.color = Color.white;
             }
@@ -520,7 +526,23 @@ namespace ProjectX.UI
             enemyFallback.gameObject.SetActive(!loaded);
             if (loaded)
             {
-                enemyModel.transform.localScale = Vector3.one * .8f;
+                // Keep the feet on the platform and leave the vertical nameplate clear.
+                Transform node = enemyModel.transform.parent;
+                Rect area = ((RectTransform)node.parent).rect;
+                var nameplate = (RectTransform)node.parent.Find("Namebg");
+                float right = nameplate == null ? area.xMax : nameplate.localPosition.x + nameplate.rect.xMin;
+                Vector2 origin = node.localPosition;
+                Rect pose = enemyModel.MeasurePoseBounds();
+                float width = Mathf.Abs(node.localScale.x);
+                float height = Mathf.Abs(node.localScale.y);
+                float scale = Mathf.Min(.8f,
+                    (area.yMax - origin.y) / Mathf.Max(1f, pose.yMax * height),
+                    (right - area.xMin) / Mathf.Max(1f, pose.width * width));
+                // Keep the authored center whenever the entire animation fits there.
+                float x = Mathf.Clamp(origin.x, area.xMin - pose.xMin * width * scale,
+                    right - pose.xMax * width * scale);
+                enemyModel.transform.localPosition = Vector3.right * ((x - origin.x) / node.localScale.x);
+                enemyModel.transform.localScale = Vector3.one * scale;
                 enemyFallback.sprite = null;
             }
             else
@@ -659,7 +681,8 @@ namespace ProjectX.UI
                 Button button = icon.GetComponent<Button>() ?? icon.gameObject.AddComponent<Button>();
                 button.targetGraphic = icon.GetComponent<Graphic>();
                 button.onClick.RemoveAllListeners();
-                button.onClick.AddListener(ShowItemSource);
+                int slot = index - 1;
+                button.onClick.AddListener(() => ShowItemSource(slot));
                 rewardIconButtons.Add(button);
             }
         }
@@ -696,15 +719,18 @@ namespace ProjectX.UI
         {
             Transform root = levelView.GameObject.transform;
             renderedLevelRewardCount = 0;
+            levelRewards.Clear();
+            if (rewards != null)
+                levelRewards.AddRange(rewards.Where(reward => reward.Amount > 0).Take(3));
             for (int index = 0; index < 3; index++)
             {
                 Transform slot = root.Find($"Popup/ListView/Icon_{index + 1}");
                 if (slot == null) continue;
-                bool active = rewards != null && index < rewards.Count;
+                bool active = index < levelRewards.Count;
                 slot.gameObject.SetActive(active);
                 if (!active) continue;
 
-                WorldConfiguredReward reward = rewards[index];
+                WorldConfiguredReward reward = levelRewards[index];
                 if (RenderItemCell(slot, RewardPicture(reward.Type), reward.Amount, 3, false))
                     renderedLevelRewardCount++;
             }
@@ -772,13 +798,6 @@ namespace ProjectX.UI
             rewardView.ShowPopup();
             sharedRewardPresenter.SuspendSharedViewRendering();
             modalAcknowledge = acknowledge;
-            GameObject rewardLayer = FindViewNode(rewardView, "Layer")
-                ?? throw new InvalidOperationException("FengShenStory reward modal is missing Layer.");
-            Image rewardDimmer = rewardLayer.GetComponent<Image>();
-            if (rewardDimmer == null) rewardDimmer = rewardLayer.AddComponent<Image>();
-            rewardDimmer.color = new Color(0f, 0f, 0f,
-                1f - Mathf.GammaToLinearSpace(1f - 150f / 255f));
-            rewardDimmer.raycastTarget = true;
             SetViewText(rewardView, "Layer/Popup/Title/Title_1", title);
             SetViewVisible(rewardView, "Layer/Popup/Title/Title_1", true);
             SetViewVisible(rewardView, "Layer/Popup/Title/Title_2", false);
@@ -818,7 +837,6 @@ namespace ProjectX.UI
                 ?? throw new InvalidOperationException("FengShenStory reward row template is missing.");
             Transform list = FindViewNode(rewardView, "Layer/Popup/ListView")?.transform
                 ?? throw new InvalidOperationException("FengShenStory reward list is missing.");
-            template.SetActive(false);
             rewardRuntimeRow = UnityEngine.Object.Instantiate(template, list, false);
             rewardRuntimeRow.name = "RuntimeFengShenRewardRow";
             rewardRuntimeRow.SetActive(true);

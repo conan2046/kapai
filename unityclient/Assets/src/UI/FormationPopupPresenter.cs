@@ -125,7 +125,7 @@ namespace ProjectX.UI
 
         public void Render()
         {
-            list.SetItems(Definitions);
+            list.SetItemsPreservingScroll(Definitions);
             FormationDefinition definition = Array.Find(Definitions, item => item.Id == selectedFormationId);
             if (definition.Id == 0) definition = Definitions[0];
             for (int grid = 1; grid <= 9; grid++)

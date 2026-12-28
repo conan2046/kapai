@@ -46,11 +46,20 @@ namespace ProjectX.Editor
 
         public static void BuildOfflineCheck(string scenario, string runId)
         {
+            if (scenario == "desktop")
+            {
+                string check = Path.Combine(Application.temporaryCachePath, "ProjectX-Checks",
+                    Guid.ParseExact(runId,"N").ToString("N"));
+                if (!File.Exists(Path.Combine(check,"setup.txt")) ||
+                    !File.Exists(Path.Combine(check,"Saves","Slot01","projectx.db")))
+                    throw new InvalidOperationException("A prepared desktop validation slot is required.");
+                using (File.Open(Path.Combine(check,"started"),FileMode.CreateNew,FileAccess.Write)) { }
+            }
             string directory = Path.Combine(Directory.GetParent(Application.dataPath).Parent.FullName,
                 ".local", "steam-offline", DateTime.Now.ToString("yyyyMMdd-HHmmss"), "ProjectX");
             if (Directory.Exists(directory)) throw new IOException("Check output already exists.");
             SessionState.SetString("ProjectX.CheckPackage", directory);
-            if (!new[]{"normal","retry","loss","resume","frontier","last","both"}.Contains(scenario)) throw new ArgumentException();
+            if (!new[]{"normal","retry","loss","resume","frontier","last","both","desktop"}.Contains(scenario)) throw new ArgumentException();
             const string env = "PROJECTX_OFFLINE_CHECK";
             string previous = Environment.GetEnvironmentVariable(env);
             try

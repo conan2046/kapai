@@ -192,6 +192,7 @@ namespace ProjectX.UI
         private readonly ScrollRect stageMapScroll;
         private readonly RectTransform stageMapContent;
         private UnityNativeWorldStagePlayerAnimation stagePlayerModel;
+        private readonly Dictionary<int, float> monsterPoseTops = new Dictionary<int, float>();
         // 最近一次渲染使用的地图视觉（走位需要按 role_coor 解析起终点）
         private WorldMapVisualDefinition stageMapVisual;
         // 连战走位进行中：Render 不再改写主角与镜头，改由 PlayStageWalk 逐帧接管。
@@ -414,6 +415,12 @@ namespace ProjectX.UI
             suppressChainAutoCallback = false;
         }
 
+        public void SetChainAutoNextState(bool value)
+        {
+            chainAutoNext = value;
+            Find(mapView, "bg/CheckBox_2")?.GetComponent<Toggle>()?.SetIsOnWithoutNotify(value);
+        }
+
         private void BindChainControls()
         {
             if (Find(mapView, "bg/Button_1") != null)
@@ -442,7 +449,7 @@ namespace ProjectX.UI
             if (autoNextNode != null)
             {
                 Toggle autoNext = autoNextNode.GetComponent<Toggle>() ?? autoNextNode.AddComponent<Toggle>();
-                autoNext.isOn = chainAutoNext;
+                autoNext.SetIsOnWithoutNotify(chainAutoNext);
                 autoNext.onValueChanged.RemoveAllListeners();
                 autoNext.onValueChanged.AddListener(value =>
                 {
@@ -951,13 +958,11 @@ namespace ProjectX.UI
             bool currentStage = stage.Id == store.CurrentStageId;
             if (speech != null)
             {
-                speech.gameObject.SetActive(currentStage);
-                if (currentStage && WorldVisualCatalog.TryGetStage(stage.Id,
-                    out WorldStageVisualDefinition currentVisual))
-                {
-                    Text speechText = speech.Find("Text_1_4")?.GetComponent<Text>();
-                    if (speechText != null) speechText.text = currentVisual.Description;
-                }
+                Text speechText = speech.Find("Text_1_4")?.GetComponent<Text>();
+                string line = currentStage && WorldVisualCatalog.TryGetStage(stage.Id,
+                    out WorldStageVisualDefinition currentVisual) ? currentVisual.Description : null;
+                if (speechText != null) speechText.text = line ?? string.Empty;
+                speech.gameObject.SetActive(speechText != null && !string.IsNullOrWhiteSpace(line));
             }
             Transform battle = node.transform.Find("zhandou");
             if (battle != null) battle.gameObject.SetActive(currentStage);
@@ -1146,7 +1151,7 @@ namespace ProjectX.UI
             return coordinates[coordinates.Count - 1].y;
         }
 
-        private static void RenderMonsterModel(Transform host, uint stageId)
+        private void RenderMonsterModel(Transform host, uint stageId)
         {
             Transform old = host.Find("RuntimeMonster");
             if (!WorldVisualCatalog.TryGetStage(stageId, out WorldStageVisualDefinition visual)
@@ -1168,6 +1173,24 @@ namespace ProjectX.UI
                 ?? value.AddComponent<UnityNativeHeroPreviewAnimation>();
             bool loaded = player.LoadFormationAction(visual.MonsterPicture, 0);
             value.SetActive(loaded);
+            if (!loaded) return;
+            rect.SetAsFirstSibling();
+            // Use a stable upper bound for all idle frames, not the current frame.
+            // Keep the star offsets authored in the prefab when moving the label.
+            var label = host.Find("Text_name") as RectTransform;
+            if (label == null) return;
+            if (!monsterPoseTops.TryGetValue(visual.MonsterPicture, out float poseTop))
+                monsterPoseTops.Add(visual.MonsterPicture, poseTop = player.MeasurePoseTop());
+            float top = rect.localPosition.y + poseTop * rect.localScale.y;
+            float shift = top + 9f - (label.localPosition.y + label.rect.yMin);
+            label.localPosition += Vector3.up * shift;
+            for (int i = 0; i < 3; i++)
+            {
+                Transform bright = host.Find("laingxing_" + i);
+                Transform dark = host.Find("anxing_" + i);
+                if (bright != null) bright.localPosition += Vector3.up * shift;
+                if (dark != null) dark.localPosition += Vector3.up * shift;
+            }
         }
 
         private void Bind(UnityUiView view, string path, Action action, bool createCanvasProxy = false,

@@ -141,6 +141,9 @@ bool CUnityCurrencyEventTransaction::Commit(const char* source,uint16 type,int v
             break;
         }
     }
+    // A duplicate book can be sold after the normal gold award was sent.
+    // Publish the committed balance even when the library revision is unchanged.
+    if(includeInventory && money!=user->m_money)user->SendUpdateInfo(EUUT_Money);
     if(includeInventory&&savedLibrary.revision!=user->m_unityLibrary.revision)CUnityLibraryService::Sync(user);
     if(!GlobalEvents().DrainJournal(user))std::cout<<"[GlobalEventJournal] currency command delivery pending role="<<user->GetRoleId()<<std::endl;
     return true;

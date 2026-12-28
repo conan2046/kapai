@@ -125,8 +125,32 @@ namespace ProjectX.Core
             ShowWorldBattleResultNow(stars, BattlePlaybackContext.FengShenStory);
         }
 
+        private void ResumeWorldAfterOverlay(BattlePlaybackContext overlay)
+        {
+            // Only a replay that took ownership can interrupt a running chain.
+            // Closing a menu without fighting must not resend a stage in transit.
+            if (battlePlaybackContext != overlay || !WorldChainRunning) return;
+            battlePlaybackContext = BattlePlaybackContext.World;
+            worldBattlePlaybackPresenter = worldBattleWorldPresenter;
+            if (worldBattleRuntime.PendingResult)
+            {
+                if (worldBattlePlaybackCoroutine == null)
+                    ShowWorldBattleResultNow(worldBattleRuntime.PendingStars, BattlePlaybackContext.World);
+            }
+            else if (worldChainNextStageId != 0 && worldChainContinueCoroutine == null)
+                ContinueWorldChain(worldChainNextStageId);
+        }
+
         private void ShowWorldBattleResultNow(int stars, BattlePlaybackContext context)
         {
+            // A background boss can finish while a story or board fight owns
+            // the shared settlement panel. Keep the result until that page exits.
+            if (context == BattlePlaybackContext.World && battlePlaybackContext != context)
+            {
+                worldBattleRuntime.PendingStars = stars;
+                worldBattleRuntime.PendingResult = true;
+                return;
+            }
             EnsureWorldOutcomePresenter();
             WorldBattlePlaybackPresenter playbackPresenter = GetBattlePlaybackPresenter(context);
             if (worldChainAutoSettlementCoroutine != null)
@@ -136,6 +160,12 @@ namespace ProjectX.Core
                 worldChainAutoSettlementCoroutine = null;
             }
             bool fengShenStory = context == BattlePlaybackContext.FengShenStory;
+            if (!fengShenStory && desktopStop)
+            {
+                desktopStop = false;
+                if (worldChainAuto) SetWorldChainAuto(false);
+                if (worldChainAutoNext) SetWorldChainAutoNext(false);
+            }
             if (!fengShenStory && !CanShowWorldBattleUi())
             {
                 // 玩家已经离开当前章节：结算仍以协议为准，但战斗层不能重新
@@ -187,6 +217,8 @@ namespace ProjectX.Core
 
         public void StopExpedition(string reason)
         {
+            desktopStop = false;
+            pendingAutoNextChapter = 0;
             if (worldBattlePlaybackCoroutine != null) StopCoroutine(worldBattlePlaybackCoroutine);
             worldBattlePlaybackCoroutine = null;
             worldBattleInFlight = false;
@@ -229,6 +261,9 @@ namespace ProjectX.Core
 
         private void ResetBattlePlaybackStateAfterDisconnect()
         {
+            ExitDesktop();
+            desktopStop = false;
+            pendingAutoNextChapter = 0;
             if (worldBattlePlaybackCoroutine != null) StopCoroutine(worldBattlePlaybackCoroutine);
             if (fengShenBattlePlaybackCoroutine != null) StopCoroutine(fengShenBattlePlaybackCoroutine);
             if (monopolyBattlePlaybackCoroutine != null) StopCoroutine(monopolyBattlePlaybackCoroutine);

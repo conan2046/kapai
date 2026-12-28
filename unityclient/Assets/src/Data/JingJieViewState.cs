@@ -24,6 +24,15 @@ namespace ProjectX.Data
         private float observedAt;
         private bool upgradeEffectPending;
 
+        public bool ApplyTrialSnapshot(JingJieSnapshot snapshot, JingJieTrial trial, string lastHandledId)
+        {
+            // A settlement sent just before the acknowledgement can still contain the completed trial.
+            bool big = trial?.Big == true;
+            if (!ApplySnapshot(snapshot, big)) return false;
+            if (big && trial.Id != lastHandledId) BeginUpgrade();
+            return true;
+        }
+
         public bool ApplySnapshot(JingJieSnapshot snapshot, bool suppressUpgradeEffect = false)
         {
             if(snapshot==null || snapshot.Id<1 || snapshot.Id>550 || snapshot.IntervalMilliseconds<=0)

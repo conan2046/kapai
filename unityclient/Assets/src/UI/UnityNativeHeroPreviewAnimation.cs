@@ -10,6 +10,7 @@ namespace ProjectX.UI
     {
         private Animator animator;
         private Image visual;
+        private AnimationClip currentClip;
         private string currentStateName;
         private bool pendingPlay;
 
@@ -73,10 +74,32 @@ namespace ProjectX.UI
             currentStateName = stateName;
             pendingPlay = true;
             // Hidden pages still need their first Sprite, but have no active state machine.
+            currentClip = actionClip;
             actionClip.SampleAnimation(gameObject, 0f);
             gameObject.SetActive(true);
             PlayPendingAction();
             return true;
+        }
+
+        // Called immediately after loading, before the first rendered frame.
+        // Hero animation clips animate both the sprite size and its vertical offset.
+        internal float MeasurePoseTop() => MeasurePoseBounds().yMax;
+
+        internal Rect MeasurePoseBounds()
+        {
+            RectTransform frame = visual.rectTransform;
+            Rect bounds = frame.rect;
+            bounds.position += (Vector2)frame.localPosition;
+            int count = Mathf.CeilToInt(currentClip.length * currentClip.frameRate);
+            for (int i = 1; i < count; i++)
+            {
+                currentClip.SampleAnimation(gameObject, i / currentClip.frameRate);
+                Vector2 offset = frame.localPosition;
+                bounds.min = Vector2.Min(bounds.min, offset + frame.rect.min);
+                bounds.max = Vector2.Max(bounds.max, offset + frame.rect.max);
+            }
+            currentClip.SampleAnimation(gameObject, 0f);
+            return bounds;
         }
 
         public void Hide()

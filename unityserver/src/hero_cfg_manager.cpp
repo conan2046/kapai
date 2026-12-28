@@ -131,7 +131,8 @@ bool CHeroCfgManager::InitHeroBreakCfg()
 		cout << "CHeroCfgManager::InitHeroBreakCfg >> LoadJosnValue error " << endl;
 		return false;
 	}
-	uint8 sumAttr = 0;
+	// Breakthroughs 13-15 accumulate 260, 301 and 345 respectively.
+	uint16 sumAttr = 0;
 	for (uint32 i = 0; i < _para.Size(); i++)
 	{
 		const rapidjson::Value &data = _para[i];
@@ -139,7 +140,10 @@ bool CHeroCfgManager::InitHeroBreakCfg()
 		uint16 breakLevel = data[titleArrs[0]].GetInt();
 		ReadMultiCost(data[titleArrs[1]], costs);
 		uint8 lvCnd = data[titleArrs[2]].GetInt();
-		sumAttr += data[titleArrs[3]].GetInt();
+		const int gain = data[titleArrs[3]].GetInt();
+		if (gain < 0 || gain > 0xffff - sumAttr)
+			return false;
+		sumAttr += static_cast<uint16>(gain);
 		CostMap costMap;
 		for (U16tDblMapIt it = m_costRatio.begin(); it != m_costRatio.end(); ++it)
 		{

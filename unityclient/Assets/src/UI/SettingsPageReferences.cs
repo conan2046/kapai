@@ -11,6 +11,8 @@ namespace ProjectX.UI
         [SerializeField] private GameObject musicToggle;
         [SerializeField] private GameObject resolutionDropdown;
         [SerializeField] private GameObject fullScreenToggle;
+        [SerializeField] private GameObject desktopStage;
+        public GameObject DesktopStage => desktopStage;
 
         public GameObject ActivationButton => activationButton;
         public GameObject SaveDisplayButton => saveDisplayButton;

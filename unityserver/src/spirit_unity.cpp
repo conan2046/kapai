@@ -19,7 +19,7 @@ using V=rapidjson::Value;using A=rapidjson::Document::AllocatorType;
 using Costs=std::vector<std::pair<int,int64>>;
 struct ArrayLevel {int id=0,level=0,next=0,cap=0,rate=0,craft=0;int64 storage=0;Costs costs;};
 struct RootLevel {int id=0,type=0,level=0,next=0,growth=0,yield=0;int64 spiritCost=0;bool maximum=false;std::string name;Costs costs;std::vector<int> positions;std::vector<std::pair<int,int>> attributes;};
-struct Config {std::map<int,ArrayLevel> arrays;std::map<int,RootLevel> roots;};
+struct Config {std::map<int,ArrayLevel> arrays;std::map<int,RootLevel> roots;std::array<int,6> first{};std::map<int,spirit::PositionAttributes> cumulative;};
 std::string Q(const std::string& text){std::string s="'";for(char c:text){s+=c;if(c=='\'')s+='\'';}return s+"'";}
 void SQL(gyu::db::CDatabaseSql* db,const std::string& sql){if(!db->Query(sql.c_str()))throw std::runtime_error("聚灵阵存档失败");}
 int N(const V& r,const char* k){if(!r.IsObject()||!r.HasMember(k)||!r[k].IsInt())throw std::runtime_error(std::string("聚灵阵配置字段错误：")+k);return r[k].GetInt();}
@@ -49,14 +49,31 @@ Config ReadConfig()
         if(!r.HasMember("target_positions")||!r["target_positions"].IsArray()||!r.HasMember("combat_attributes")||!r["combat_attributes"].IsArray())throw std::runtime_error("灵根站位或属性配置错误");
         for(rapidjson::SizeType j=0;j<r["target_positions"].Size();++j){const auto& p=r["target_positions"][j];if(!p.IsInt())throw std::runtime_error("灵根目标站位须为整数1..5");v.positions.push_back(p.GetInt());}
         for(rapidjson::SizeType j=0;j<r["combat_attributes"].Size();++j){const auto& p=r["combat_attributes"][j];if(!p.IsArray()||p.Size()!=2||!p[0].IsInt()||!p[1].IsInt())throw std::runtime_error("灵根属性须为整数ID及值");v.attributes.emplace_back(p[0].GetInt(),p[1].GetInt());}
-        spirit::PositionAttributes check;spirit::AddLevelAttributes(check,v.positions,v.attributes);out.roots[v.id]=v;
+        out.roots[v.id]=v;
     }
     for(auto& entry:out.roots){auto& v=entry.second;auto next=rootLevels.find({v.type,v.level+1});if(!v.maximum){if(next==rootLevels.end())throw std::runtime_error("灵根缺少下一等级配置");v.next=next->second;}else if(next!=rootLevels.end())throw std::runtime_error("满级灵根之后仍有启用等级");}
-    for(int type=1;type<=5;++type){int expected=-1;for(const auto& v:rootLevels)if(v.first.first==type){if(expected>=0&&v.first.second!=expected)throw std::runtime_error("各灵根等级必须连续");expected=v.first.second+1;}}
+    // The index is ordered by (root type, level), independent of record IDs.
+    for(int type=1;type<=5;++type){
+        int expected=-1;
+        spirit::PositionAttributes totals;
+        for(const auto& entry:rootLevels){
+            if(entry.first.first!=type)continue;
+            const auto& row=out.roots.at(entry.second);
+            if(expected>=0&&row.level!=expected)throw std::runtime_error("各灵根等级必须连续");
+            if(expected<0)out.first[type]=row.id;
+            spirit::AddLevelAttributes(totals,row.positions,row.attributes);
+            out.cumulative.emplace(row.id,totals);
+            expected=row.level+1;
+        }
+    }
     return out;
 }
 int InitialArray(const Config& c){int id=0,level=INT_MAX;for(const auto& v:c.arrays)if(v.second.level<level){id=v.first;level=v.second.level;}return id;}
-int InitialRoot(const Config& c,int type){int id=0,level=INT_MAX;for(const auto& v:c.roots)if(v.second.type==type&&v.second.level<level){id=v.first;level=v.second.level;}return id;}
+const Config& Definitions()
+{
+    static const Config config=ReadConfig();
+    return config;
+}
 int OpenLevel(){auto data=Read("json/dongfu_building.json");int level=0;for(rapidjson::SizeType i=0;i<data.Size();++i){const auto& r=data[i];if(N(r,"enabled")!=1||!r.HasMember("function_type")||!r["function_type"].IsString()||std::string(r["function_type"].GetString())!="spirit")continue;if(level||N(r,"open_level")<1)throw std::runtime_error("聚灵阵建筑配置重复或开放等级错误");level=N(r,"open_level");}return level;}
 void EnsureSchema(gyu::db::CDatabaseSql* db)
 {
@@ -66,7 +83,19 @@ void EnsureSchema(gyu::db::CDatabaseSql* db)
 SUnitySpiritBonus BuildBonus(const Config& c,const std::array<int,6>& records)
 {
     SUnitySpiritBonus result;spirit::PositionAttributes totals;int64 growth=0,yield=0;
-    for(int type=1;type<=5;++type){if(!records[type])continue;const auto& current=c.roots.at(records[type]);growth+=current.growth;yield+=current.yield;int id=InitialRoot(c,type);while(id){const auto& row=c.roots.at(id);spirit::AddLevelAttributes(totals,row.positions,row.attributes);if(id==current.id)break;id=row.next;}if(id!=current.id)throw std::runtime_error("灵根等级不在对应升级链中");}
+    for(int type=1;type<=5;++type){
+        if(!records[type])continue;
+        const auto& current=c.roots.at(records[type]);
+        if(current.type!=type)throw std::runtime_error("灵根等级不在对应升级链中");
+        growth+=current.growth;
+        yield+=current.yield;
+        const auto& cumulative=c.cumulative.at(current.id);
+        for(int slot=1;slot<=5;++slot)for(const auto& attr:cumulative[slot]){
+            int& value=totals[slot][attr.first];
+            if(attr.second>INT_MAX-value)throw std::overflow_error("Spirit position attribute overflow");
+            value+=attr.second;
+        }
+    }
     if(growth>=10000||yield>INT_MAX)throw std::runtime_error("五行灵根生产加成总值超出范围");result.growth=static_cast<int>(growth);result.yield=static_cast<int>(yield);
     for(int slot=1;slot<=5;++slot)for(const auto& attr:totals[slot])result.positionAttributes[slot].emplace_back(static_cast<uint16>(attr.first),attr.second);return result;
 }
@@ -85,7 +114,7 @@ void ReadState(CUser* u,gyu::db::CDatabaseSql* db,const Config& c)
     bool unlocked=c.arrays.count(u->m_unitySpiritRecord)&&u->m_unitySpiritOpenLevel>0&&u->GetLevel()>=u->m_unitySpiritOpenLevel;
     u->m_unitySpiritWallet.bonus=CUnityAlchemyService::SpiritBonus(u);u->m_unitySpiritWallet.rate=unlocked?c.arrays.at(u->m_unitySpiritRecord).rate:0;if(c.arrays.count(u->m_unitySpiritRecord))u->m_unitySpiritWallet.capacity=c.arrays.at(u->m_unitySpiritRecord).storage;u->m_unitySpiritWallet.amount=std::min(u->m_unitySpiritWallet.amount,u->m_unitySpiritWallet.capacity);if(u->m_unitySpiritWallet.period!=5000)u->m_unitySpiritWallet.remainder=0;u->m_unitySpiritWallet.period=5000;if(u->m_unitySpiritWallet.amount>=u->m_unitySpiritWallet.capacity)u->m_unitySpiritWallet.remainder=0;SaveWallet(u,db);
     u->m_unitySpiritRoots.fill(0);
-    for(int type=1;type<=5;++type){int initial=InitialRoot(c,type);if(!initial)continue;SQL(db,"INSERT OR IGNORE INTO unity_spirit_root VALUES("+std::to_string(u->GetRoleId())+","+std::to_string(type)+","+std::to_string(initial)+")");SQL(db,"SELECT record_id FROM unity_spirit_root WHERE role_id="+std::to_string(u->GetRoleId())+" AND root_type="+std::to_string(type));char** root=db->GetRow();int id=root?atoi(root[0]):initial;if(!c.roots.count(id)||c.roots.at(id).type!=type)throw std::runtime_error("当前灵根等级配置失效");u->m_unitySpiritRoots[type]=id;}
+    for(int type=1;type<=5;++type){int initial=c.first[type];if(!initial)continue;SQL(db,"INSERT OR IGNORE INTO unity_spirit_root VALUES("+std::to_string(u->GetRoleId())+","+std::to_string(type)+","+std::to_string(initial)+")");SQL(db,"SELECT record_id FROM unity_spirit_root WHERE role_id="+std::to_string(u->GetRoleId())+" AND root_type="+std::to_string(type));char** root=db->GetRow();int id=root?atoi(root[0]):initial;if(!c.roots.count(id)||c.roots.at(id).type!=type)throw std::runtime_error("当前灵根等级配置失效");u->m_unitySpiritRoots[type]=id;}
     u->m_unitySpiritBonus=c.arrays.empty()?SUnitySpiritBonus():BuildBonus(c,u->m_unitySpiritRoots);
 }
 V Attrs(const std::vector<std::pair<int,int>>& attrs,A& a){V values(rapidjson::kArrayType);for(const auto& x:attrs){V p(rapidjson::kArrayType);p.PushBack(x.first,a);p.PushBack(x.second,a);values.PushBack(p,a);}return values;}
@@ -113,13 +142,13 @@ void CUnitySpiritService::Load(CUser* u)
 {
     u->m_unitySpiritBonus=SUnitySpiritBonus();u->m_unitySpiritRoots.fill(0);u->m_unitySpiritWallet=spirit::Wallet();u->m_unitySpiritRecord=0;u->m_unitySpiritRevision=0;u->m_unitySpiritOpenLevel=0;
     CGetDbConnect connection;auto* db=connection.GetDbConnect();if(!db||!db->IsSqlite())return;bool transaction=false;
-    try{auto c=ReadConfig();SQL(db,"BEGIN IMMEDIATE");transaction=true;ReadState(u,db,c);SQL(db,"COMMIT");transaction=false;Send(u,Envelope(u,c,0,"",""));}catch(const std::exception& e){if(transaction)db->Query("ROLLBACK");u->m_unitySpiritBonus=SUnitySpiritBonus();u->m_unitySpiritWallet.rate=0;cout<<"[UnitySpirit] "<<e.what()<<endl;}
+    try{const auto& c=Definitions();SQL(db,"BEGIN IMMEDIATE");transaction=true;ReadState(u,db,c);SQL(db,"COMMIT");transaction=false;Send(u,Envelope(u,c,0,"",""));}catch(const std::exception& e){if(transaction)db->Query("ROLLBACK");u->m_unitySpiritBonus=SUnitySpiritBonus();u->m_unitySpiritWallet.rate=0;cout<<"[UnitySpirit] "<<e.what()<<endl;}
 }
 bool CUnitySpiritService::ChangeResource(CUser* u,int64 amount)
 {
     if(!u)return false;boost::recursive_mutex::scoped_lock lock(u->m_mutex);CGetDbConnect connection;auto* db=connection.GetDbConnect();if(!db||!db->IsSqlite())return false;
     auto before=u->m_unitySpiritWallet;bool transaction=false;
-    try{auto config=ReadConfig();SQL(db,"SAVEPOINT spirit_resource");transaction=true;ReadState(u,db,config);auto& w=u->m_unitySpiritWallet;
+    try{const auto& config=Definitions();SQL(db,"SAVEPOINT spirit_resource");transaction=true;ReadState(u,db,config);auto& w=u->m_unitySpiritWallet;
         if(amount<0){if(amount==INT64_MIN||w.amount< -amount)throw std::runtime_error("灵气不足");w.amount+=amount;}
         else w.amount+=std::min(amount,w.capacity-w.amount);
         if(w.amount>=w.capacity)w.remainder=0;SaveWallet(u,db);SQL(db,"RELEASE spirit_resource");transaction=false;Send(u,Envelope(u,config,0,"",""));return true;
@@ -127,14 +156,14 @@ bool CUnitySpiritService::ChangeResource(CUser* u,int64 amount)
 }
 int64 CUnitySpiritService::Resource(CUser* u){return u?u->m_unitySpiritWallet.amount:0;}
 SUnitySpiritBonus CUnitySpiritService::Bonus(CUser* u){return u->m_unitySpiritOpenLevel>0&&u->GetLevel()>=u->m_unitySpiritOpenLevel?u->m_unitySpiritBonus:SUnitySpiritBonus();}
-int CUnitySpiritService::CraftReduction(CUser* u){if(!u||u->m_unitySpiritOpenLevel<1||u->GetLevel()<u->m_unitySpiritOpenLevel)return 0;auto c=ReadConfig();auto it=c.arrays.find(u->m_unitySpiritRecord);return it==c.arrays.end()?0:it->second.craft;}
+int CUnitySpiritService::CraftReduction(CUser* u){if(!u||u->m_unitySpiritOpenLevel<1||u->GetLevel()<u->m_unitySpiritOpenLevel)return 0;const auto& c=Definitions();auto it=c.arrays.find(u->m_unitySpiritRecord);return it==c.arrays.end()?0:it->second.craft;}
 std::vector<SAttrData> CUnitySpiritService::CombatAttributes(CUser* u,int position){if(position<1||position>5)return {};return Bonus(u).positionAttributes[position];}
 void CUnitySpiritService::Handle(CUser* u,unsigned char op,const std::string& payload)
 {
     if(!u)return;boost::recursive_mutex::scoped_lock lock(u->m_mutex);CGetDbConnect connection;auto* db=connection.GetDbConnect();if(!db||!db->IsSqlite())return;
-    bool transaction=false,mutated=false,committed=false;Config config;std::string request,before;uint32 money=u->GetMoney();int tongbao=u->GetTongBao();int oldRecord=u->m_unitySpiritRecord;int64 oldRevision=u->m_unitySpiritRevision;auto oldBonus=u->m_unitySpiritBonus;auto oldRoots=u->m_unitySpiritRoots;auto oldWallet=u->m_unitySpiritWallet;
+    bool transaction=false,mutated=false,committed=false;const Config* loaded=nullptr;std::string request,before;uint32 money=u->GetMoney();int tongbao=u->GetTongBao();int oldRecord=u->m_unitySpiritRecord;int64 oldRevision=u->m_unitySpiritRevision;auto oldBonus=u->m_unitySpiritBonus;auto oldRoots=u->m_unitySpiritRoots;auto oldWallet=u->m_unitySpiritWallet;
     try{
-        if(op>2||payload.size()>2048)throw std::runtime_error("不支持的聚灵阵操作");rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject()||!input.HasMember("request_id")||!input["request_id"].IsString())throw std::runtime_error("聚灵阵请求格式错误");request=input["request_id"].GetString();if(request.empty()||request.size()>64)throw std::runtime_error("请求标识错误");config=ReadConfig();if(!GlobalEvents().DrainJournal(u)||!GlobalEventJournal::Ensure(db))throw std::runtime_error("任务事件同步失败，请重试");
+        if(op>2||payload.size()>2048)throw std::runtime_error("不支持的聚灵阵操作");rapidjson::Document input;input.Parse(payload.c_str());if(input.HasParseError()||!input.IsObject()||!input.HasMember("request_id")||!input["request_id"].IsString())throw std::runtime_error("聚灵阵请求格式错误");request=input["request_id"].GetString();if(request.empty()||request.size()>64)throw std::runtime_error("请求标识错误");const auto& config=Definitions();loaded=&config;if(!GlobalEvents().DrainJournal(u)||!GlobalEventJournal::Ensure(db))throw std::runtime_error("任务事件同步失败，请重试");
         SQL(db,"BEGIN IMMEDIATE");transaction=true;ReadState(u,db,config);oldRecord=u->m_unitySpiritRecord;oldRevision=u->m_unitySpiritRevision;oldBonus=u->m_unitySpiritBonus;oldRoots=u->m_unitySpiritRoots;oldWallet=u->m_unitySpiritWallet;
         if(op){
             SQL(db,"SELECT payload,operation FROM unity_spirit_request WHERE role_id="+std::to_string(u->GetRoleId())+" AND request_id="+Q(request));char** replay=db->GetRow();if(replay){if(payload!=replay[0]||op!=atoi(replay[1]))throw std::runtime_error("重复请求内容不一致");SQL(db,"COMMIT");transaction=false;Send(u,Envelope(u,config,op,request,""));Refresh(u);return;}
@@ -152,5 +181,5 @@ void CUnitySpiritService::Handle(CUser* u,unsigned char op,const std::string& pa
         SQL(db,"COMMIT");transaction=false;committed=true;
         if(op){u->SendUpdateInfo(EUUT_YB);u->SendUpdateInfo(EUUT_Money);Package(u);Refresh(u);}Send(u,Envelope(u,config,op,request,""));
         if(op&&!GlobalEvents().DrainJournal(u))cout<<"[GlobalEventJournal] spirit delivery pending role="<<u->GetRoleId()<<endl;
-    }catch(const std::exception& e){if(transaction)db->Query("ROLLBACK");if(!committed){if(mutated){u->SetPackage(&before[0]);u->m_money=money;u->SetTongBao(tongbao);u->SendUpdateInfo(EUUT_YB);Package(u);u->SendUpdateInfo(EUUT_Money);}u->m_unitySpiritRecord=oldRecord;u->m_unitySpiritRevision=oldRevision;u->m_unitySpiritBonus=oldBonus;u->m_unitySpiritRoots=oldRoots;u->m_unitySpiritWallet=oldWallet;}Send(u,Envelope(u,config,op,request,e.what()));}
+    }catch(const std::exception& e){if(transaction)db->Query("ROLLBACK");if(!committed){if(mutated){u->SetPackage(&before[0]);u->m_money=money;u->SetTongBao(tongbao);u->SendUpdateInfo(EUUT_YB);Package(u);u->SendUpdateInfo(EUUT_Money);}u->m_unitySpiritRecord=oldRecord;u->m_unitySpiritRevision=oldRevision;u->m_unitySpiritBonus=oldBonus;u->m_unitySpiritRoots=oldRoots;u->m_unitySpiritWallet=oldWallet;}const Config empty;Send(u,Envelope(u,loaded?*loaded:empty,op,request,e.what()));}
 }

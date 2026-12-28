@@ -39,6 +39,18 @@ namespace ProjectX.Editor
                 throw new Exception("Retired level/power/material/gold conditions still block upgrades.");
             if(!state.BeginUpgrade() || state.BeginUpgrade())throw new Exception("Duplicate pending upgrade was accepted.");
             state.Clear();
+            var trial=new JingJieTrial { Id="1000001-446", Big=true };
+            if(!state.ApplyTrialSnapshot(make(320,exact,10),trial,null) || !state.UpgradePending)
+                throw new Exception("Unplayed trial did not lock the upgrade.");
+            state.FinishUpgrade();
+            state.ApplyTrialSnapshot(make(320,exact+1,11),trial,trial.Id);
+            state.ApplyTrialSnapshot(make(320,exact+1,12),null,trial.Id);
+            if(state.ApplyTrialSnapshot(make(320,exact,10),trial,null) || state.UpgradePending || state.Experience!=exact+1)
+                throw new Exception("Late settlement or stale trial locked the button after acknowledgement.");
+            if(!state.BeginUpgrade())throw new Exception("Retry after a failed trial was blocked.");
+            state.ApplyTrialSnapshot(make(320,exact+2,13),trial,trial.Id);
+            if(!state.UpgradePending)throw new Exception("Previous settlement released the next upgrade.");
+            state.Clear();
             if(state.HasAuthoritativeState || state.Experience!=0 || state.Revision!=0)throw new Exception("Account switch retained realm state.");
             return "PASS: exact 64-bit state, effect consumption, stale revision, stage550, formal definitions, experience-only eligibility, pending guard and account reset.";
         }

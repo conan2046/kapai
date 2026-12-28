@@ -3123,6 +3123,11 @@ void CEquipManeger::StrongFaBao(CUser * user, CNetMessage & msg)
 	}
 	CItemCfgManager& mgr = sCItemCfgManager;
 	CHeroCfgManager& hcfg = sCHeroCfgManager;
+	if (fabao->GetYangChengLevel(EST_FBQIANGHUA) >= mgr.MaxFaBaoQhLevel())
+	{
+		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
+		return;
+	}
 	uint32 fcid = 0;
 	int sumExp = 0;
 	vector<uint32> fcids;
@@ -3224,17 +3229,22 @@ void CEquipManeger::JingLianFaBao(CUser * user, CNetMessage & msg)
 		return;
 	}
 	CItemCfgManager& mgr = sCItemCfgManager;
-	static uint8 maxLv = mgr.MaxFaBaoQhLevel();
+	const uint8 maxLv = mgr.MaxFaBaoJlLevel();
 	uint8 curLevel = fabao->GetYangChengLevel(EST_FBJINGLIAN);
 	uint8 reallv = curLevel++;
-	for (; curLevel < maxLv && curLevel <= level; curLevel++)
+	for (; curLevel != 0 && curLevel <= maxLv && curLevel <= level; curLevel++)
 	{
 		MultiCost* cost = mgr.GetFaBaoJlCost(curLevel);
-		if (cost == NULL)
+		if (cost == NULL || cost->empty())
 			break;
 		if (!user->UseMultiCost(*cost))
 			break;
 		reallv = curLevel;
+	}
+	if (reallv == fabao->GetYangChengLevel(EST_FBJINGLIAN))
+	{
+		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
+		return;
 	}
 	fabao->ycLv[EST_FBJINGLIAN] = reallv;
 	fabao->InitAttr();

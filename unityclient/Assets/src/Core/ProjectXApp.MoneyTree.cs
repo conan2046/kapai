@@ -80,7 +80,9 @@ namespace ProjectX.Core
                 moneyTreeView.BindClick(route.ClosePath, () => { TryHandleMoneyTreeBack(); });
             moneyTreePresenter = new MoneyTreePresenter(moneyTreeView, services.MoneyTree,
                 RequestMoneyTreeShake,
-                () => ShowToast("额外次数由贵族配置决定，贵族界面暂未迁移。", 3f),
+                () => ShowToast(services.MoneyTree.TryGet(1, out MoneyTreeRecord record)
+                    ? $"今日剩余 {record.RemainingCount} 次，其中免费 {record.RemainingFreeCount} 次"
+                    : "正在同步今日次数", 3f),
                 ShowMoneyTreeReward);
             RefreshGameplayRedDots();
         }

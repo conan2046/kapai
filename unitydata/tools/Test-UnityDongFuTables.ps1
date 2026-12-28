@@ -89,6 +89,7 @@ function Test-UnityDongFuTables($Tables, [string]$Root, $ItemRows=$null) {
         }
     }
     if($active.dongfu_spirit_root_level.Count -and !$levels.Count){throw 'Spirit roots require array levels.'}
+    if($levels.Count){$maxArray=$ordered[-1]}
     $rootLevels=@{};$totals=@{};$maximumGrowth=@{};$maximumYield=@{}
     foreach($row in $active.dongfu_spirit_root_level.Values){
         if($row.root_type -lt 1 -or $row.root_type -gt 5 -or [string]::IsNullOrWhiteSpace($row.name)){throw 'Spirit root type/name invalid.'}
@@ -108,6 +109,9 @@ function Test-UnityDongFuTables($Tables, [string]$Root, $ItemRows=$null) {
         for($i=0;$i -lt $ordered.Count;$i++){
             $row=$ordered[$i];$next=if($i+1 -lt $ordered.Count){$ordered[$i+1]}else{$null}
             if($null -ne $row.spirit_cost -and (!$next -or $next.level -ne $row.level+1)){throw 'Root next grade must exist and be consecutive.'}
+            if($null -ne $row.spirit_cost -and ($next.level -gt $maxArray.level -or $row.spirit_cost[1] -gt $maxArray.storage)){
+                throw "Unreachable spirit root $type/$($row.level) requires level $($next.level) and $($row.spirit_cost[1]) spirit, maximum $($maxArray.level)/$($maxArray.storage)."
+            }
             if($null -eq $row.spirit_cost -and $next){throw 'Root maximum grade must be last.'}
             foreach($slot in $row.target_positions){foreach($pair in $row.combat_attributes){
                 $key="$type/$slot/$($pair[0])";$totals[$key]=[long]$totals[$key]+$pair[1]

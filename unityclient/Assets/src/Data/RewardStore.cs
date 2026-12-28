@@ -6,7 +6,8 @@ namespace ProjectX.Data
 {
     public readonly struct RewardRecord
     {
-        public RewardRecord(int type, uint id, uint amount, string name, int picture, int quality)
+        public RewardRecord(int type, uint id, uint amount, string name, int picture, int quality,
+            string faBaoPicture = null)
         {
             Type = type;
             Id = id;
@@ -14,6 +15,7 @@ namespace ProjectX.Data
             Name = string.IsNullOrEmpty(name) ? $"奖励 #{id}" : name;
             Picture = picture;
             Quality = quality;
+            FaBaoPicture = faBaoPicture;
         }
 
         public int Type { get; }
@@ -22,6 +24,7 @@ namespace ProjectX.Data
         public string Name { get; }
         public int Picture { get; }
         public int Quality { get; }
+        public string FaBaoPicture { get; }
     }
 
     public sealed class RewardStore

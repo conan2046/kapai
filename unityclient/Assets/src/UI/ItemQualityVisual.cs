@@ -5,6 +5,16 @@ namespace ProjectX.UI
 {
     public static class ItemQualityVisual
     {
+        public static Sprite LoadRewardIcon(IUiResourceProvider resources, ProjectX.Data.RewardRecord reward) =>
+            !string.IsNullOrEmpty(reward.FaBaoPicture)
+                ? resources.LoadFaBaoIcon(reward.FaBaoPicture, out _)
+                : resources.LoadItemIcon(reward.Picture);
+
+        public static Sprite LoadTaskRewardIcon(IUiResourceProvider resources, ProjectX.Data.TaskRewardDefinition reward) =>
+            reward.isFaBao
+                ? resources.LoadFaBaoIcon(reward.pictureName, out _)
+                : resources.LoadItemIcon(reward.picture, out _);
+
         public static void ApplyFrame(Image frame, int quality, IUiResourceProvider resources)
         {
             if (frame == null || resources == null) return;

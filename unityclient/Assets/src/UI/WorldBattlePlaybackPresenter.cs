@@ -127,6 +127,7 @@ namespace ProjectX.UI
         private Sprite[] roundAtlasSprites = Array.Empty<Sprite>();
         private Image[] roundAtlasGlyphs = Array.Empty<Image>();
         private Sprite[] battleNumberAtlasSprites = Array.Empty<Sprite>();
+        private Sprite bubbleSprite;
         private UnitView activeSource;
         private UnitView activeTarget;
         private readonly List<UnitView> activeTargets = new List<UnitView>();
@@ -145,6 +146,40 @@ namespace ProjectX.UI
         private Vector3 battleRootHome;
         private static readonly float CocosStartShadeOpacity =
             1f - Mathf.GammaToLinearSpace(1f - 150f / 255f);
+
+        // A read-only projection of the active playback. The desktop never runs combat or grants rewards.
+        internal void CollectDesktopUnits(List<DesktopFighter> buffer)
+        {
+            buffer.Clear();
+            // Map a real lunge onto the desktop formation. Stationary casts stay at home.
+            float approach = 0f;
+            if (activeSource?.Root != null && activeTarget?.Root != null &&
+                activeSource.Data.IsEnemy != activeTarget.Data.IsEnemy)
+            {
+                Vector3 travel = activeSource.Root.localPosition - activeSource.Home;
+                if (travel.sqrMagnitude > .01f)
+                {
+                    float distance = (ResolveMovePoint(2) - activeSource.Home).magnitude;
+                    approach = impactApplied ? 1f : Mathf.Clamp01(travel.magnitude / Mathf.Max(1f, distance));
+                }
+            }
+            foreach (var entry in units)
+            {
+                UnitView v = entry.Value;
+                if (v?.Root == null || v.Data == null) continue;
+                buffer.Add(new DesktopFighter
+                {
+                    Position = v.Data.Position, Enemy = v.Data.IsEnemy, Target = v == activeTarget,
+                    // Keep a lethal hit visible at its original slot through the impact animation.
+                    Dead = (v.IsDead || v.CurrentHp == 0) && !(v == activeTarget && approach > 0f && impactApplied),
+                    Health = (float)(v.CurrentHp / (double)Math.Max(1UL, v.Data.MaxHp)),
+                    Approach = v == activeSource ? approach : 0f,
+                    Model = v.Model, Portrait = v.Portrait == null ? null : v.Portrait.sprite,
+                    Scale = v.Data.ScaleRatio
+                });
+            }
+        }
+
 
         public float RecommendedActionDurationSeconds => actionDurationSeconds;
         public float ImpactProgress => impactProgress;
@@ -618,6 +653,8 @@ namespace ProjectX.UI
                 // dialog line (effect type 7) should get the speech bubble; passive
                 // notifications render as plain floating text without the bubble.
                 bool isSpeech = action.FirstActionType == 7;
+                if (isSpeech)
+                    foreach (UnitView view in units.Values) HideDamage(view);
                 ShowDamage(activeSource, action.Message, Color.white, false, isSpeech);
             }
             else if (action?.FirstActionType == 5)
@@ -749,6 +786,9 @@ namespace ProjectX.UI
         public void Dispose()
         {
             ClearUnits();
+            if (bubbleSprite != null) UnityEngine.Object.Destroy(bubbleSprite);
+            foreach (Sprite sprite in battleNumberAtlasSprites)
+                if (sprite != null) UnityEngine.Object.Destroy(sprite);
             foreach (Sprite sprite in roundAtlasSprites)
                 if (sprite != null) UnityEngine.Object.Destroy(sprite);
             foreach (Sprite sprite in startEffectFrames)
@@ -924,6 +964,9 @@ namespace ProjectX.UI
                 enemy ? new Color(.02f, .34f, .62f, 1f) : new Color(.48f, .05f, .42f, 1f), TextAnchor.MiddleCenter);
             view.NameLabel.rectTransform.anchoredPosition = new Vector2(0f, -20f);
             view.NameLabel.text = unit.Name ?? string.Empty;
+            var nameOutline = view.NameLabel.gameObject.AddComponent<Outline>();
+            nameOutline.effectColor = new Color(1f, .93f, .78f, .94f);
+            nameOutline.effectDistance = new Vector2(1f, -1f);
             // BattleUnitNode:SpeakMsg renders the line inside a BattleSpeakBkg
             // bubble floating above the HP bar.  Parent the bubble and text to
             // DynamicUi_BattleHpNode (healthRoot) so they inherit the HP bar's
@@ -939,12 +982,14 @@ namespace ProjectX.UI
             Image statusBubbleImage = statusBubble.GetComponent<Image>();
             // Sprite.border is read-only, so build a sliced sprite with the
             // Cocos Scale9 insets (5,27,130,50) via Sprite.Create instead.
-            Texture2D bubbleTexture = ProjectX.Foundation.ResourceLoader.Load<Texture2D>("Art/Battle/BattleSpeakBkg");
-            Sprite bubbleSprite = bubbleTexture == null
-                ? null
-                : Sprite.Create(bubbleTexture,
-                    new Rect(0f, 0f, bubbleTexture.width, bubbleTexture.height),
-                    new Vector2(.5f, .5f), 100f, 0u, SpriteMeshType.FullRect, new Vector4(5f, 27f, 130f, 50f));
+            // Unit views are rebuilt every fight. The presenter owns one shared slice.
+            if (bubbleSprite == null)
+            {
+                Texture2D texture = ProjectX.Foundation.ResourceLoader.Load<Texture2D>("Art/Battle/BattleSpeakBkg");
+                if (texture != null)
+                    bubbleSprite = Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height),
+                        new Vector2(.5f, .5f), 100f, 0u, SpriteMeshType.FullRect, new Vector4(5f, 27f, 130f, 50f));
+            }
             if (bubbleSprite != null)
             {
                 statusBubbleImage.sprite = bubbleSprite;
@@ -960,6 +1005,9 @@ namespace ProjectX.UI
             view.StatusLabel = CreateText(healthRoot, "BattleStatus", new Vector2(.5f, 0f), new Vector2(214f, 46f), 24,
                 Color.white, TextAnchor.MiddleCenter);
             view.StatusLabel.fontStyle = FontStyle.Bold;
+            var statusOutline = view.StatusLabel.gameObject.AddComponent<Outline>();
+            statusOutline.effectColor = new Color(.15f, .06f, .03f, .94f);
+            statusOutline.effectDistance = new Vector2(1f, -1f);
             // Keep the default font around so non-dialog text (e.g. buff values)
             // can be restored without forcing the calligraphy family on everything.
             view.OriginalStatusFont = view.StatusLabel.font;
@@ -1988,6 +2036,7 @@ namespace ProjectX.UI
                 // Vertically centre the text inside the bubble while the bubble's
                 // bottom stays fixed just above the HP bar.
                 unit.StatusLabel.rectTransform.anchoredPosition = new Vector2(0f, baseY + (bubbleHeight - textHeight) * .5f);
+                KeepSpeechInView(unit);
             }
             else
             {
@@ -1997,7 +2046,8 @@ namespace ProjectX.UI
                 unit.StatusLabel.rectTransform.anchorMin = new Vector2(.5f, 0f);
                 unit.StatusLabel.rectTransform.anchorMax = new Vector2(.5f, 0f);
                 unit.StatusLabel.rectTransform.pivot = new Vector2(.5f, 0f);
-                unit.StatusLabel.rectTransform.sizeDelta = new Vector2(214f, 46f);
+                // The full rage change and current/maximum values must fit on one line.
+                unit.StatusLabel.rectTransform.sizeDelta = new Vector2(264f, 46f);
                 unit.StatusLabel.rectTransform.anchoredPosition = new Vector2(0f, 15f);
                 if (unit.StatusBubble != null) unit.StatusBubble.gameObject.SetActive(false);
                 unit.StatusLabel.gameObject.SetActive(true);
@@ -2127,6 +2177,34 @@ namespace ProjectX.UI
                 glyph.color = color;
             }
             if (rise >= 1f) label.gameObject.SetActive(false);
+        }
+
+        private void KeepSpeechInView(UnitView unit)
+        {
+            RectTransform bubble = unit.StatusBubble;
+            if (bubble == null || !(battleLayer is RectTransform field)) return;
+            // Work in fight coordinates, independent of CanvasScaler and letterboxing.
+            Rect bounds = field.rect;
+            Vector3 bottom = field.InverseTransformPoint(bubble.position);
+            Vector3 size = field.InverseTransformVector(bubble.TransformVector(bubble.rect.size));
+            float inset = Mathf.Abs(size.x) * .5f + 8f;
+            float ceiling = bounds.yMax - 64f - Mathf.Abs(size.y);
+            if (bottom.y > ceiling)
+            {
+                // Prefer the outside of the formation. Moving toward the middle
+                // can put a neighbouring unit's health bar over the last line.
+                float side = bottom.x < bounds.center.x ? -1f : 1f;
+                // Align the near edge just outside the 80-unit health bar.
+                float offset = side * (Mathf.Abs(size.x) * .5f + 42f);
+                float candidate = bottom.x + offset;
+                bottom.x = candidate >= bounds.xMin + inset && candidate <= bounds.xMax - inset
+                    ? candidate : bottom.x - offset;
+            }
+            bottom.x = Mathf.Clamp(bottom.x, bounds.xMin + inset, bounds.xMax - inset);
+            bottom.y = Mathf.Clamp(bottom.y, bounds.yMin + 8f, ceiling);
+            Vector3 delta = field.TransformPoint(bottom) - bubble.position;
+            bubble.position += delta;
+            unit.StatusLabel.rectTransform.position += delta;
         }
 
         private static void HideDamage(UnitView unit)

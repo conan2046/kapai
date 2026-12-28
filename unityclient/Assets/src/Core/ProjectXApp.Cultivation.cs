@@ -30,20 +30,18 @@ namespace ProjectX.Core
             if(definition.NextId!=envelope.State.NextId || definition.RequiredExperience.ToString(CultureInfo.InvariantCulture)!=envelope.State.NeedExperience
                 || definition.ExperiencePerSecond!=(envelope.State.BaseRate>0?envelope.State.BaseRate:envelope.State.Rate))
                 throw new InvalidOperationException("Unity realm client/server configuration differs.");
-            if(envelope.Trial?.Big==true)services.JingJie.BeginUpgrade();
             int previous=services.JingJie.CurrentId;
-            if(services.JingJie.ApplySnapshot(envelope.State,envelope.Trial?.Big==true))
-            {
-                services.Player.ApplyCultivation(checked((ushort)envelope.State.Id),services.JingJie.Experience,services.JingJie.Power);
-                if(previous!=envelope.State.Id && services.Player.IsLoaded && activeSaveSlotId>0)
-                    singlePlayerSaves.UpdatePlayer(activeSaveSlotId,services.Player.RoleId,services.Player.Name,
-                        services.Player.Model,services.Player.Level,services.Player.Power);
-            }
+            if(!services.JingJie.ApplyTrialSnapshot(envelope.State,envelope.Trial,cultivationLastResultHandled))return;
+            services.Player.ApplyCultivation(checked((ushort)envelope.State.Id),services.JingJie.Experience,services.JingJie.Power);
+            if(previous!=envelope.State.Id && services.Player.IsLoaded && activeSaveSlotId>0)
+                singlePlayerSaves.UpdatePlayer(activeSaveSlotId,services.Player.RoleId,services.Player.Name,
+                    services.Player.Model,services.Player.Level,services.Player.Power);
             cultivationOfflineNotice=envelope.Offline;
             cultivationTrial=envelope.Trial;
             cultivationResult=envelope.Result;
             cultivationLastKind=envelope.Kind;
             cultivationLastGain=ulong.TryParse(envelope.Gain,NumberStyles.None,CultureInfo.InvariantCulture,out ulong gain)?gain:0;
+            if(envelope.Kind=="settlement") RecordDesktopExperience(cultivationLastGain);
             if(envelope.Kind=="settlement" && cultivationLastGain>0 && jingJieRenderBridge?.IsVisible==true
                 && cultivationPresenter?.IsRunning!=true)
                 ShowToast($"+{cultivationLastGain:N0}经验");

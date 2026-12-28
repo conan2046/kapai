@@ -284,6 +284,7 @@ namespace ProjectX.Core
             yield return null;
             if (battlePlaybackContext != BattlePlaybackContext.World || (!IsWorldOpen && !worldBattleBackgrounded))
                 yield break;
+            if (FinishDesktopStop()) yield break;
             worldPresenter?.BeginChainStage();
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldChallenge, "World.Challenge");
@@ -315,6 +316,7 @@ namespace ProjectX.Core
             // 龙崖连战：序号 / 总场次 / 下一关（0 = 本章已通关）
             worldChainIndex = chainIndex;
             worldChainNextStageId = chainNextStageId > 0 ? checked((uint)chainNextStageId) : 0u;
+            DesktopVictory(foughtStage, chainTotal);
             if (worldChainNextStageId > 0 && walkFromStageId > 0)
             {
                 // 还有下一场 → 锁住走位起点。结算回调已把主角推到终点，不回锁就没有
@@ -332,6 +334,7 @@ namespace ProjectX.Core
         public void ApplyWorldChainLose(double nextStageId)
         {
             worldChainNextStageId = nextStageId > 0 ? checked((uint)nextStageId) : 0u;
+            DesktopDefeat();
         }
 
         // 龙崖副本模式（fuben_AB == 2）：模式下发、自动挑战开关、连战续接
@@ -349,6 +352,7 @@ namespace ProjectX.Core
         public void SetWorldChainAutoNext(bool enabled)
         {
             worldChainAutoNext = enabled;
+            worldPresenter?.SetChainAutoNextState(enabled);
             InvokeLuaOrFail(onWorldSetChainAutoNext, "World.SetChainAutoNext", enabled);
             SetStatus($"World chain auto next chapter {(enabled ? "on" : "off")}.");
         }
@@ -413,6 +417,7 @@ namespace ProjectX.Core
             worldBattleRuntime.PendingStars = 0;
             worldBattleWorldPresenter?.Hide();
             EnsureWorldPresenter();
+            if (FinishDesktopStop()) yield break;
             services.World.SelectStage(nextStageId);
             bool background = !CanShowWorldBattleUi();
             if (!background)
@@ -431,6 +436,7 @@ namespace ProjectX.Core
             if (token != worldChainContinueToken || battlePlaybackContext != BattlePlaybackContext.World)
                 yield break;
             // Lua 已确认这是本章普通关胜利，并请求顺序续战；失败重试由 op=28 单独处理。
+            if (FinishDesktopStop()) yield break;
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldContinueChain, "World.ContinueChain");
         }

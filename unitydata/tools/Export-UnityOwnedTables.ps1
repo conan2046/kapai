@@ -172,6 +172,12 @@ function Read-Rows($Sheet, [string]$Workbook) {
     return ,$result.ToArray()
 }
 function Check-Group($Name,$Tables) {
+    if ($Name -eq 'RoleBattle') {
+        . (Join-Path $PSScriptRoot 'Test-UnityCombatTables.ps1')
+        $sheet = ($manifest.groups | Where-Object group -eq 'HeroCombat').sheets | Where-Object name -eq 'equipment_affix'
+        $affixes = Read-Rows $sheet (Join-Path $Root ('unitydata/excel/'+$sheet.workbook))
+        Test-UnityAffixSkillBindings $affixes $Tables.skill_basic
+    }
     if ($Name -eq 'Function') { Test-UnityFunctionRows $Tables.function }
     if ($Name -eq 'HeroCombat') {
         . (Join-Path $PSScriptRoot 'Test-UnityCombatTables.ps1')

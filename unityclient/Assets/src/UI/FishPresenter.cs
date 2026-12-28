@@ -314,6 +314,8 @@ namespace ProjectX.UI
             float rowHeight = Mathf.Max(1f,
                 templateRect.rect.height > 0 ? templateRect.rect.height : templateRect.sizeDelta.y);
             int rowCount = slots.Count;
+            basketRoot.transform.Find("BasketEmpty").gameObject.SetActive(rowCount == 0);
+            basketRoot.transform.Find("BasketHint").gameObject.SetActive(rowCount > 0);
             for (int rowIndex = 0; rowIndex < slots.Count; rowIndex++)
                 CreateBasketRow(slots[rowIndex], rowIndex, rowHeight);
             basketContent.sizeDelta = new Vector2(basketContent.sizeDelta.x, rowCount * rowHeight);

@@ -127,6 +127,7 @@ namespace ProjectX.Data
         [JsonProperty("name")] public string Name { get; set; }
         [JsonProperty("cost_count")] public int FragmentCount { get; set; }
         [JsonProperty("money")] public int[][] Money { get; set; }
+        [JsonProperty("skill_add")] public int[][] PartSkills { get; set; }
     }
 
     [Serializable]
@@ -341,6 +342,8 @@ namespace ProjectX.Data
             return totals.Select(value => new[] { value.Key, value.Value }).ToArray();
         }
 
+        public IEnumerable<EquipmentDivineDefinition> DivineLevels => divine.Values.OrderBy(row => row.Level);
+
         public EquipmentDivineDefinition GetDivine(int level)
             => divine.TryGetValue(level, out EquipmentDivineDefinition value) ? value : null;
 
@@ -350,12 +353,16 @@ namespace ProjectX.Data
         public EquipmentMaterialDefinition GetItem(int itemId)
             => items.TryGetValue(itemId, out EquipmentMaterialDefinition value) ? value : null;
 
+        // High-quality FaBao can exceed Int32 during multiplication even when the cost fits.
+        private static int ApplyQualityRatio(int amount, int basisPoints)
+            => checked((int)((long)amount * basisPoints / 10000));
+
         public int GetRefineExperience(int level, int quality)
         {
             if (!refine.TryGetValue(level, out EquipmentRefineDefinition value)) return 0;
             int ratio = qualities.TryGetValue(quality, out EquipmentQualityDefinition definition)
                 ? definition.RefineRatio : 10000;
-            return checked(value.Experience * ratio / 10000);
+            return ApplyQualityRatio(value.Experience, ratio);
         }
 
         public IReadOnlyList<int> GetRefineMaterialIds()
@@ -383,7 +390,7 @@ namespace ProjectX.Data
                 || value.Cost == null || value.Cost.Length < 3) return 0;
             int ratio = qualities.TryGetValue(quality, out EquipmentQualityDefinition definition)
                 ? definition.StrengthRatio : 0;
-            return checked(value.Cost[2] * ratio / 10000);
+            return ApplyQualityRatio(value.Cost[2], ratio);
         }
 
         public int MaxStrengthLevel => strength.Count;
@@ -399,7 +406,7 @@ namespace ProjectX.Data
             if (!faBaoStrength.TryGetValue(level, out FaBaoStrengthDefinition value)) return 0;
             int ratio = qualities.TryGetValue(quality, out EquipmentQualityDefinition definition)
                 && definition.FaBaoStrengthRatio > 0 ? definition.FaBaoStrengthRatio : 10000;
-            return checked(value.Experience * ratio / 10000);
+            return ApplyQualityRatio(value.Experience, ratio);
         }
 
         public FaBaoRefineDefinition GetFaBaoRefine(int level)

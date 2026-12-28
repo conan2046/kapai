@@ -1046,7 +1046,6 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
 	uint32 fixId = 0;
 	uint32 starFixId = 0;
 	uint8 addStar = 0;
-	bool firstClear = false;
 	CNetMessage msg;
 	msg.ReWrite();
 	msg.SetType(MSG_GUANQIA);
@@ -1079,15 +1078,12 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
 	{
 		m_nodeBeAttackCnt[m_curNodeId] = 1;
 	}
-	if (nit->second == 0)
+	const bool firstWin = nit->second == 0;
+	if (firstWin)
 	{		
 		// 首通
-		firstClear = true;
 		nit->second = star;
 		addStar = star;
-		// 记录下一关
-		nextNodeId = cfg->nextNodeId;
-		nextMapId = sCGuanQiaCfgMgr.GetNodeMapId(cfg->nextNodeId);
 
 	}
 	else
@@ -1122,9 +1118,26 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
 			if(!tx)SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhi, pUser->GetRoleId(), m_guanQiaZhiScore.allStar);
 		}
 	}
+	// A legacy save can have stars on the last node without the following
+	// chapter. Recover only the missing successor on a successful replay.
+	if (cfg->nextNodeId != 0)
+	{
+		const uint32 successorMap = sCGuanQiaCfgMgr.GetNodeMapId(cfg->nextNodeId);
+		const bool repair = tx && completedType == 1 && completedMap == m_guanQiaZhuScore.curMapId
+			&& successorMap > completedMap && cfg->type == 3;
+		if (successorMap && (firstWin || repair))
+		{
+			const auto* successor = GetUserGuanQia(completedType, successorMap);
+			if (!successor || !successor->nodeStars.count(cfg->nextNodeId))
+			{
+				nextMapId = successorMap;
+				nextNodeId = cfg->nextNodeId;
+			}
+		}
+	}
 	msg << curCnt << m_curNodeId << nextMapId << nextNodeId << fixId << starFixId;
     CUnityLibraryService::AddSourceAward(pUser, "world", awards);
-    if (firstClear) AddNewSinggleGuanQia(m_curType, nextMapId, nextNodeId);
+    if (nextNodeId) AddNewSinggleGuanQia(m_curType, nextMapId, nextNodeId);
 
 	if(!tx)sCMissionManager.UpdateQuestState(pUser, EMQCT_40, 1, m_curNodeId);
 	// Open the final box for every authoritative boss win. Historical star-box

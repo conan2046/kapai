@@ -518,7 +518,8 @@ namespace ProjectX.UI
 
         private void HandleChanged()
         {
-            if (heroId > 0 && shell.GameObject.activeInHierarchy) Render();
+            // During logout HeroStore.Clear fires before the shared frame is hidden.
+            if (heroId > 0 && shell.GameObject.activeInHierarchy && heroes.TryGet(heroId, out _)) Render();
         }
 
         private void BindStaticControls()
@@ -787,24 +788,26 @@ namespace ProjectX.UI
                 (uint)Math.Min(uint.MaxValue, hero.Health)
             };
             uint[] growth = config.GetGrowth(hero.Id, hero.Star);
+            uint maximum = config.GetExperienceCap(hero.Level, hero.MaxExperience);
+            bool capped = maximum == 0;
             string[] names = { "攻击：", "物防：", "法防：", "生命：" };
             SetText(level, "Layer/shenjiangInfoUI/Info/jichu/Level_1", $"{hero.Level}级");
-            SetText(level, "Layer/shenjiangInfoUI/Info/jichu/Level_2", $"{hero.Level + 1}级");
+            SetText(level, "Layer/shenjiangInfoUI/Info/jichu/Level_2", capped ? "满级" : $"{hero.Level + 1}级");
             for (int i = 0; i < current.Length; i++)
             {
                 string root = $"Layer/shenjiangInfoUI/Info/jichu/Attribute_{i + 1}";
                 SetText(level, root, names[i]);
                 SetText(level, root + "/Value_1", current[i].ToString());
-                SetText(level, root + "/Value_2", checked(current[i] + growth[i]).ToString());
-                SetText(level, root + "/Value_3", growth[i].ToString());
+                uint gain = capped ? 0 : growth[i];
+                SetText(level, root + "/Value_2", checked(current[i] + gain).ToString());
+                SetText(level, root + "/Value_3", gain.ToString());
             }
             SetText(level, "Layer/shenjiangInfoUI/Info/cailiao/Level/Value", hero.Level.ToString());
-            uint maximum = config.GetExperienceCap(hero.Level, hero.MaxExperience);
-            SetText(level, "Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/Value", $"{hero.Experience}/{maximum}");
+            SetText(level, "Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/Value", capped ? "已满级" : $"{hero.Experience}/{maximum}");
             FitText(level, "Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/Value", 14);
             Image experience = level.FindNode("Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/ExpBar")?.GetComponent<Image>();
             if (experience != null)
-                experience.fillAmount = maximum == 0 ? 0f : Mathf.Clamp01((float)hero.Experience / maximum);
+                experience.fillAmount = capped ? 1f : Mathf.Clamp01((float)hero.Experience / maximum);
             SetText(level, "Layer/shenjiangInfoUI/Info/cailiao/Tips/value", CultivationDisplay.Name(player.Level));
             int[] ids = { 834, 835, 836, 837 };
             int[] pictures = { 3105, 3107, 3101, 3106 };
@@ -822,6 +825,8 @@ namespace ProjectX.UI
             bool canFeed = CanLevelUp(hero, player, bag, heroes.HasAuthoritativeState, levelItemId);
             if (feed?.GetComponent<Button>() != null) feed.GetComponent<Button>().interactable = canFeed;
             RedDotVisual.SetAuthored(feed, false);
+            Button autoButton = level.FindNode("Layer/shenjiangInfoUI/Info/cailiao/btn_yjShengji")?.GetComponent<Button>();
+            if (autoButton != null) autoButton.interactable = !capped && hero.Level < player.Level;
             RedDotVisual.SetAuthored(level.FindNode("Layer/shenjiangInfoUI/Info/cailiao/btn_yjShengji")?.transform, false);
         }
 
@@ -855,9 +860,13 @@ namespace ProjectX.UI
             }
             int fragmentId = HeroStarCatalog.Shared.GetFragmentItem(hero.Id);
             int cost = next.Required;
-            SetText(star, "Layer/yingxiongshengxingUI/Info/cailiao/Name", hasNext ? $"{hero.Name}碎片" : "已满星");
+            int owned = ItemQuantity(fragmentId);
+            SetText(star, "Layer/yingxiongshengxingUI/Info/cailiao/Name", hasNext ? $"{hero.Name}神魂" : "已满星");
             SetText(star, "Layer/yingxiongshengxingUI/Info/cailiao/Slider_Bg/Value",
-                hasNext ? $"{ItemQuantity(fragmentId)}/{cost}" : ItemQuantity(fragmentId).ToString());
+                hasNext ? $"{owned}/{cost}" : owned.ToString());
+            Image progress = star.FindNode("Layer/yingxiongshengxingUI/Info/cailiao/Slider_Bg/LoadingBar")?.GetComponent<Image>();
+            if (progress != null)
+                progress.fillAmount = hasNext && cost > 0 ? Mathf.Clamp01((float)owned / cost) : 1f;
             SetMaterialIcon(star, "Layer/yingxiongshengxingUI/Info/cailiao/Icon",
                 resources.LoadItemIcon(config.GetItemPicture(fragmentId)), "HeroStarFragment",
                 config.GetItemQuality(fragmentId), iconScale: 1.2f);
@@ -887,14 +896,14 @@ namespace ProjectX.UI
                 SetText(breakUp, root + "/Value_2", checked(current[i] + added).ToString());
                 SetText(breakUp, root + "/Value_3", added.ToString());
             }
-            SetText(breakUp, "Layer/shenjiangInfoUI/Info/jichu/text_tianfu", "突破后解锁新的神将天赋");
+            SetText(breakUp, "Layer/shenjiangInfoUI/Info/jichu/text_tianfu", hasNext ? "突破后解锁新的神将天赋" : "突破已满级");
             SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/Name", "突破丹");
-            SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/Value", $"{ItemQuantity(851)}/{next.Cost(851)}");
+            SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/Value", hasNext ? $"{ItemQuantity(851)}/{next.Cost(851)}" : "已满级");
             SetMaterialIcon(breakUp, "Layer/shenjiangInfoUI/Info/tupo/Item",
                 resources.LoadItemIcon(config.GetItemPicture(851)), "HeroBreakMaterial",
                 config.GetItemQuality(851));
-            SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/cailiao/Value", next.RequiredLevel.ToString());
-            SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/xiaohao/Num", next.Cost(60000).ToString());
+            SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/cailiao/Value", hasNext ? next.RequiredLevel.ToString() : "—");
+            SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/xiaohao/Num", hasNext ? next.Cost(60000).ToString() : "—");
             bool ready = CanBreakUp(hero, player, bag, currencies, heroes.HasAuthoritativeState);
             Transform button = breakUp.FindNode("Layer/shenjiangInfoUI/Info/tupo/btn_shengji")?.transform;
             if (button?.GetComponent<Button>() != null) button.GetComponent<Button>().interactable = ready;
@@ -911,7 +920,8 @@ namespace ProjectX.UI
             GameObject maximum = cultivate.FindNode("Layer/shenjiangxiulian/Info/manji");
             if (materials != null) materials.SetActive(!maximumLevel);
             if (maximum != null) maximum.SetActive(maximumLevel);
-            if (maximumLevel) return;
+            if (maximumLevel && !catalog.TryGetLevel(hero.CultivationLevel, out next)) return;
+            SetText(cultivate, "Layer/shenjiangxiulian/Info/jichu/txt_1", maximumLevel ? "当前修炼等级" : "下一修炼等级");
             bool readyToActivate = catalog.Remaining(hero) == 0;
             GameObject oneKey = cultivate.FindNode("Layer/shenjiangxiulian/Info/cailiao/btn_yjxl");
             GameObject quantity = cultivate.FindNode("Layer/shenjiangxiulian/Info/cailiao/btn_xl");
@@ -929,7 +939,7 @@ namespace ProjectX.UI
             }
             SetText(cultivate, "Layer/shenjiangxiulian/Info/jichu/Image_bg/txt_2", next.Name);
             SetText(cultivate, "Layer/shenjiangxiulian/Info/jichu/txt_3", "攻击、物防、法防、生命属性提升");
-            SetText(cultivate, "Layer/shenjiangxiulian/Info/jichu/txt_4", "完成本阶修炼后激活天命加成");
+            SetText(cultivate, "Layer/shenjiangxiulian/Info/jichu/txt_4", maximumLevel ? "全部天命已激活" : "完成本阶修炼后激活天命加成");
             SetText(cultivate, "Layer/shenjiangxiulian/Info/jichu/txt_5", $"（开启等级：{next.RequiredLevel}级）");
             int[] values = { hero.CultivationAttack, hero.CultivationPhysicalDefense,
                 hero.CultivationMagicDefense, hero.CultivationHealth };
@@ -937,9 +947,13 @@ namespace ProjectX.UI
             {
                 int amount = catalog.GetAttributeUnit(i + 1);
                 string root = $"Layer/shenjiangxiulian/Info/jichu/att_{i + 1}";
-                SetText(cultivate, root + "/bg_Bar/Value", $"{values[i] * amount}/{next.RequiredCount * amount}");
-                SetText(cultivate, root + "/Value_1", amount.ToString());
+                int progress = maximumLevel ? next.RequiredCount : values[i];
+                SetText(cultivate, root + "/bg_Bar/Value", $"{progress * amount}/{next.RequiredCount * amount}");
+                Image bar = cultivate.FindNode(root + "/bg_Bar/ExpBar")?.GetComponent<Image>();
+                if (bar != null) bar.fillAmount = Mathf.Clamp01((float)progress / next.RequiredCount);
+                SetText(cultivate, root + "/Value_1", maximumLevel ? "0" : amount.ToString());
             }
+            if (maximumLevel) return;
             int materialId = readyToActivate ? next.ActivationCosts.FirstOrDefault(c => c[0] < 60000)?[0]
                 ?? catalog.TrainingItemId : catalog.TrainingItemId;
             int materialCost = readyToActivate ? next.ActivationCosts.Where(c => c[0] == materialId).Sum(c => c[2]) : 0;
@@ -1071,17 +1085,6 @@ namespace ProjectX.UI
             HeroRecord hero = CurrentHero();
             HeroCatalog.TryGet(hero.Id, out HeroDefinition definition);
             SetText(autoLevel, "Layer/bg/Text_3", hero.Name);
-            Text heroName = HeroCultivationNodeIds.Get(autoLevel, "Layer/bg/Text_3")?.GetComponent<Text>();
-            if (heroName != null)
-            {
-                RectTransform nameRect = heroName.rectTransform;
-                nameRect.sizeDelta = new Vector2(Mathf.Max(96f, nameRect.sizeDelta.x),
-                    Mathf.Max(30f, nameRect.sizeDelta.y));
-                heroName.alignment = TextAnchor.MiddleCenter;
-                heroName.horizontalOverflow = HorizontalWrapMode.Overflow;
-                heroName.verticalOverflow = VerticalWrapMode.Overflow;
-                heroName.SetAllDirty();
-            }
             SetText(autoLevel, "Layer/bg/Text_3_0_0", hero.Level.ToString());
             SetText(autoLevel, "Layer/bg/cailiao_0/value", CultivationDisplay.Name(player.Level));
 

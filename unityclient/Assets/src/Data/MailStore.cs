@@ -32,11 +32,20 @@ namespace ProjectX.Data
             new MailRecord(Id, FromId, Sender, ExpireAt, Message, Attachments, value);
     }
 
+    [Serializable]
+    public struct ReadMail
+    {
+        public uint id, fromId, expireAt;
+        public string sender, message;
+    }
+
     public sealed class MailStore
     {
         private readonly Dictionary<uint, MailRecord> records = new Dictionary<uint, MailRecord>();
         private readonly Dictionary<uint, MailRecord> history = new Dictionary<uint, MailRecord>();
         private uint accountId;
+        private SinglePlayerSaveService saves;
+        private int slotId;
         private bool unreadHint;
 
         public event Action Changed;
@@ -50,9 +59,12 @@ namespace ProjectX.Data
             .ThenByDescending(item => item.Id)
             .ToArray();
 
-        public void ConfigureAccount(uint value)
+        public void ConfigureAccount(uint value, SinglePlayerSaveService localSaves = null)
         {
-            if (accountId == value) return;
+            int slot = localSaves?.ActiveSlotId ?? 0;
+            if (accountId == value && saves == localSaves && slotId == slot) return;
+            saves = localSaves;
+            slotId = slot;
             accountId = value;
             records.Clear();
             history.Clear();
@@ -66,10 +78,15 @@ namespace ProjectX.Data
         {
             unreadHint = false;
             records.Clear();
+            bool changed = false;
             foreach (MailRecord value in values ?? Array.Empty<MailRecord>())
+            {
+                // A restored database can reuse a historical id for new attachments.
+                changed |= history.Remove(value.Id);
                 records[value.Id] = value;
-            foreach (MailRecord value in history.Values)
-                records[value.Id] = value;
+            }
+            foreach (MailRecord value in history.Values) records[value.Id] = value;
+            if (changed) SaveHistory();
             Changed?.Invoke();
         }
 
@@ -121,6 +138,8 @@ namespace ProjectX.Data
             records.Clear();
             history.Clear();
             accountId = 0;
+            saves = null;
+            slotId = 0;
             Changed?.Invoke();
         }
 
@@ -128,6 +147,14 @@ namespace ProjectX.Data
 
         private void LoadHistory()
         {
+            if (saves != null)
+            {
+                foreach (ReadMail item in saves.ReadMailHistory(slotId, accountId))
+                    if (item.id != 0)
+                        history[item.id] = new MailRecord(item.id, item.fromId, item.sender,
+                            item.expireAt, item.message, Array.Empty<RewardRecord>(), true);
+                return;
+            }
             string ids = PlayerPrefs.GetString(Key("Ids"), string.Empty);
             foreach (string token in ids.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
@@ -143,6 +170,15 @@ namespace ProjectX.Data
 
         private void SaveHistory()
         {
+            if (saves != null)
+            {
+                saves.WriteMailHistory(slotId, accountId, history.Values.Select(item => new ReadMail
+                {
+                    id = item.Id, fromId = item.FromId, expireAt = item.ExpireAt,
+                    sender = item.Sender, message = item.Message
+                }).ToArray());
+                return;
+            }
             if (accountId == 0) return;
             string prefix = Key(string.Empty);
             string previous = PlayerPrefs.GetString(Key("Ids"), string.Empty);

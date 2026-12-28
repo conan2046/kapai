@@ -52,6 +52,9 @@ namespace ProjectX.Data
             if (attributeUnits.Count != 4) throw new InvalidOperationException("Incomplete formal cultivation attributes.");
         }
 
+        public bool TryGetLevel(int level, out HeroCultivationDefinition definition) =>
+            levels.TryGetValue(level, out definition);
+
         public bool TryGetNext(HeroRecord hero, out HeroCultivationDefinition next)
         {
             next = null;

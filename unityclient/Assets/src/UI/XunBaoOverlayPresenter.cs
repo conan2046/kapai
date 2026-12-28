@@ -155,7 +155,7 @@ namespace ProjectX.UI
             item.name = $"Reward_{reward.Type}_{reward.Id}";
             item.SetActive(true);
             Image frame = item.GetComponent<Image>();
-            Sprite sprite = resources.LoadItemIcon(reward.Picture);
+            Sprite sprite = ItemQualityVisual.LoadRewardIcon(resources, reward);
             if (frame != null)
             {
                 Sprite qualityFrame = reward.Quality > 0
@@ -176,7 +176,13 @@ namespace ProjectX.UI
             iconRect.anchorMin = new Vector2(0.08f, 0.08f);
             iconRect.anchorMax = new Vector2(0.92f, 0.92f);
             iconRect.offsetMin = iconRect.offsetMax = Vector2.zero;
-            Text amount = CreateText(item.transform, "Amount", $"×{reward.Amount}", TextAnchor.LowerRight);
+            Text amount = CreateText(item.transform, "Amount", reward.Amount.ToString(), TextAnchor.LowerRight);
+            amount.resizeTextForBestFit = true;
+            amount.resizeTextMinSize = 14;
+            amount.resizeTextMaxSize = amount.fontSize;
+            var outline = amount.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color32(61, 32, 16, 235);
+            outline.effectDistance = new Vector2(1f, -1f);
             RectTransform rect = amount.rectTransform;
             rect.anchorMin = new Vector2(0.35f, 0f);
             rect.anchorMax = new Vector2(1f, 0.35f);
@@ -373,25 +379,15 @@ namespace ProjectX.UI
 
         private void RenderCell(Transform cell, RewardRecord reward)
         {
-            Text name = cell.Find("Name")?.GetComponent<Text>();
-            if (name != null)
-            {
-                name.text = $"{reward.Name}\n×{reward.Amount}";
-                name.horizontalOverflow = HorizontalWrapMode.Wrap;
-                name.verticalOverflow = VerticalWrapMode.Overflow;
-                name.resizeTextForBestFit = true;
-                name.resizeTextMinSize = 14;
-                name.resizeTextMaxSize = 18;
-                if (name.rectTransform != null)
-                    name.rectTransform.sizeDelta = new Vector2(name.rectTransform.sizeDelta.x, 46f);
-            }
+            cell.Find("Name").GetComponent<Text>().text = reward.Name;
+            cell.Find("Amount").GetComponent<Text>().text = reward.Amount.ToString();
+            Image frame = cell.Find("Quality").GetComponent<Image>();
+            ItemQualityVisual.ApplyFrame(frame, reward.Quality, resources);
             Image icon = cell.Find("item")?.GetComponent<Image>();
-            Sprite sprite = reward.Type == 60028 && reward.Picture > 0
-                ? resources.LoadFaBaoIcon(reward.Picture.ToString(), out _)
-                : resources.LoadItemIcon(reward.Picture);
-            if (icon != null && sprite != null)
+            if (icon != null)
             {
-                icon.sprite = sprite;
+                icon.sprite = ItemQualityVisual.LoadRewardIcon(resources, reward);
+                icon.enabled = icon.sprite != null;
                 icon.preserveAspect = true;
                 icon.color = Color.white;
             }
@@ -432,6 +428,9 @@ namespace ProjectX.UI
             VerticalLayoutGroup layout = content.GetComponent<VerticalLayoutGroup>()
                 ?? content.gameObject.AddComponent<VerticalLayoutGroup>();
             layout.spacing = 2f;
+            layout.childAlignment = TextAnchor.MiddleCenter;
+            var bounds = content.GetComponent<LayoutElement>() ?? content.gameObject.AddComponent<LayoutElement>();
+            bounds.minHeight = target.GetComponent<RectTransform>().rect.height;
             layout.childControlWidth = true;
             layout.childControlHeight = false;
             layout.childForceExpandWidth = true;
@@ -639,13 +638,11 @@ namespace ProjectX.UI
                     Image icon = iconCell.transform.Find("Icon")?.GetComponent<Image>();
                     if (icon != null)
                     {
-                        icon.sprite = reward.isFaBao
-                            ? resources.LoadFaBaoIcon(reward.pictureName, out _)
-                            : resources.LoadItemIcon(reward.picture, out _);
+                        icon.sprite = ItemQualityVisual.LoadTaskRewardIcon(resources, reward);
                         icon.enabled = icon.sprite != null;
                         icon.preserveAspect = true;
                     }
-                    SetText(iconCell.transform, "Text_5", $"×{reward.amount}");
+                    SetText(iconCell.transform, "Text_5", reward.amount.ToString());
                 }
                 if (rewardList is RectTransform rewardRect)
                     LayoutRebuilder.ForceRebuildLayoutImmediate(rewardRect);

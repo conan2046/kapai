@@ -46,7 +46,18 @@ namespace
         Value rows(rapidjson::kArrayType);
         for(const auto& p:plots){Value r(rapidjson::kObjectType);r.AddMember("id",p.id,a);r.AddMember("required_realm",p.realm,a);r.AddMember("unlocked",user->GetJingJie()>=p.realm,a);r.AddMember("crop_id",p.crop,a);r.AddMember("water",p.growth.water,a);r.AddMember("bugs",p.growth.bug,a);String(r,"revision",std::to_string(p.revision),a);String(r,"progress_units",std::to_string(p.growth.progress),a);
             auto it=crops.find(p.crop);int64 duration=p.duration>0?p.duration:(it==crops.end()?0:it->second.duration);int middle=it==crops.end()?0:it->second.middleBp,extension=it==crops.end()?0:it->second.extensionBp;int scale=p.growth.scale>0?p.growth.scale:10000+extension;int64 target=duration*scale,middleAt=(target/10000)*middle+(target%10000)*middle/10000;r.AddMember("duration_ms",duration,a);r.AddMember("spirit_yield_bp",p.yieldBp,a);r.AddMember("progress_scale",scale,a);r.AddMember("stage",p.crop==0?0:(p.growth.progress>=target?3:(p.growth.progress>=middleAt?2:1)),a);String(r,"remaining_ms",std::to_string(garden::Remaining(p.growth,duration,extension)),a);rows.PushBack(r,a);}
-        d.AddMember("plots",rows,a);Value stock(rapidjson::kArrayType);for(const auto& entry:crops){Value s(rapidjson::kObjectType);s.AddMember("crop_id",entry.first,a);s.AddMember("seed_item_id",entry.second.seed,a);s.AddMember("count",user->GetItemNum(entry.second.seed),a);stock.PushBack(s,a);}d.AddMember("stock",stock,a);return Encode(d);
+        d.AddMember("plots",rows,a);
+        const auto bonus=CUnitySpiritService::Bonus(user);
+        Value stock(rapidjson::kArrayType);
+        for(const auto& entry:crops){
+            Value s(rapidjson::kObjectType);
+            s.AddMember("crop_id",entry.first,a);
+            s.AddMember("seed_item_id",entry.second.seed,a);
+            s.AddMember("count",user->GetItemNum(entry.second.seed),a);
+            s.AddMember("duration_ms",spirit::Duration(entry.second.duration,bonus.growth),a);
+            stock.PushBack(s,a);
+        }
+        d.AddMember("stock",stock,a);return Encode(d);
     }
 }
 

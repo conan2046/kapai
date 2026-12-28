@@ -9,6 +9,9 @@ namespace ProjectX.UI
         [SerializeField] private CanvasGroup presentation;
         [SerializeField] private Text label;
         [SerializeField, Min(0f)] private float fadeSeconds = .25f;
+        [SerializeField, Range(0f, 1f)] private float tenDrawAnchorY = .5f;
+        private float normalAnchorY;
+        private bool betweenRewards;
         private float measuredWidth = -1f;
 
         public CanvasGroup Presentation => presentation != null ? presentation
@@ -16,6 +19,17 @@ namespace ProjectX.UI
         public Text Label => label != null ? label
             : throw new InvalidOperationException("Toast prefab Text reference is missing.");
         public float FadeSeconds => fadeSeconds;
+
+        public void SetTenDrawLayout(bool active)
+        {
+            if (active == betweenRewards) return;
+            var rect = (RectTransform)transform;
+            if (active) normalAnchorY = rect.anchorMin.y;
+            float y = active ? tenDrawAnchorY : normalAnchorY;
+            rect.anchorMin = new Vector2(rect.anchorMin.x, y);
+            rect.anchorMax = new Vector2(rect.anchorMax.x, y);
+            betweenRewards = active;
+        }
 
         private void LateUpdate()
         {

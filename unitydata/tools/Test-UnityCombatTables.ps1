@@ -1,4 +1,18 @@
 # Shared by the formal exporter. Validates every row before any output is written.
+function Test-UnityAffixSkillBindings($Affixes, $Skills) {
+    $byId = @{}
+    foreach ($skill in $Skills) {
+        if ($skill.id) { $byId[[string]$skill.id] += ,$skill }
+    }
+    foreach ($affix in $Affixes) {
+        $id = [string]$affix.passive_skill_id
+        $matchesForId = $byId[$id]
+        if ($matchesForId.Count -ne 1 -or $matchesForId[0].type -ne '2' -or $matchesForId[0].skill_type -cne 'affix') {
+            throw "equipment_affix $($affix.id) requires exactly one passive skill_basic id=$id type=2 skill_type=affix"
+        }
+    }
+}
+
 function Test-UnityCombatTables($Tables, [string]$Root) {
     $passiveIds=@{}
     foreach($affix in $Tables.equipment_affix) {
@@ -79,6 +93,7 @@ function Test-UnityCombatTables($Tables, [string]$Root) {
     $heroIds=@{}; $skillIds=@{}; $buffIds=@{}; $buffNames=@{}
     foreach($r in $Tables.hero_skill_role) { $heroIds[[string]$r.hero_id]=$true }
     $skills=[xml](Get-Content -LiteralPath (Join-Path $Root 'unityserver/config/xml/skill_basic.xml') -Raw -Encoding UTF8)
+    Test-UnityAffixSkillBindings $Tables.equipment_affix $skills.DocumentElement.ChildNodes
     foreach($r in $skills.DocumentElement.ChildNodes) { if($r.id){$skillIds[[string]$r.id]=$true} }
     # Original equipment actions carry protocol-only origins absent from skill_basic.
     # Derive their namespace from formal bindings; never admit these as cast skills.

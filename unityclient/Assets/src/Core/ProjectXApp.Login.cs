@@ -180,13 +180,13 @@ namespace ProjectX.Core
             if(services.JingJie.HasAuthoritativeState)
                 services.Player.ApplyCultivation(checked((ushort)services.JingJie.CurrentId),services.JingJie.Experience,services.JingJie.Power);
             services.Currencies.Initialize(money, premium, boundPremium, soul, guildContribution);
-            services.Mails.ConfigureAccount(roleId);
             if (activeSaveSlotId > 0)
             {
                 singlePlayerSaves.UpdatePlayer(activeSaveSlotId, roleId, name, model, services.Player.Level, services.Player.Power);
                 if (singlePlayerSaves.ActiveSlotId != activeSaveSlotId)
                     singlePlayerSaves.BeginSession(activeSaveSlotId);
             }
+            services.Mails.ConfigureAccount(roleId, activeSaveSlotId > 0 ? singlePlayerSaves : null);
         }
 
         public void ShowLoginUi()
@@ -421,7 +421,7 @@ namespace ProjectX.Core
             }
             startupPresenter?.Dispose();
             startupPresenter = new StartupPresenter(
-                services.UiAssets.GetUnityOrCreate("StartupLayer", canvas.transform));
+                services.UiAssets.GetUnityOrCreate("StartupLayer", ResolveUiViewport(canvas)));
             startupPresenter.ShowSlotPreparation(startNew ? "正在创建新的回忆…" : "正在读取旧的回忆…");
             try
             {

@@ -230,7 +230,7 @@ namespace ProjectX.UI
                 rect.anchoredPosition = new Vector2(index * 72f, 0f);
                 ItemQualityVisual.ApplyFrame(cell.GetComponent<Image>(), reward.quality, resources);
                 Image icon = ItemQualityVisual.EnsureIcon(cell.transform);
-                icon.sprite = resources.LoadItemIcon(reward.picture);
+                icon.sprite = ItemQualityVisual.LoadTaskRewardIcon(resources, reward);
                 icon.enabled = icon.sprite != null;
                 icon.preserveAspect = true;
                 Text amount = CreateText(cell.transform, "Amount", 16, TextAnchor.LowerRight);

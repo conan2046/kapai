@@ -520,15 +520,7 @@ namespace ProjectX.UI
                 if (level != null) level.text = hero.Level.ToString();
                 Image portrait = cell.Find("Panel_icon/Icon")?.GetComponent<Image>();
                 if (portrait != null) portrait.sprite = LoadPortrait(hero.Id, true);
-                if (HeroCatalog.TryGet(hero.Id, out HeroDefinition bagDefinition))
-                {
-                    Image quality = cell.Find("Quality")?.GetComponent<Image>();
-                    if (quality != null) quality.sprite = resources.LoadFirst($"Art/Hero/bag_quality_{bagDefinition.Quality:00}");
-                    Image qualityLevel = cell.Find("Quality_Level")?.GetComponent<Image>();
-                    if (qualityLevel != null) qualityLevel.sprite = resources.LoadFirst($"Art/Hero/bag_level_{bagDefinition.Quality:00}");
-                }
-                Transform stars = cell.Find("StarList");
-                if (stars != null) SetStars(stars, hero.Star);
+                BindCardRank(cell, hero, resources);
                 Transform deployed = cell.Find("shangzhen");
                 if (deployed != null)
                 {
@@ -577,6 +569,19 @@ namespace ProjectX.UI
                 detailModel.Hide();
                 detailFallbackPortrait.sprite = LoadPortrait(heroId, true);
             }
+        }
+
+        public static void BindCardRank(Transform cell, HeroRecord hero, IUiResourceProvider resources)
+        {
+            if (HeroCatalog.TryGet(hero.Id, out HeroDefinition definition))
+            {
+                Image quality = cell.Find("Quality")?.GetComponent<Image>();
+                if (quality != null) quality.sprite = resources.LoadFirst($"Art/Hero/bag_quality_{definition.Quality:00}");
+                Image qualityLevel = cell.Find("Quality_Level")?.GetComponent<Image>();
+                if (qualityLevel != null) qualityLevel.sprite = resources.LoadFirst($"Art/Hero/bag_level_{definition.Quality:00}");
+            }
+            Transform stars = cell.Find("StarList");
+            if (stars != null) SetStars(stars, hero.Star);
         }
 
         private static void SetStars(Transform root, int count)

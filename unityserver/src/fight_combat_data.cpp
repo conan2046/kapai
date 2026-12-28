@@ -12,6 +12,10 @@
 #include <mutex>
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#ifndef PROJECTX_EMBEDDED
+#include "rapidjson/document.h"
+#include "utility.h"
+#endif
 
 // Opt-in local diagnostics: read the actual entry object, without queries that
 // choose targets, consume RNG, execute effects, or change the combat state.
@@ -992,6 +996,9 @@ bool CFight::RunCombatDataRegression(bool probeOnly)
         SFightMember& m=fight.m_members[pos-1]; m.memPtr=pet; m.type=EFMT_PET;
         m.unitAttr.maxHp=10000; m.unitAttr.attack=10000; m.hp=hp; m.level=1; m.combatBranch=branch;
     };
+#ifndef PROJECTX_EMBEDDED
+#include "../tests/CombatLoadoutMatrix.inc"
+#endif
     unit(1,10,1,10000); unit(2,23,0,4000); unit(GROUP2_BEGIN+1,23,0,10000);
     fight.CombatAfterHeal(1,2,101,1,3000,1000,true);
     const int shield=fight.GetStatePara1(2,ESBUFF_Shield);

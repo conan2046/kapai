@@ -93,6 +93,7 @@ namespace ProjectX.UI
     public sealed class ToastPresenter : IDisposable
     {
         private readonly Queue<string> pending = new Queue<string>();
+        private string lastQueued;
         private readonly GameObject root;
         private readonly CanvasGroup group;
         private readonly Text label;
@@ -132,13 +133,17 @@ namespace ProjectX.UI
         public void Show(string text, float visibleSeconds = 2f)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
+            // Repeated taps on the same action should not queue minutes of stale feedback.
+            if (IsVisible && text == lastQueued) return;
+            lastQueued = text;
             pending.Enqueue(text);
             if (!IsVisible) BeginNext(Mathf.Max(0.25f, visibleSeconds));
         }
 
-        public void Tick()
+        public void Tick(bool tenDrawVisible = false)
         {
             if (!IsVisible) return;
+            view.SetTenDrawLayout(tenDrawVisible);
             // Equipment cultivation refreshes its base/subpage siblings after
             // successful writes. Keep the toast below them in the Hierarchy
             // (last sibling) for the whole visible lifetime, not only at show time.

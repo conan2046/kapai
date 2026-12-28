@@ -305,6 +305,9 @@ namespace ProjectX.Core
         private bool heroRebirthG4ValidationRunning;
         private const string HeroRebirthControlMatrixSemantic = "hero-rebirth-control-matrix-24";
         private UnityUiView heroReplacementView;
+        private const int HeroReplacementColumns = 6;
+        private VirtualList<HeroRecord[]> heroReplacementList;
+        private int heroReplacementPosition;
         private bool heroReplacementOpenedFromHeroHub;
         private bool heroReplacementOpenedFromFormationPopup;
         private UnityUiView heroCultivationView;
@@ -1688,6 +1691,17 @@ namespace ProjectX.Core
 
         public void AddRewardRecord(int type, double id, double amount, string name, int picture, int quality)
         {
+            // For a FaBao reward the sub-id belongs to the equipment catalog, not the item table.
+            if (type == 60028 && id > 0 && id <= int.MaxValue)
+            {
+                var treasure = services.EquipmentCatalog.GetFaBao((int)id);
+                if (!string.IsNullOrEmpty(treasure.Picture))
+                {
+                    pendingRewards.Add(new RewardRecord(type, (uint)id, checked((uint)amount),
+                        treasure.Name, 0, treasure.Quality, treasure.Picture));
+                    return;
+                }
+            }
             pendingRewards.Add(new RewardRecord(type, checked((uint)id), checked((uint)amount), name, picture, quality));
         }
 
@@ -5087,7 +5101,7 @@ namespace ProjectX.Core
             settingsPresenter = settingsPresenter ?? new SettingsPresenter(settingsView, frame,
                 services.Player, services.Currencies, services.Resources, () => HandleBack(), ReturnToLogin,
                 SetStatus, true,
-                () => ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.SaveCurrent), ExitApplication);
+                () => ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.SaveCurrent), ExitApplication, EnterDesktop);
         }
 
         private void EnsureRewardPresenter()
@@ -5168,21 +5182,54 @@ namespace ProjectX.Core
             heroListView?.SetVisible(false);
             heroDetailView?.SetVisible(false);
             heroBagView?.SetVisible(false);
+            heroReplacementPosition = formationPosition;
+            var hideDeployed = heroReplacementView.FindNode("Layer/yingxionghuanjiangUI/CheckBox")?.GetComponent<Toggle>();
+            if (hideDeployed != null)
+            {
+                hideDeployed.onValueChanged.RemoveListener(RefreshHeroReplacements);
+                hideDeployed.onValueChanged.AddListener(RefreshHeroReplacements);
+            }
+            RefreshHeroReplacements(hideDeployed == null || hideDeployed.isOn);
+            heroReplacementView.ShowPopup();
+        }
+
+        private bool IsDeployedHero(int id) => services.Formation.GetCombatPosition(id) > 0
+            || services.Formation.DisplayHeroes.Contains(id);
+
+        private void RefreshHeroReplacements(bool hideDeployed)
+        {
             var candidates = services.Heroes.Items
-                .Where(item => item.Id != currentHeroId
-                    && services.Formation.GetCombatPosition(item.Id) == 0
-                    && !services.Formation.DisplayHeroes.Contains(item.Id))
-                .Take(6).ToArray();
+                .Where(item => !hideDeployed || !IsDeployedHero(item.Id))
+                .ToArray();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (HasCommandLineFlag("-projectXDrawClosureValidation"))
                 ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][DrawClosure] replacement display=[{string.Join(",", services.Formation.DisplayHeroes)}] "
                     + $"combat=[{string.Join(",", services.Formation.CombatHeroes)}] candidates=[{string.Join(",", candidates.Select(item => item.Id))}]");
 #endif
-            Transform template = heroReplacementView.FindNode("Layer/yingxionghuanjiangUI/ItemCell")?.transform;
-            if (template == null) throw new InvalidOperationException("Hero replacement ItemCell was not found.");
-            for (int index = 1; index <= 6; index++)
+            if (heroReplacementList == null)
             {
-                Transform cell = template.Find($"Item{index}");
+                GameObject viewport = heroReplacementView.FindNode("Layer/yingxionghuanjiangUI/TableView");
+                GameObject template = heroReplacementView.FindNode("Layer/yingxionghuanjiangUI/ItemCell");
+                if (viewport == null || template == null)
+                    throw new InvalidOperationException("Hero replacement list binding is missing.");
+                heroReplacementList = new VirtualList<HeroRecord[]>(viewport, template,
+                    template.GetComponent<RectTransform>().rect.height, BindReplacementRow);
+            }
+            var rows = new List<HeroRecord[]>();
+            for (int start = 0; start < candidates.Length; start += HeroReplacementColumns)
+                rows.Add(candidates.Skip(start).Take(HeroReplacementColumns).ToArray());
+            heroReplacementList.SetItems(rows);
+            Transform empty = heroReplacementView.FindNode("Layer/yingxionghuanjiangUI/Empty")?.transform;
+            if (empty != null) empty.gameObject.SetActive(candidates.Length == 0);
+            if (candidates.Length == 0) ShowToast("暂无可上阵神将", 2f);
+        }
+
+        private void BindReplacementRow(RectTransform row, HeroRecord[] candidates, int rowIndex)
+        {
+            int formationPosition = heroReplacementPosition;
+            for (int index = 1; index <= HeroReplacementColumns; index++)
+            {
+                Transform cell = row.Find($"Item{index}");
                 if (cell == null) continue;
                 bool active = index <= candidates.Length;
                 cell.gameObject.SetActive(active);
@@ -5191,10 +5238,8 @@ namespace ProjectX.Core
                 Text name = cell.Find("Name")?.GetComponent<Text>();
                 Text level = cell.Find("Level")?.GetComponent<Text>();
                 if (name != null) name.text = $"{hero.Name}　+{hero.BreakLevel}";
-                if (level != null) level.text = string.Empty;
-                Image qualityFrame = cell.Find("Quality")?.GetComponent<Image>();
-                if (qualityFrame != null)
-                    qualityFrame.color = new Color(0.9f, 0.3f, 1f, 1f);
+                if (level != null) level.text = hero.Level.ToString();
+                HeroPresenter.BindCardRank(cell, hero, services.Resources);
                 Image portrait = cell.Find("Panel_icon/Icon")?.GetComponent<Image>();
                 if (portrait != null)
                 {
@@ -5213,7 +5258,8 @@ namespace ProjectX.Core
                 Button action = cell.Find("Button")?.GetComponent<Button>()
                     ?? cell.GetComponent<Button>() ?? cell.gameObject.AddComponent<Button>();
                 action.targetGraphic = action.GetComponent<Graphic>() ?? cell.GetComponentInChildren<Graphic>();
-                action.interactable = true;
+                bool deployed = IsDeployedHero(hero.Id);
+                action.interactable = !deployed;
                 if (action.targetGraphic != null) action.targetGraphic.raycastTarget = true;
                 action.onClick.RemoveAllListeners();
                 action.onClick.AddListener(() =>
@@ -5222,15 +5268,8 @@ namespace ProjectX.Core
                     RestoreHeroAfterReplacement();
                 });
                 Text actionText = cell.Find("Button/Text")?.GetComponent<Text>();
-                // Cocos labels the action from the candidate's own display-lineup
-                // state, not from whether the selected destination is occupied.
-                if (actionText != null) actionText.text =
-                    services.Formation.DisplayHeroes.Contains(hero.Id) ? "替换" : "上阵";
+                if (actionText != null) actionText.text = deployed ? "已上阵" : "上阵";
             }
-            Transform empty = heroReplacementView.FindNode("Layer/yingxionghuanjiangUI/Empty")?.transform;
-            if (empty != null) empty.gameObject.SetActive(candidates.Length == 0);
-            heroReplacementView.ShowPopup();
-            if (candidates.Length == 0) ShowToast("暂无可上阵神将", 2f);
         }
 
         private void RestoreHeroAfterReplacement()
@@ -5874,15 +5913,23 @@ namespace ProjectX.Core
                 GameObject heroNode = view.FindNode(root);
                 if (heroNode != null && heroId > 0)
                 {
-                    Button heroButton = EnsureRuntimeButton(heroNode.transform);
-                    heroButton.onClick.RemoveAllListeners();
                     int selectedPosition = position;
-                    heroButton.onClick.AddListener(() =>
+                    UnityEngine.Events.UnityAction selectHero = () =>
                     {
                         heroEnhanceMasterPosition = selectedPosition;
                         InvokeLuaOrFail(onEnhanceMasterOpened, "EnhanceMaster.SelectHero", selectedPosition);
                         BindHeroEnhanceMaster(view, selectedPosition);
-                    });
+                    };
+                    // The nested portrait receives pointer clicks before the outer frame.
+                    Button heroButton = EnsureRuntimeButton(heroNode.transform);
+                    heroButton.onClick.RemoveAllListeners();
+                    heroButton.onClick.AddListener(selectHero);
+                    Button portrait = heroNode.transform.Find("hero")?.GetComponent<Button>();
+                    if (portrait != null)
+                    {
+                        portrait.onClick.RemoveAllListeners();
+                        portrait.onClick.AddListener(selectHero);
+                    }
                 }
             }
             bool faBaoType = heroEnhanceMasterType >= 5;
@@ -5967,6 +6014,9 @@ namespace ProjectX.Core
                 int[] currentAttr = current?.Attributes != null && index <= current.Attributes.Length ? current.Attributes[index - 1] : null;
                 int[] nextAttr = nextMaster?.Attributes != null && index <= nextMaster.Attributes.Length ? nextMaster.Attributes[index - 1] : currentAttr;
                 int attrType = nextAttr != null && nextAttr.Length > 0 ? nextAttr[0] : 0;
+                SetBoundVisible(view, left, attrType > 0);
+                SetBoundVisible(view, right, attrType > 0);
+                if (attrType == 0) continue;
                 SetBoundText(view, left, MasterAttributeName(attrType));
                 SetBoundText(view, left + "/Value", !hasMasterAuthority ? "--"
                     : currentAttr != null && currentAttr.Length > 1 ? currentAttr[1].ToString() : "0");
@@ -7831,7 +7881,7 @@ namespace ProjectX.Core
                 return oneLevelFrameView.GameObject.transform.parent;
             Canvas canvas = FindObjectOfType<Canvas>();
             if (canvas == null) throw new InvalidOperationException("Dynamic UI Canvas was not found.");
-            return canvas.transform;
+            return ResolveUiViewport(canvas);
         }
 
         private static void SetTabText(Transform tab, string value, bool selected)
@@ -7894,8 +7944,8 @@ namespace ProjectX.Core
             heroEquipmentExchangeView = heroEquipmentExchangeView ?? services.UiAssets.InstantiateUnity("HeroEquipmentExchange", dynamicRoot);
             heroEquipmentAutoStarView = heroEquipmentAutoStarView ?? services.UiAssets.InstantiateUnity("HeroEquipmentAutoStar", dynamicRoot);
             heroEquipmentAutoDivineView = heroEquipmentAutoDivineView ?? services.UiAssets.InstantiateUnity("HeroEquipmentAutoDivine", dynamicRoot);
-            heroEquipmentDivineEffectView = heroEquipmentDivineEffectView ?? services.UiAssets.InstantiateUnity("HeroEquipmentDivineEffect", dynamicRoot);
             }
+            heroEquipmentDivineEffectView = heroEquipmentDivineEffectView ?? services.UiAssets.InstantiateUnity("HeroEquipmentDivineEffect", dynamicRoot);
             heroEquipmentAutoRefineView = heroEquipmentAutoRefineView ?? services.UiAssets.InstantiateUnity("HeroEquipmentAutoRefine", dynamicRoot);
             faBaoStrengthView = faBaoStrengthView ?? services.UiAssets.InstantiateUnity("FaBaoStrength", cultivationRoot);
             faBaoRefineView = faBaoRefineView ?? services.UiAssets.InstantiateUnity("FaBaoRefine", cultivationRoot);
@@ -7907,9 +7957,10 @@ namespace ProjectX.Core
             if ((!cultivationOnly && (heroEquipmentListView == null || heroEquipmentDetailView == null || heroEquipmentChangeView == null))
                 || heroEquipmentCultivateView == null || heroEquipmentStrengthView == null || heroEquipmentAutoRefineView == null
                 || heroEquipmentRefineView == null || heroEquipmentAwakenView == null || heroEquipmentDivineView == null
+                || heroEquipmentDivineEffectView == null
                 || (!cultivationOnly && (heroEquipmentFragmentView == null
                     || heroEquipmentExchangeView == null || heroEquipmentAutoStarView == null
-                    || heroEquipmentAutoDivineView == null || heroEquipmentDivineEffectView == null)))
+                    || heroEquipmentAutoDivineView == null)))
                 throw new InvalidOperationException("Hero equipment list/detail/change/cultivate/strength/fragment Unity UI views were not found.");
             Transform detailRoot = heroEquipmentDetailView?.GameObject?.transform;
             if (!cultivationOnly && detailRoot != null && detailRoot.parent == heroEquipmentListView.GameObject.transform)
@@ -8731,7 +8782,7 @@ namespace ProjectX.Core
             drawView.BindClick("Layer/GoldCheck/GoldIcon1/AddBtn", () =>
             {
                 EnsureErrorPresenter();
-                errorPresenter.ShowHelp($"基础招募券：{GetBagQuantityByItemId(1000)}。招募消耗以服务端 /224 回包为准。");
+                errorPresenter.ShowHelp($"持有基础招募券 {GetBagQuantityByItemId(1000)} 张。\n可用于基础招募，单次招募优先使用免费次数。");
             }, true);
             drawView.BindClick("Layer/GoldCheck/GoldIcon2/AddBtn", () =>
             {
@@ -8755,7 +8806,7 @@ namespace ProjectX.Core
             drawView.BindClick("Layer/Title/TitleName/Button_1", () =>
             {
                 EnsureErrorPresenter();
-                errorPresenter.ShowHelp("免费次数优先消耗；次数不足时消耗对应招募券。招募奖励以服务端结果为准。");
+                errorPresenter.ShowHelp("单次招募优先使用免费次数。\n免费次数用尽或选择十连时，消耗对应的招募券。");
             }, true);
         }
 

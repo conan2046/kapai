@@ -18,6 +18,7 @@ namespace ProjectX.Data
         public int level;
         public ulong combatPower;
         public long totalPlaySeconds;
+        public ReadMail[] mailHistory;
         public string createdUtc = string.Empty;
         public string updatedUtc = string.Empty;
     }
@@ -69,6 +70,17 @@ namespace ProjectX.Data
             string slotDirectory = GetSlotDirectory(slotId);
             string databasePath = Path.Combine(slotDirectory, DatabaseName);
             string metadataPath = Path.Combine(slotDirectory, MetadataName);
+            try { RecoverInterruptedSwap(slotId, slotDirectory); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                // Keep other slots usable and prevent automatic New Game from picking this one.
+                return new SinglePlayerSaveSlot
+                {
+                    SlotId = slotId, DatabasePath = databasePath, MetadataPath = metadataPath,
+                    Exists = true, IsCorrupt = true, Metadata = NewMetadata(slotId),
+                    Error = $"存档 {slotId:00} 有未完成的保存，请保留原档。"
+                };
+            }
             SinglePlayerSaveMetadata metadata = ReadMetadata(metadataPath, slotId, out string metadataError);
             // Only this session's unfinished creation may be treated as a blank slot.
             // A missing sidecar must never allow New Game to overwrite an existing DB.
@@ -77,10 +89,10 @@ namespace ProjectX.Data
                 || !string.IsNullOrEmpty(metadataError));
             bool corrupt = exists && !HasSqliteHeader(databasePath);
             if (corrupt) metadataError = "存档数据库缺失或文件头无效";
-            else if (exists && (metadata.roleId == 0 || metadata.localUserId == 0))
+            else if (exists && (sessionSlotId != slotId || metadata.roleId == 0 || metadata.localUserId == 0))
             {
-                corrupt = !TryRecoverIdentity(databasePath, metadata);
-                metadataError = corrupt ? "无法确认存档角色，请保留原档并从备份恢复。" : string.Empty;
+                corrupt = !ValidateDatabase(databasePath, metadata);
+                metadataError = corrupt ? "无法验证存档数据或角色，请保留原档。" : string.Empty;
             }
             return new SinglePlayerSaveSlot
             {
@@ -101,6 +113,8 @@ namespace ProjectX.Data
             string slotDirectory = GetSlotDirectory(slotId);
             if (startNew)
             {
+                if (slot.IsCorrupt && !Directory.Exists(slotDirectory))
+                    throw new IOException(slot.Error);
                 if (Directory.Exists(slotDirectory)) Directory.Delete(slotDirectory, true);
                 Directory.CreateDirectory(slotDirectory);
                 WriteMetadata(Path.Combine(slotDirectory, MetadataName), NewMetadata(slotId));
@@ -155,6 +169,7 @@ namespace ProjectX.Data
             if (roleId == 0) throw new ArgumentOutOfRangeException(nameof(roleId));
             string metadataPath = Path.Combine(GetSlotDirectory(slotId), MetadataName);
             SinglePlayerSaveMetadata metadata = ReadMetadata(metadataPath, slotId, out _) ?? NewMetadata(slotId);
+            if (metadata.roleId != roleId) metadata.mailHistory = null;
             metadata.roleId = roleId;
             metadata.roleName = roleName ?? string.Empty;
             metadata.heroPicture = heroPicture;
@@ -163,6 +178,26 @@ namespace ProjectX.Data
             metadata.updatedUtc = DateTime.UtcNow.ToString("o");
             WriteMetadata(metadataPath, metadata);
             if (pendingCreationSlotId == slotId) pendingCreationSlotId = 0;
+        }
+
+        private SinglePlayerSaveMetadata ActiveMailMetadata(int slotId, uint roleId, out string path)
+        {
+            ValidateSlotId(slotId);
+            path = Path.Combine(GetSlotDirectory(slotId), MetadataName);
+            var metadata = ReadMetadata(path, slotId, out string error);
+            if (slotId != sessionSlotId || roleId == 0 || metadata.roleId != roleId || !string.IsNullOrEmpty(error))
+                throw new InvalidOperationException("邮件所属存档已变更或不可读。");
+            return metadata;
+        }
+
+        internal ReadMail[] ReadMailHistory(int slotId, uint roleId) =>
+            ActiveMailMetadata(slotId, roleId, out _).mailHistory ?? Array.Empty<ReadMail>();
+
+        internal void WriteMailHistory(int slotId, uint roleId, ReadMail[] history)
+        {
+            var metadata = ActiveMailMetadata(slotId, roleId, out string path);
+            metadata.mailHistory = history;
+            WriteMetadata(path, metadata);
         }
 
         // Called after the server releases SQLite. Never remove an existing role save.
@@ -197,10 +232,9 @@ namespace ProjectX.Data
                 throw new InvalidOperationException("当前游戏档位与存档会话不一致。");
 
             string verifiedStaging = ValidateStagingPath(stagingPath);
-            if (!HasSqliteHeader(verifiedStaging))
-                throw new InvalidOperationException("存档快照无效。");
-
             SinglePlayerSaveMetadata source = ReadSlot(sourceSlotId).Metadata ?? NewMetadata(sourceSlotId);
+            if (source.localUserId == 0 || source.roleId != roleId || roleId == 0)
+                throw new InvalidOperationException("存档快照与当前角色不匹配。");
             long elapsed = Math.Max(0L, (long)(DateTime.UtcNow - sessionStartedUtc).TotalSeconds);
             string now = DateTime.UtcNow.ToString("o");
             var targetMetadata = new SinglePlayerSaveMetadata
@@ -214,38 +248,79 @@ namespace ProjectX.Data
                 level = Math.Max(0, level),
                 combatPower = combatPower,
                 totalPlaySeconds = Math.Max(0L, source.totalPlaySeconds + elapsed),
+                mailHistory = source.roleId == roleId ? source.mailHistory : null,
                 createdUtc = string.IsNullOrWhiteSpace(source.createdUtc) ? now : source.createdUtc,
                 updatedUtc = now
             };
 
             string pendingDirectory = Path.Combine(root, "Pending");
-            string installDirectory = Path.Combine(pendingDirectory,
-                $"Install-Slot{targetSlotId:00}-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(installDirectory);
-            File.Move(verifiedStaging, Path.Combine(installDirectory, DatabaseName));
-            WriteMetadata(Path.Combine(installDirectory, MetadataName), targetMetadata);
-
+            string transaction = $"Slot{targetSlotId:00}-{Guid.NewGuid():N}";
+            string installDirectory = Path.Combine(pendingDirectory, "Install-" + transaction);
             string targetDirectory = GetSlotDirectory(targetSlotId);
+            RecoverInterruptedSwap(targetSlotId, targetDirectory);
             string replacedDirectory = null;
+            Directory.CreateDirectory(installDirectory);
             try
             {
+                // Validate the exact standalone file being installed, before touching the old slot.
+                string candidate = Path.Combine(installDirectory, DatabaseName);
+                File.Move(verifiedStaging, candidate);
+                if (!HasSqliteHeader(candidate) || !ValidateDatabase(candidate, targetMetadata))
+                    throw new InvalidOperationException("存档快照无效，原档已保留。");
+                WriteMetadata(Path.Combine(installDirectory, MetadataName), targetMetadata);
                 if (Directory.Exists(targetDirectory))
                 {
-                    replacedDirectory = Path.Combine(pendingDirectory,
-                        $"Replaced-Slot{targetSlotId:00}-{Guid.NewGuid():N}");
+                    replacedDirectory = Path.Combine(pendingDirectory, "Replaced-" + transaction);
                     Directory.Move(targetDirectory, replacedDirectory);
                 }
                 Directory.Move(installDirectory, targetDirectory);
-                if (!string.IsNullOrEmpty(replacedDirectory) && Directory.Exists(replacedDirectory))
-                    Directory.Delete(replacedDirectory, true);
             }
             catch
             {
                 if (!Directory.Exists(targetDirectory) && !string.IsNullOrEmpty(replacedDirectory)
                     && Directory.Exists(replacedDirectory))
                     Directory.Move(replacedDirectory, targetDirectory);
+                if (Directory.Exists(installDirectory)) Directory.Delete(installDirectory, true);
                 throw;
             }
+            // The new directory is already live. A locked old file must not report a failed save.
+            if (replacedDirectory != null) TryRemovePending(replacedDirectory);
+        }
+
+        private static void TryRemovePending(string directory)
+        {
+            try { Directory.Delete(directory, true); }
+            catch (IOException error) { Debug.LogWarning(error.Message); }
+            catch (UnauthorizedAccessException error) { Debug.LogWarning(error.Message); }
+        }
+
+        // A process exit between the two renames bypasses the catch above. Only roll
+        // back an unfinished swap into a missing slot. Never replace an existing save.
+        private void RecoverInterruptedSwap(int slotId, string target)
+        {
+            string pending = Path.Combine(root, "Pending");
+            if (Directory.Exists(target) || !Directory.Exists(pending)) return;
+            string FindSingle(string kind)
+            {
+                string prefix = $"{kind}-Slot{slotId:00}-";
+                string found = null;
+                foreach (string path in Directory.EnumerateDirectories(pending, prefix + "*"))
+                {
+                    if (!Guid.TryParseExact(Path.GetFileName(path).Substring(prefix.Length), "N", out _)) continue;
+                    if (found != null || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException($"存档 {slotId:00} 有未完成的保存，请保留原档。");
+                    found = path;
+                }
+                return found;
+            }
+            string previous = FindSingle("Replaced");
+            if (previous == null) return;
+            string next = FindSingle("Install");
+            if (next == null) return;
+            Directory.Move(previous, target);
+            // Older builds used unrelated GUIDs. Leave unpaired data intact.
+            if (Path.GetFileName(previous).Substring("Replaced-".Length) == Path.GetFileName(next).Substring("Install-".Length))
+                TryRemovePending(next);
         }
 
         public void DiscardSnapshotStaging(string stagingPath)
@@ -330,22 +405,36 @@ namespace ProjectX.Data
 
         private string GetSlotDirectory(int slotId) => Path.Combine(root, $"Slot{slotId:00}");
 
-        // Recovery runs only for incomplete metadata. Use the Windows read-only SQLite
-        // API so opening the slot list never creates a gameplay session or a new DB.
-        private static bool TryRecoverIdentity(string path, SinglePlayerSaveMetadata metadata)
+        // Validate without starting gameplay or applying schema migrations. A valid
+        // header alone does not detect missing pages or a different role's database.
+        private static bool ValidateDatabase(string path, SinglePlayerSaveMetadata metadata)
         {
             IntPtr db = IntPtr.Zero;
             IntPtr statement = IntPtr.Zero;
             try
             {
-                const int readOnly = 1, row = 100, done = 101;
-                if (sqlite3_open_v2(System.Text.Encoding.UTF8.GetBytes(path + "\0"), out db, readOnly, IntPtr.Zero) != 0)
+                const int readOnly = 1, uri = 0x40, row = 100, done = 101;
+                // A closed snapshot needs no new WAL/SHM files. An unclean exit
+                // must use the normal reader so committed WAL frames are included.
+                bool standalone = !File.Exists(path + "-wal") && !File.Exists(path + "-journal");
+                string file = standalone ? new Uri(path).AbsoluteUri + "?immutable=1" : path;
+                if (sqlite3_open_v2(System.Text.Encoding.UTF8.GetBytes(file + "\0"), out db,
+                        standalone ? readOnly | uri : readOnly, IntPtr.Zero) != 0)
                     return false;
+                if (sqlite3_prepare16_v2(db, "PRAGMA quick_check(1)", -1, out statement, IntPtr.Zero) != 0
+                    || sqlite3_step(statement) != row
+                    || Marshal.PtrToStringUni(sqlite3_column_text16(statement, 0)) != "ok"
+                    || sqlite3_step(statement) != done) return false;
+                sqlite3_finalize(statement);
+                statement = IntPtr.Zero;
                 // A saved copy may keep its original slot's user ID. Older databases
                 // also contain test accounts, so never default to the first row.
-                const string query =
+                bool complete = metadata.localUserId != 0 && metadata.roleId != 0;
+                string query =
                     "SELECT u.id,r.id,r.name,r.head,r.level,r.zhanDouLi FROM user_info1 u " +
-                    "JOIN role_info r ON r.id=u.role0 WHERE u.id BETWEEN 9100001 AND 9100010 AND r.id>0 LIMIT 2";
+                    "JOIN role_info r ON r.id=u.role0 WHERE r.id>0 AND " +
+                    (complete ? $"u.id={metadata.localUserId} AND r.id={metadata.roleId}"
+                              : "u.id BETWEEN 9100001 AND 9100010") + " LIMIT 2";
                 if (sqlite3_prepare16_v2(db, query, -1, out statement, IntPtr.Zero) != 0
                     || sqlite3_step(statement) != row) return false;
 
@@ -358,6 +447,7 @@ namespace ProjectX.Data
                 int level = sqlite3_column_int(statement, 4);
                 long power = sqlite3_column_int64(statement, 5);
                 if (sqlite3_step(statement) != done) return false;
+                if (complete) return true;
 
                 metadata.localUserId = (uint)user;
                 metadata.roleId = (uint)role;

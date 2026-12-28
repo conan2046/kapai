@@ -233,12 +233,6 @@ namespace ProjectX.UI
             Text name = side.Find("IconBg_1/Bg/Name")?.GetComponent<Text>();
             if (name != null)
             {
-                // Cocos places the unit name immediately to the right of the
-                // portrait. The imported label retains the source pivot but is
-                // displaced one metric-column width after Unity layout.
-                RectTransform nameRect = name.rectTransform;
-                nameRect.anchoredPosition = new Vector2(
-                    nameRect.anchoredPosition.x - 80f, nameRect.anchoredPosition.y);
                 name.text = unit.Name ?? string.Empty;
                 name.color = StatisticsQualityColor(unit.Quality);
             }
@@ -441,6 +435,24 @@ namespace ProjectX.UI
             renderedItemRewardCount = items.Length;
             RenderNativeItemRewards(items);
             renderedPetExperienceCount = RenderNativeHeroExperience(petExperience);
+            RefreshDefeatSummary(!replay.Won && items.Length == 0 && renderedPetExperienceCount == 0);
+        }
+
+        private void RefreshDefeatSummary(bool visible)
+        {
+            const string panel = "Layer/Panel/firPanel/DefeatSummary";
+            SetActive(battleView, panel, visible);
+            if (!visible) return;
+            var friendly = replay.Units.Where(unit => !unit.IsEnemy && unit.HasStatistics).ToArray();
+            string opponent = NormalizeCocosFightName(replay.EnemyName);
+            SetText(battleView, panel + "/Opponent", string.IsNullOrWhiteSpace(opponent)
+                ? "本场战况" : $"对手　{opponent}");
+            SetText(battleView, panel + "/Value0", friendly.Length == 0 ? "—" :
+                friendly.Sum(unit => (decimal)unit.DamageDealt).ToString("N0"));
+            SetText(battleView, panel + "/Value1", friendly.Length == 0 ? "—" :
+                friendly.Sum(unit => (decimal)unit.DamageTaken).ToString("N0"));
+            SetText(battleView, panel + "/Value2", friendly.Length == 0 ? "—" :
+                friendly.Sum(unit => (decimal)unit.Healing).ToString("N0"));
         }
 
         private void RenderNativeItemRewards(RewardRecord[] items)
@@ -847,8 +859,9 @@ namespace ProjectX.UI
                     Mark("WORLD-22-BATTLE-RESULT-REPLAY");
                 });
             }
+            Text statisticsText = Find(battleView, "Layer/Panel/victorypanel/Button_tongji")?.GetComponentInChildren<Text>(true);
             CreateAnchoredBattleText(parent, "StatisticsLabel", "统计",
-                new Vector2(0.055f, 0.035f), new Vector2(0.105f, 0.115f), 19);
+                new Vector2(0.055f, 0.035f), new Vector2(0.105f, 0.115f), 19, statisticsText);
             CreateAnchoredBattleText(parent, "ReplayLabel", "回 放",
                 new Vector2(0.145f, 0.035f), new Vector2(0.267f, 0.115f), 28);
             CreateAnchoredBattleText(parent, "ContinueLabel", "点击屏幕继续",
@@ -982,7 +995,7 @@ namespace ProjectX.UI
         }
 
         private void CreateAnchoredBattleText(Transform parent, string name, string value,
-            Vector2 anchorMin, Vector2 anchorMax, int fontSize)
+            Vector2 anchorMin, Vector2 anchorMax, int fontSize, Text style = null)
         {
             GameObject textObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
             RectTransform rect = textObject.GetComponent<RectTransform>();
@@ -992,9 +1005,9 @@ namespace ProjectX.UI
             rect.offsetMin = rect.offsetMax = Vector2.zero;
             Text text = textObject.GetComponent<Text>();
             text.font = FindRuntimeFont();
-            text.fontSize = fontSize;
+            text.fontSize = style != null ? style.fontSize : fontSize;
             text.alignment = TextAnchor.MiddleCenter;
-            text.color = Color.white;
+            text.color = style != null ? style.color : Color.white;
             text.text = value;
             text.raycastTarget = false;
         }

@@ -45,6 +45,7 @@ namespace ProjectX.Data
     public sealed class GardenSeedStock
     {
         [JsonProperty("crop_id")] public int CropId;
+        [JsonProperty("duration_ms")] public long DurationMs;
         [JsonProperty("count")] public int Count;
     }
     public sealed class GardenEnvelope

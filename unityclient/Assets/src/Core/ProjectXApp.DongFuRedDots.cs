@@ -197,11 +197,15 @@ namespace ProjectX.Core
         void DisposeDongFuRedDots()
         {
             if (!dongFuDotsSubscribed) return;
-            services.Player.Changed -= ObserveDongFuRealm;
-            services.Currencies.Changed -= ObserveDongFuCurrencies;
-            services.Bag.Changed -= ObserveDongFuBag;
-            services.JingJie.Changed -= ObserveDongFuRealm;
-            redDots.Changed -= RenderDongFuRedDots;
+            // Unity can restore the subscription flag without its services on domain reload.
+            if (services != null)
+            {
+                services.Player.Changed -= ObserveDongFuRealm;
+                services.Currencies.Changed -= ObserveDongFuCurrencies;
+                services.Bag.Changed -= ObserveDongFuBag;
+                services.JingJie.Changed -= ObserveDongFuRealm;
+            }
+            if (redDots != null) redDots.Changed -= RenderDongFuRedDots;
             dongFuDotsSubscribed = false;
         }
     }

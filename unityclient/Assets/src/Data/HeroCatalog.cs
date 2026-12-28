@@ -68,6 +68,7 @@ namespace ProjectX.Data
         }
 
         private static bool authoritativeLoaded;
+        private static readonly Dictionary<int, XElement> Skills = new Dictionary<int, XElement>();
         private static bool missingResourcesLogged;
         private static readonly Dictionary<int, SkillEffectParameter[]> ActiveSkillEffects =
             new Dictionary<int, SkillEffectParameter[]>();
@@ -118,7 +119,7 @@ namespace ProjectX.Data
         private static void LoadAuthoritativeDefinitions()
         {
             if (authoritativeLoaded) return;
-            TextAsset petAsset = ProjectX.Foundation.ResourceLoader.Load<TextAsset>("ProjectXData/Configs/pet_basic_config");
+            TextAsset petAsset = ProjectX.Foundation.ResourceLoader.Load<TextAsset>("ProjectXData/Configs/hero");
             TextAsset skillAsset = ProjectX.Foundation.ResourceLoader.Load<TextAsset>("ProjectXData/Configs/skill_basic");
             TextAsset activeEffectAsset = ProjectX.Foundation.ResourceLoader.Load<TextAsset>("ProjectXData/Configs/skill_active_effect");
             TextAsset additiveEffectAsset = ProjectX.Foundation.ResourceLoader.Load<TextAsset>("ProjectXData/Configs/skill_additive_effect");
@@ -127,7 +128,7 @@ namespace ProjectX.Data
                 if (!missingResourcesLogged)
                 {
                     missingResourcesLogged = true;
-                    Debug.LogError("[ProjectX][HeroCatalog] Authoritative pet/skill XML resources are missing.");
+                    Debug.LogError("[ProjectX][HeroCatalog] Authoritative hero JSON or skill XML is missing.");
                 }
                 return;
             }
@@ -141,32 +142,13 @@ namespace ProjectX.Data
                     .Where(value => value.Id > 0)
                     .ToDictionary(value => value.Id, value => value.Element)
                     ?? new Dictionary<int, XElement>();
-                foreach (XElement pet in XDocument.Parse(petAsset.text).Root?.Elements("CONTENT")
-                             ?? Enumerable.Empty<XElement>())
+                foreach (var pair in skills) Skills[pair.Key] = pair.Value;
+                foreach (var pet in HeroBookCatalog.ReadHeroes(petAsset))
                 {
-                    int id = ParseInt(pet.Attribute("id")?.Value);
-                    if (id <= 0) continue;
-                    int skillId = ParsePrimarySkillId(pet.Attribute("skill")?.Value);
+                    int skillId = pet.skills?.FirstOrDefault() ?? 0;
                     skills.TryGetValue(skillId, out XElement skill);
                     string description = StripCocosColorTags(skill?.Attribute("desc")?.Value ?? "");
-                    Definitions[id] = new HeroDefinition(
-                        ParseInt(pet.Attribute("pic")?.Value),
-                        ParseInt(pet.Attribute("quality")?.Value),
-                        pet.Attribute("feature")?.Value ?? "",
-                        ParseInt(pet.Attribute("attack_type")?.Value) == 1,
-                        skillId,
-                        skill?.Attribute("name")?.Value ?? "",
-                        description,
-                        pet.Attribute("name")?.Value ?? "",
-                        ParseInt(pet.Attribute("itemId")?.Value),
-                        ParseInt(pet.Attribute("gongji")?.Value),
-                        ParseInt(pet.Attribute("wufang")?.Value),
-                        ParseInt(pet.Attribute("fashang")?.Value),
-                        ParseInt(pet.Attribute("qixue")?.Value),
-                        ParseInt(pet.Attribute("gongji_lv")?.Value),
-                        ParseInt(pet.Attribute("wufang_lv")?.Value),
-                        ParseInt(pet.Attribute("fafang_lv")?.Value),
-                        ParseInt(pet.Attribute("qixue_lv")?.Value));
+                    Definitions[pet.id] = pet.ToDefinition(skill?.Attribute("name")?.Value ?? "", description);
                 }
                 authoritativeLoaded = true;
                 missingResourcesLogged = false;
@@ -175,12 +157,6 @@ namespace ProjectX.Data
             {
                 Debug.LogError($"[ProjectX][HeroCatalog] Authoritative hero config parse failed: {exception.Message}");
             }
-        }
-
-        private static int ParsePrimarySkillId(string value)
-        {
-            string first = (value ?? "").Split(';').FirstOrDefault();
-            return ParseInt(first);
         }
 
         private static int ParseInt(string value)
@@ -207,6 +183,15 @@ namespace ProjectX.Data
                 }
                 target[id] = parameters;
             }
+        }
+
+        public static string DescribeSkill(int id, int level)
+        {
+            LoadAuthoritativeDefinitions();
+            if (!Skills.TryGetValue(id, out XElement skill)) return $"技能 {id} · {level}级";
+            string name = skill.Attribute("name")?.Value;
+            string template = StripCocosColorTags(skill.Attribute("desc")?.Value ?? "");
+            return $"【{name} {level}级】{ResolveSkillDescription(template, level)}";
         }
 
         public static string ResolveSkillDescription(string template, int skillLevel)

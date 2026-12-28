@@ -300,7 +300,7 @@ namespace ProjectX.UI
                 Sprite sprite = LoadRewardSprite(reward, out placeholder);
                 if (icon != null) { icon.sprite = sprite; icon.enabled = sprite != null; icon.preserveAspect = true; }
                 SetNamedText(slot, "Name", RewardName(reward));
-                SetNamedText(slot, "Num", (reward.TransformItemId > 0 ? reward.TransformAmount : reward.Amount).ToString());
+                SetNamedText(slot, "Num", "×" + (reward.TransformItemId > 0 ? reward.TransformAmount : reward.Amount));
                 SetNamedVisible(slot, "auto", !showHero);
                 SetNamedText(slot, "auto", reward.TransformItemId > 0 ? "自动转化为碎片" : string.Empty);
                 if (showHero && HeroCatalog.TryGet((int)reward.Id, out HeroDefinition definition))
@@ -1064,6 +1064,8 @@ namespace ProjectX.UI
                 previewNativeList.gameObject.AddComponent<RectMask2D>();
             Graphic viewportGraphic = previewNativeList.GetComponent<Graphic>();
             if (viewportGraphic == null) viewportGraphic = previewNativeList.gameObject.AddComponent<Image>();
+            if (viewportGraphic is Image hitArea && hitArea.sprite == null)
+                hitArea.color = Color.clear;
             viewportGraphic.raycastTarget = true;
             previewNativeScroll = previewNativeList.GetComponent<ScrollRect>()
                 ?? previewNativeList.gameObject.AddComponent<ScrollRect>();
@@ -1150,6 +1152,9 @@ namespace ProjectX.UI
                 {
                     GameObject row = UnityEngine.Object.Instantiate(previewNativeTemplate, previewNativeContent);
                     row.name = "NativePreviewQuality" + qualityGroup.Key + "_" + rowIndex;
+                    // Empty nested scroll views otherwise consume wheel and drag events on the cards.
+                    foreach (ScrollRect nested in row.GetComponentsInChildren<ScrollRect>(true))
+                        if (nested.content == null) nested.enabled = false;
                     row.SetActive(true);
                     RectTransform rect = row.GetComponent<RectTransform>();
                     if (rect != null)
@@ -1240,8 +1245,8 @@ namespace ProjectX.UI
             string[] attributeNames = { "攻击:", "生命:", "物防:", "法防:",
                 "攻击成长:", "生命成长:", "物防成长:", "法防成长:" };
             int[] attributes = { definition.Attack, definition.Health, definition.PhysicalDefense,
-                definition.MagicDefense, definition.AttackGrowth, definition.PhysicalDefenseGrowth,
-                definition.MagicDefenseGrowth, definition.HealthGrowth };
+                definition.MagicDefense, definition.AttackGrowth, definition.HealthGrowth,
+                definition.PhysicalDefenseGrowth, definition.MagicDefenseGrowth };
             for (int index = 0; index < attributes.Length; index++)
             {
                 SetHeroPreviewText($"{runtimeInfoPath}/jichu/Attribute_{index + 1}",

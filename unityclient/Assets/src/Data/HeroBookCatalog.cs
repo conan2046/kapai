@@ -78,10 +78,12 @@ namespace ProjectX.Data
             public int handbook_ratio { get; set; }
         }
 
-        [Serializable] private sealed class RawHero
+        [Serializable] internal sealed class RawHero
         {
             public int id { get; set; }
             public string name { get; set; }
+            public string feature { get; set; }
+            public int[] skills { get; set; }
             public int pic { get; set; }
             public int quality { get; set; }
             public int attack_type { get; set; }
@@ -94,7 +96,16 @@ namespace ProjectX.Data
             public int wufang_lv { get; set; }
             public int fafang_lv { get; set; }
             public int qixue_lv { get; set; }
+
+            internal HeroDefinition ToDefinition(string skillName = "", string description = "")
+                => new HeroDefinition(pic, quality, feature, attack_type == 1,
+                    skills?.FirstOrDefault() ?? 0, skillName, description, name, itemId,
+                    gongji, wufang, fashang, qixue, gongji_lv, wufang_lv, fafang_lv, qixue_lv);
         }
+
+        internal static IEnumerable<RawHero> ReadHeroes(TextAsset asset)
+            => (JsonConvert.DeserializeObject<List<RawHero>>(asset.text) ?? new List<RawHero>())
+                .Where(row => row.id > 0 && row.pic > 0);
 
         private readonly List<HeroBookLevelDefinition> levels = new List<HeroBookLevelDefinition>();
         private readonly Dictionary<int, HeroBookStarDefinition> stars = new Dictionary<int, HeroBookStarDefinition>();
@@ -169,16 +180,8 @@ namespace ProjectX.Data
                     raw.handbook_condition, raw.handbook_value, raw.handbook_cost);
             foreach (RawQuality raw in JsonConvert.DeserializeObject<List<RawQuality>>(qualityAsset.text) ?? new List<RawQuality>())
                 qualityRatios[raw.quality] = raw.handbook_ratio;
-            foreach (RawHero raw in JsonConvert.DeserializeObject<List<RawHero>>(heroAsset.text) ?? new List<RawHero>())
-            {
-                if (raw.id <= 0 || raw.pic <= 0) continue;
-                heroes[raw.id] = new HeroDefinition(raw.pic, raw.quality,
-                    physicalAttack: raw.attack_type == 1, name: raw.name, itemId: raw.itemId,
-                    attack: raw.gongji, physicalDefense: raw.wufang, magicDefense: raw.fashang,
-                    health: raw.qixue, attackGrowth: raw.gongji_lv,
-                    physicalDefenseGrowth: raw.wufang_lv, magicDefenseGrowth: raw.fafang_lv,
-                    healthGrowth: raw.qixue_lv);
-            }
+            foreach (RawHero raw in ReadHeroes(heroAsset))
+                heroes[raw.id] = raw.ToDefinition();
             levels.Sort((left, right) => left.Id.CompareTo(right.Id));
             if (levels.Count == 0 || stars.Count == 0 || heroes.Count == 0)
                 throw new InvalidOperationException("HeroBook authoritative JSON resources are empty.");

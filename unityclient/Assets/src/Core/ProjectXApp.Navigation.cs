@@ -45,7 +45,9 @@ namespace ProjectX.Core
                 fengShenStoryPresenter?.CloseModal();
                 fengShenStoryView?.SetVisible(false);
                 SetOneLevelFrameVisible(false);
-                return PopUiStackWithHudRefresh();
+                bool closedStory = PopUiStackWithHudRefresh();
+                if (closedStory) ResumeWorldAfterOverlay(BattlePlaybackContext.FengShenStory);
+                return closedStory;
             }
             if (heroReplacementView?.GameObject.activeSelf == true)
             {
@@ -264,6 +266,7 @@ namespace ProjectX.Core
             }
             else if (popped && services.UiStack.Current == gameplayView)
             {
+                gameplayPresenter?.RestoreHubFrame();
                 gameplayContentView?.SetVisible(true);
                 Canvas.ForceUpdateCanvases();
             }

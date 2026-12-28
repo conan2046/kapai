@@ -29,6 +29,38 @@ namespace ProjectX.Core
         }
 #endif
 
+        private RectTransform uiViewport;
+
+        private Transform ResolveUiViewport(Canvas canvas)
+        {
+            if (uiViewport != null && uiViewport.parent == canvas.transform) return uiViewport;
+            var scaler = canvas.GetComponent<UnityEngine.UI.CanvasScaler>();
+            if (scaler == null || scaler.uiScaleMode != UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize)
+                return canvas.transform;
+
+            // Imported screens use both bottom-left and stretch anchors. Give them
+            // the same design rectangle, even when the window changes aspect.
+            scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand;
+            // The centered UI doesn't cover the camera in the letterbox margins.
+            var backdrop = new GameObject("ViewportBackdrop", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            var backdropRect = (RectTransform)backdrop.transform;
+            backdropRect.SetParent(canvas.transform, false);
+            backdropRect.SetAsFirstSibling();
+            backdropRect.anchorMin = Vector2.zero;
+            backdropRect.anchorMax = Vector2.one;
+            backdropRect.sizeDelta = Vector2.zero;
+            var fill = backdrop.GetComponent<UnityEngine.UI.Image>();
+            fill.color = Color.black;
+            fill.raycastTarget = false;
+            var viewport = new GameObject("GameViewport", typeof(RectTransform), typeof(UnityEngine.UI.RectMask2D));
+            uiViewport = viewport.GetComponent<RectTransform>();
+            uiViewport.SetParent(canvas.transform, false);
+            uiViewport.anchorMin = uiViewport.anchorMax = uiViewport.pivot = Vector2.one * .5f;
+            uiViewport.sizeDelta = scaler.referenceResolution;
+            uiViewport.anchoredPosition = Vector2.zero;
+            return uiViewport;
+        }
+
         private void InitializeApplication(AppLaunchOptions launchOptions)
         {
             Application.wantsToQuit += WaitForSinglePlayerShutdownBeforeQuit;
@@ -36,7 +68,7 @@ namespace ProjectX.Core
             {
                 Canvas canvas = FindObjectOfType<Canvas>();
                 if (canvas == null) throw new InvalidOperationException("Startup Canvas was not found.");
-                services = new GameServices(this, launchOptions, canvas.transform);
+                services = new GameServices(this, launchOptions, ResolveUiViewport(canvas));
                 // Keep every shared FirstClassBg/GoldCheck consumer synchronized while it remains open.
                 services.Currencies.Changed += RefreshSharedCurrencyHeaders;
                 InitializePlayerRedDots();
@@ -229,6 +261,7 @@ namespace ProjectX.Core
 
         private void OnDestroy()
         {
+            ExitDesktop();
             applicationDestroyed = true;
             DisposeUiVisits();
             Application.wantsToQuit -= WaitForSinglePlayerShutdownBeforeQuit;
@@ -456,6 +489,8 @@ namespace ProjectX.Core
             bagFlowPresenter?.Dispose();
             rewardPresenter?.Dispose();
             heroPresenter?.Dispose();
+            heroReplacementList?.Dispose();
+            heroReplacementList = null;
             DisposeHeroBuildSelection();
             heroCultivationPresenter?.Dispose();
             heroEquipmentPresenter?.Dispose();
@@ -553,7 +588,7 @@ namespace ProjectX.Core
             TickCultivationPresentation();
             loadingPresenter?.Tick();
             MaintainHeroEquipmentCultivationState();
-            toastPresenter?.Tick();
+            toastPresenter?.Tick(drawTenResultView?.GameObject != null && drawTenResultView.GameObject.activeInHierarchy);
             shopPresenter?.Tick();
             gameplayShopsPresenter?.Tick();
             welfarePresenter?.Tick();
@@ -564,14 +599,15 @@ namespace ProjectX.Core
             TickGameplayRedDots();
             TickDongFuRedDots();
             happyWheelPresenter?.Tick(Time.unscaledDeltaTime);
-            if (Input.GetKeyDown(KeyCode.Escape)) HandleBack();
+            TickDesktop();
+            if (!DesktopActive && Input.GetKeyDown(KeyCode.Escape)) HandleBack();
         }
 
         private IEnumerator RunUnityStartup()
         {
             Canvas canvas = FindObjectOfType<Canvas>();
             if (canvas == null) { Fail("Startup Canvas was not found."); yield break; }
-            UnityUiView startupView = services.UiAssets.GetUnityOrCreate("StartupLayer", canvas.transform);
+            UnityUiView startupView = services.UiAssets.GetUnityOrCreate("StartupLayer", ResolveUiViewport(canvas));
             startupPresenter = new StartupPresenter(startupView);
             SetStatus("LogoScene -> GameScene preload sequence.");
             yield return startupPresenter.Play();

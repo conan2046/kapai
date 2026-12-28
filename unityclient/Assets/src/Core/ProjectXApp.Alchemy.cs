@@ -159,7 +159,7 @@ namespace ProjectX.Core
                 alchemyShopPresenter=new ShopPresenter(alchemyShopView,alchemyShopStore,services.Currencies,services.Resources,services.ServerTime,bagInputView,
                     (record,n)=>{EnsureErrorPresenter();errorPresenter.ShowConfirmation(AlchemyShopTitle,record.Name+" ×"+n+"\n消耗金币："+record.TotalCost(n),()=>{if(IsAlchemyShopOpen)RequestAlchemy(6,record.RewardType,n);},"购买","取消",true);},()=>RequestAlchemy(0,0,1));
             }
-            if(services.UiStack.Current!=alchemyShopView)services.UiStack.Push(alchemyShopView,fromHub||fromSource);
+            if(services.UiStack.Current!=alchemyShopView)services.UiStack.Push(alchemyShopView);
             if(fromHub)
             {
                 alchemyShopView.GameObject.transform.SetParent(GetDynamicUiRoot(),false);
@@ -169,7 +169,7 @@ namespace ProjectX.Core
             }
             else
             {
-                ConfigureDongFuSharedFrame(alchemyShopView,CloseAlchemyShop,null,fromSource?null:alchemyView);
+                ConfigureDongFuSharedFrame(alchemyShopView,CloseAlchemyShop,null);
                 oneLevelFrameView.FindNode("Layer/Panel_12/Title/TitleName").GetComponent<Text>().text=AlchemyShopTitle;
             }
             // The same shop switches between the hub and the authored DongFu frame.
@@ -186,11 +186,9 @@ namespace ProjectX.Core
             }
             else
             {
-                bool wasSource=alchemyShopFromSource;alchemyShopFromSource=false;
+                alchemyShopFromSource=false;
+                // Pop re-enables the selected recipe and restores its frame in OnEnable.
                 if(services.UiStack.Current==alchemyShopView)services.UiStack.Pop();else alchemyShopView?.SetVisible(false);
-                // Source return re-enables Alchemy, whose OnEnable restores its frame.
-                // The material route keeps it active underneath and needs an explicit restore.
-                if(!wasSource)RestoreAlchemyFrame();
             }
         }
         void RenderAlchemyShop()

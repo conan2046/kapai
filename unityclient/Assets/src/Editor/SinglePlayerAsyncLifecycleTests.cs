@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ProjectX.Data;
 using ProjectX.Network;
 using UnityEngine;
 
@@ -92,9 +94,79 @@ namespace ProjectX.Editor
                 }
                 finally { await slot.CloseAsync(); }
                 Check("all-continuations-retain-main-thread", Thread.CurrentThread.ManagedThreadId == mainThread);
+                CheckInterruptedSave(root, copy);
             }
             catch (Exception exception) { failure = exception.ToString(); }
             finally { Directory.Delete(root, true); }
+        }
+
+        private static void CheckInterruptedSave(string root, string snapshot)
+        {
+            var saves = new SinglePlayerSaveService(root);
+            string source = Path.Combine(saves.RootPath, "Slot01");
+            Directory.CreateDirectory(source);
+            File.Copy(snapshot, Path.Combine(source, "projectx.db"));
+            SinglePlayerSaveSlot slot = saves.ReadSlot(1);
+            Check("snapshot-recovers-missing-metadata", slot.Exists && !slot.IsCorrupt
+                && slot.Metadata.localUserId == 9100001 && slot.Metadata.roleId != 0);
+            saves.ResolveLocalUserId(1, false, 0);
+            saves.BeginSession(1);
+            SinglePlayerSaveMetadata role = slot.Metadata;
+            var mail = new MailStore();
+            mail.ConfigureAccount(role.roleId, saves);
+            mail.Replace(new[] { new MailRecord(1, 0, "fixture", 0, "history", null) });
+            Check("mail-to-history", mail.MoveToHistory(1));
+            void Install(string path) => saves.CommitCurrentSnapshot(1, 2, path, role.roleId,
+                role.roleName, role.heroPicture, role.level, role.combatPower);
+            string staged = saves.CreateSnapshotStagingPath(2);
+            File.Copy(snapshot, staged);
+            Install(staged);
+            saves.BeginSession(2);
+            mail.ConfigureAccount(role.roleId, saves);
+            Check("mail-save-as", mail.HasHistory && mail.TryGet(1, out var copied) && copied.IsRead);
+            mail.DeleteAllHistory();
+            saves.BeginSession(1);
+            mail.ConfigureAccount(role.roleId, saves);
+            Check("mail-source-isolated", mail.HasHistory && mail.Count == 1);
+            mail.Replace(new[] { new MailRecord(1, 0, "fixture", 0, "new", new[] { default(RewardRecord) }) });
+            Check("mail-live-takes-priority", mail.HasClaimable && !mail.HasHistory);
+            mail.Clear();
+            mail.ConfigureAccount(role.roleId, saves);
+            Check("mail-collision-cleared", mail.Count == 0);
+            string target = Path.Combine(saves.RootPath, "Slot02");
+            string database = Path.Combine(target, "projectx.db");
+            string metadata = Path.Combine(target, "metadata.json");
+            byte[] original = File.ReadAllBytes(database);
+            byte[] summary = File.ReadAllBytes(metadata);
+            staged = saves.CreateSnapshotStagingPath(2);
+            File.Copy(snapshot, staged);
+            using (var stream = File.OpenWrite(staged)) stream.SetLength(4096);
+            bool rejected = false;
+            try { Install(staged); }
+            catch (InvalidOperationException) { rejected = true; }
+            finally { saves.DiscardSnapshotStaging(staged); }
+            string pending = Path.Combine(saves.RootPath, "Pending");
+            Check("invalid-snapshot-keeps-target", rejected && original.SequenceEqual(File.ReadAllBytes(database))
+                && summary.SequenceEqual(File.ReadAllBytes(metadata)) && !Directory.EnumerateFileSystemEntries(pending).Any());
+            saves.CompleteSession();
+
+            string suffix = "Slot02-" + Guid.NewGuid().ToString("N");
+            string install = Path.Combine(pending, "Install-" + suffix);
+            Directory.CreateDirectory(install);
+            File.Copy(database, Path.Combine(install, "projectx.db"));
+            File.Copy(metadata, Path.Combine(install, "metadata.json"));
+            Directory.Move(target, Path.Combine(pending, "Replaced-" + suffix));
+            var restarted = new SinglePlayerSaveService(root);
+            SinglePlayerSaveSlot restored = restarted.ReadSlot(2);
+            Check("restart-restores-interrupted-swap", restored.Exists && !restored.IsCorrupt
+                && original.SequenceEqual(File.ReadAllBytes(database)) && summary.SequenceEqual(File.ReadAllBytes(metadata))
+                && !Directory.EnumerateFileSystemEntries(pending).Any());
+            restored.Metadata.localUserId++;
+            File.WriteAllText(metadata, JsonUtility.ToJson(restored.Metadata));
+            Check("wrong-save-identity-blocked", restarted.ReadSlot(2).IsCorrupt);
+            File.WriteAllBytes(metadata, summary);
+            using (var stream = File.OpenWrite(database)) stream.SetLength(4096);
+            Check("truncated-slot-blocked", restarted.ReadSlot(2).IsCorrupt && !restarted.ReadSlot(1).IsCorrupt);
         }
 
         private static async Task<byte[]> Exchange(GameplaySession slot, LegacyTcpMessage command)
