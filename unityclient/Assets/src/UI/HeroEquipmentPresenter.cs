@@ -641,6 +641,8 @@ namespace ProjectX.UI
             cell.gameObject.SetActive(true);
             cell.gameObject.name = $"{item.Kind}Cell_{item.Uid}";
             SetText(cell, "Name_1", item.StrengthLevel > 0 ? $"{item.Definition.Name}+{item.StrengthLevel}" : item.Definition.Name);
+            var itemName = cell.Find("Name_1")?.GetComponent<Text>();
+            if (itemName != null) itemName.color = ItemQualityVisual.NameColor(item.Definition.Quality);
             SetText(cell, "Name_2", string.Empty);
             int attrType = item.Kind == HeroEquipmentKind.Equipment ? item.Equipment.BaseAttributeType
                 : item.Definition.BaseAttribute != null && item.Definition.BaseAttribute.Length > 0 ? item.Definition.BaseAttribute[0] : 0;
@@ -836,6 +838,7 @@ namespace ProjectX.UI
 
         private void ShowChange(DisplayRecord current, bool hasCurrentEquipped = true)
         {
+            SetCompareVisible(false);
             changeCurrent = current;
             changeHasCurrentEquipped = hasCurrentEquipped;
             changeHideWorn = false;
@@ -906,6 +909,7 @@ namespace ProjectX.UI
                 label.verticalOverflow = VerticalWrapMode.Overflow;
             }
             action.interactable = !changeHasCurrentEquipped || item.Uid != changeCurrent.Uid;
+            BindCompareButton(cell, item);
             action.onClick.RemoveAllListeners();
             action.onClick.AddListener(() =>
             {
@@ -2266,6 +2270,13 @@ namespace ProjectX.UI
             GameObject sectionObject = HeroEquipmentNodeIds.Get(detailView,
                 $"Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/{section}");
             if (sectionObject == null) return false;
+            KeyValuePair<int, long>[] values = CultivationTotals(attributes, level, additionalAttributes).ToArray();
+            return RenderDetailValues(sectionObject, section, values);
+        }
+
+        private static SortedDictionary<int, long> CultivationTotals(IReadOnlyList<int[]> attributes, int level,
+            IReadOnlyList<int[]> additionalAttributes = null)
+        {
             var totals = new SortedDictionary<int, long>();
             foreach (int[] attribute in attributes ?? Array.Empty<int[]>())
             {
@@ -2279,7 +2290,11 @@ namespace ProjectX.UI
                 totals.TryGetValue(attribute[0], out long current);
                 totals[attribute[0]] = checked(current + attribute[1]);
             }
-            KeyValuePair<int, long>[] values = totals.ToArray();
+            return totals;
+        }
+
+        private bool RenderDetailValues(GameObject sectionObject, string section, KeyValuePair<int, long>[] values)
+        {
             Transform[] rows = sectionObject.transform.Cast<Transform>()
                 .Where(value => value.name.StartsWith("Atrribute_", StringComparison.Ordinal))
                 .OrderBy(value => value.GetSiblingIndex()).ToArray();

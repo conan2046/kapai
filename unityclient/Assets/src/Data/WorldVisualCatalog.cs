@@ -28,6 +28,12 @@ namespace ProjectX.Data
         public Vector2 Size { get; set; }
     }
 
+    public sealed class ChapterGearDrop
+    {
+        public int Equipment, Chance, Pieces, Bonus, First, Second, Weight;
+        public string Theme;
+    }
+
     public sealed class WorldStageVisualDefinition
     {
         public uint Id { get; set; }
@@ -40,6 +46,7 @@ namespace ProjectX.Data
         public int LevelLimit { get; set; }
         public int MaxAttempts { get; set; }
         public int FirstEquipmentId { get; set; }
+        public ChapterGearDrop Drop { get; set; }
         public WorldConfiguredReward[] ShowRewards { get; set; } = Array.Empty<WorldConfiguredReward>();
     }
 
@@ -77,6 +84,7 @@ namespace ProjectX.Data
             public int LevelLimit;
             public int MaxAttempts;
             public int FirstEquipmentId;
+            public ChapterGearDrop Drop;
             public WorldConfiguredReward[] ShowRewards;
         }
 
@@ -203,6 +211,18 @@ namespace ProjectX.Data
                 bool hasLevelLimit = TryGetInt(entry, "Levellimit", out int levelLimit);
                 TryGetInt(entry, "AttackCount", out int maxAttempts);
                 TryGetInt(entry, "first_equip", out int firstEquipmentId);
+                ChapterGearDrop drop = null;
+                if (TryGetInt(entry, "loot_equip", out int gear) && gear > 0)
+                {
+                    drop = new ChapterGearDrop { Equipment = gear };
+                    TryGetInt(entry, "loot_chance", out drop.Chance);
+                    TryGetInt(entry, "loot_num", out drop.Pieces);
+                    TryGetInt(entry, "loot_bonus", out drop.Bonus);
+                    TryGetInt(entry, "loot_a", out drop.First);
+                    TryGetInt(entry, "loot_b", out drop.Second);
+                    TryGetInt(entry, "loot_weight", out drop.Weight);
+                    TryGetString(entry, "loot_theme", out drop.Theme);
+                }
                 stageSources[(uint)id] = new StageSource
                 {
                     Name = name ?? string.Empty,
@@ -213,6 +233,7 @@ namespace ProjectX.Data
                     LevelLimit = hasLevelLimit ? levelLimit : int.MaxValue,
                     MaxAttempts = maxAttempts,
                     FirstEquipmentId = firstEquipmentId,
+                    Drop = drop,
                     ShowRewards = ParseTriples(GetBraceField(entry, "show_reward"))
                 };
             }
@@ -233,6 +254,7 @@ namespace ProjectX.Data
                     LevelLimit = pair.Value.LevelLimit,
                     MaxAttempts = pair.Value.MaxAttempts,
                     FirstEquipmentId = pair.Value.FirstEquipmentId,
+                    Drop = pair.Value.Drop,
                     ShowRewards = pair.Value.ShowRewards ?? Array.Empty<WorldConfiguredReward>()
                 };
             }

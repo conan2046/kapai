@@ -197,6 +197,9 @@ end
 local function sendAffixOperation(uid, op, param, choice)
     if op == 62 then
         if uid ~= 0 or not param or param < 2 or param > 7 then return end
+    elseif op == 64 then
+        -- Packed protection preferences, not an equipment UID.
+        if uid == nil or param == nil or choice == nil then return end
     elseif (op ~= 41 and op ~= 42 and op ~= 61 and op ~= 63) or uid == nil or uid < 1 then
         return
     end
@@ -477,8 +480,14 @@ local function readAffixes(message)
     return uid, a
 end
 
+local function readProtection(message)
+    M.protection = message:ReadByte()
+    M.wishA, M.wishB, M.wishC = message:ReadUInt(), message:ReadUInt(), message:ReadUInt()
+end
+
 local function readAffixList(message)
     M.lootFilter = message:ReadByte()
+    readProtection(message)
     local total = message:ReadWord()
     if total == 0 then M.pendingAffixes = {}; syncRenderMirror(); return end
     local packetCount = message:ReadByte()
@@ -504,6 +513,12 @@ local function readAffixOperationResponse(op, message)
     local resultText = message:ReadString()
     local value = message:ReadUInt() -- next roll price, or the saved salvage filter for op 62
     if success == 0 then showBusinessError(resultText); return end
+    if op == 64 then
+        readProtection(message)
+        if message.Remaining ~= 0 then Bridge:Fail("HeroEquipment/319 invalid protection reply"); return end
+        syncRenderMirror()
+        return
+    end
     if op == 62 then
         if value > 63 or message.Remaining ~= 0 then Bridge:Fail("HeroEquipment/319 invalid loot filter"); return end
         M.lootFilter = value
@@ -852,7 +867,7 @@ function M.onOperation(op, message)
     if op == 1 then readList(message, 1); return true end
     if op == 17 then readList(message, 2); return true end
     if op == 40 then readAffixList(message); return true end
-    if op == 41 or op == 42 or op == 63 or op == 61 or op == 62 then readAffixOperationResponse(op, message); return true end
+    if op == 41 or op == 42 or op == 63 or op == 61 or op == 62 or op == 64 then readAffixOperationResponse(op, message); return true end
     if op == 6 then
         EquipmentModel:UpsertEquipment(readEquipmentRecord(message)); syncRenderMirror()
         if M.stage == "await_injection" then M.injectedEquipment = true end
@@ -891,6 +906,7 @@ function M.reset()
     M.equipmentUid, M.faBaoUid, M.strengthBefore = 0, 0, 0
     M.originalEquipmentUid, M.originalFaBaoUid = 0, 0
     M.lootFilter = 0
+    M.protection, M.wishA, M.wishB, M.wishC = 0, 0, 0, 0
     M.pendingEquipment, M.pendingFaBao, M.pendingAffixes = {}, {}, {}
     M.invalidReason, M.repeatReason = "", ""
     M.openKind = 1

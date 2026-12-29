@@ -1,5 +1,6 @@
 #ifndef _USER_GUANQIA_H_
 #define _USER_GUANQIA_H_
+#include "loot_filter.h"
 #include "self_typedef.h"
 #include <map>
 #include <set>
@@ -21,6 +22,7 @@ struct MapNodeCfg
 	uint32 rewardId;
 	uint16 firstEquip;
     uint16 lootEquip, lootPiece, lootNum, lootChance, lootBonus;
+    MainLoot::Focus lootFocus{};
 	uint32 fightId;
 	int allUserAwardId;	// 帮派副本通关奖励
 	string name;

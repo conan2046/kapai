@@ -1,5 +1,6 @@
 #ifndef __PET_EQUIP_MANAGE_H__
 #define __PET_EQUIP_MANAGE_H__
+#include "loot_filter.h"
 #include "self_typedef.h"
 #include "hero_cfg_manager.h"
 #include <vector>
@@ -397,7 +398,7 @@ public:
 	int SaveData(uint8 *outBuf, uint32& pos, uint32 maxLen);
 	int LoadData(uint8 *intBuf, uint32& pos, uint32 maxLen);
 	void MakeMsg(CNetMessage &msg);
-	void InitSpecialAffix();
+	void InitSpecialAffix(const MainLoot::Focus* focus = nullptr);
     SSkillData GetAffixSkill(int slot = 0) const;
 	void MakeAffixMsg(CNetMessage &msg) const;
 
@@ -508,6 +509,10 @@ public:
 public:
 	// 添加装备
 	bool AddEquip(CUser* pUser, uint16 equipId);
+    bool PrepareDrop(CUser* user, uint16 id, CEquip& equip, const MainLoot::Focus* focus);
+    bool StoreDrop(CUser* user, const CEquip& equip);
+    bool ProtectDrop(CUser* user, const CEquip& equip);
+    void InitDiscovery(CUser* user);
 	void DelEquip(CUser* pUser, uint32 equipId);
 	CEquip* GetEqiup(uint32 id);
 	void TakeOffAllEquip(CUser* pUser, SPet& pet);

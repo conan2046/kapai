@@ -103,6 +103,10 @@ function Get-UnityWorldRewardData([string]$Root) {
     foreach($r in $rewardRows){if($r.drop_type -eq 1){$fixedPreview[[string]$r.rewardid]=$r.reward}}
     $allIds=@{};foreach($r in $rewardRows){$allIds[[string]$r.rewardid]=$true}
     $maps=[Collections.Generic.List[object]]::new();$seen=@{}
+    $focusDefs=@{};$focusByMap=@{}
+    foreach($entry in @(Read-UnityVisualExcelRows (Join-Path $Root 'unitydata/excel/equipment_combat.xlsx') -SheetName equipment_affix -IgnoreCommentColumns)){
+        if($entry.id){ $focusDefs[[string]$entry.id]=$entry }
+    }
     foreach($r in @(Read-UnityVisualExcelRows (Join-Path $Root 'unitydata/excel/maplist.xlsx') -SheetName maplist -ResolveIntegerFormulas -IgnoreCommentColumns)){
         if(-not @($r.Values|Where-Object{[string]$_ -ne ''}).Count){continue}
         $v=[ordered]@{}
@@ -125,6 +129,22 @@ function Get-UnityWorldRewardData([string]$Root) {
             if($v.mapid -notin (1003..1127) -or $v.type -notin @(2,3) -or $v.loot_chance -notin (1..100) -or
                ($v.loot_piece -eq 0) -ne ($v.loot_num -eq 0) -or ($v.loot_bonus -gt 0 -and $v.type -ne 3) -or
                @($v.show_reward | Where-Object {$_[0] -eq 60005 -and $_[1] -eq $v.loot_equip}).Count -ne 1){throw "Invalid loot node $($v.ID)"}
+            if($v.loot_equip -ge 1201){
+                $v.loot_theme=([string]$r.loot_theme).Trim()
+                foreach($k in @('loot_a','loot_b','loot_weight')){
+                    $v[$k]=Convert-WorldInteger $r[$k] "maplist $($v.ID) $k" 1 255
+                }
+                if(!$v.loot_theme -or $v.loot_a -eq $v.loot_b){throw "Invalid loot focus $($v.ID)"}
+                $quality=[math]::Floor($v.loot_equip/100)-8
+                foreach($aid in @($v.loot_a,$v.loot_b)){
+                    $line=$focusDefs[[string]$aid]
+                    if(!$line -or [int]$line.quality_min -gt $quality -or [int]$line.passive_skill_id -le 0){throw "Unavailable affix $aid on $($v.ID)"}
+                }
+                $tag=@($v.loot_theme,$v.loot_a,$v.loot_b,$v.loot_weight) -join '/'
+                $chapterKey=[string]$v.mapid
+                if($focusByMap.ContainsKey($chapterKey) -and $focusByMap[$chapterKey] -cne $tag){throw "Inconsistent chapter focus $chapterKey"}
+                $focusByMap[$chapterKey]=$tag
+            }
         }
         if($r.Contains('first_equip') -and [string]$r.first_equip){
             $equip=Convert-WorldInteger $r.first_equip "maplist $($v.ID) first_equip" 1 65535

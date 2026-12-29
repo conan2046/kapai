@@ -930,7 +930,7 @@ namespace
     }
 }
 
-void CEquip::InitSpecialAffix()
+void CEquip::InitSpecialAffix(const MainLoot::Focus* focus)
 {
     const auto* cfg = sCItemCfgManager.GetEquipCfg(id);
     if (!cfg) return;
@@ -948,15 +948,23 @@ void CEquip::InitSpecialAffix()
     uint32 state = affixSeed;
     for (int i = 0; i < count; ++i) {
         if (affixIds[i]) continue;
-        if (i == 0 && kept.empty()) {
+        if (i == 0 && kept.empty() && !focus) {
             sCItemCfgManager.RollEquipAffix(cfg->part,cfg->quality,state,affixIds[0],tiers[0]);
             continue;
         }
         auto pool = AffixPool(*cfg,*this);
         if (pool.empty()) break;
         uint32 mixed = i ? AdvanceAffixSeed(state) : state ^ (state >> 16) ^ 0x9e3779b9u;
-        affixIds[i] = pool[mixed % pool.size()];
-        uint32 roll = (mixed / pool.size()) % 100;
+        // The remainder chooses a weighted line, the quotient chooses its rank.
+        unsigned total = 0;
+        for (auto id : pool) total += focus ? focus->Weight(id) : 1;
+        unsigned pick = mixed % total;
+        for (auto id : pool) {
+            unsigned weight = focus ? focus->Weight(id) : 1;
+            if (pick < weight) { affixIds[i] = id; break; }
+            pick -= weight;
+        }
+        uint32 roll = (mixed / total) % 100;
         uint8 tier = cfg->quality >= 7 ? (roll < 30 ? 3 : 2) :
             cfg->quality == 6 ? (roll < 5 ? 3 : roll < 55 ? 2 : 1) :
             (cfg->quality == 5 && roll < 30 ? 2 : 1);
@@ -975,6 +983,11 @@ void CEquip::MakeAffixMsg(CNetMessage& msg) const
 CEquip::~CEquip()
 {
 
+}
+
+static int MaxBasePercent(uint8 quality)
+{
+    return quality == 3 ? 105 : quality == 7 ? 120 : quality == 6 ? 115 : 110;
 }
 
 // 属性初始化
@@ -996,7 +1009,7 @@ bool CEquip::InitAttr()
         };
         const uint32 roll = mix(uid ^ (uint32(id) << 16));
         const int lo = cfg->quality == 3 ? 95 : 90;
-        const int hi = cfg->quality == 3 ? 105 : cfg->quality == 7 ? 120 : cfg->quality == 6 ? 115 : 110;
+        const int hi = MaxBasePercent(cfg->quality);
         baseAttr.attrValue = (cfg->baseAttr.attrValue * (lo + int(roll % (hi-lo+1))) + 50) / 100;
     }
 	// 计算属性
@@ -1894,6 +1907,65 @@ void CEquipManeger::GetEquipAttr(uint8 pos, MultiAttr& attrs)
 }
 
 
+namespace {
+    bool LootBit(CUser* u, uint16 base, unsigned id) {
+        return id && id <= MainLoot::AffixCount &&
+            (u->GetExtData32(base + (id-1)/32) & (1u << ((id-1)%32)));
+    }
+    void RememberLoot(CUser* u, const CEquip& equip) {
+        for (auto id : equip.affixIds) if (id && id <= MainLoot::AffixCount) {
+            const uint16 key = MainLoot::Discovered + (id-1)/32;
+            const uint32 bits = u->GetExtData32(key), bit = 1u << ((id-1)%32);
+            if (!(bits & bit)) u->SetExtData32(key,bits | bit);
+        }
+    }
+    void WriteProtection(CUser* u, CNetMessage& msg) {
+        msg << MainLoot::Flags(u->GetExtData8(MainLoot::Protection));
+        for (int i=0;i<3;++i) msg << u->GetExtData32(MainLoot::Wishlist+i);
+    }
+}
+
+void CEquipManeger::InitDiscovery(CUser* user)
+{
+    if (user->GetExtData8(MainLoot::Initialized)) return;
+    for (const auto& pair : m_petEquips) RememberLoot(user,pair.second);
+    user->SetExtData8(MainLoot::Initialized,1);
+}
+
+bool CEquipManeger::ProtectDrop(CUser* user, const CEquip& equip)
+{
+    InitDiscovery(user);
+    const auto flags = MainLoot::Flags(user->GetExtData8(MainLoot::Protection));
+    const auto* cfg = sCItemCfgManager.GetEquipCfg(equip.id);
+    if (!cfg) return true;
+    if ((flags & MainLoot::Perfect) && cfg->quality >= 3 &&
+        equip.baseAttr.attrValue >= (cfg->baseAttr.attrValue * MaxBasePercent(cfg->quality) + 50) / 100) return true;
+    for (int i=0;i<3;++i) {
+        unsigned id = equip.affixIds[i];
+        if (!id) continue;
+        if ((flags & MainLoot::ThirdTier) && equip.tiers[i] >= 3) return true;
+        if ((flags & MainLoot::Wanted) && LootBit(user,MainLoot::Wishlist,id)) return true;
+        if ((flags & MainLoot::First) && !LootBit(user,MainLoot::Discovered,id)) return true;
+    }
+    return false;
+}
+
+bool CEquipManeger::PrepareDrop(CUser* user, uint16 id, CEquip& equip, const MainLoot::Focus* focus)
+{
+    if (!sCItemCfgManager.GetEquipCfg(id)) return false;
+    equip.id = id;
+    // Rejected rolls also consume an id, so the next drop cannot repeat the same seed.
+    for (size_t tries=0;tries<=m_petEquips.size();++tries) {
+        equip.uid = MakeUniqueId(user,EIT_PET);
+        if (equip.uid && !m_petEquips.count(equip.uid)) {
+            if (!equip.InitAttr()) return false;
+            equip.InitSpecialAffix(focus);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool CEquipManeger::AddEquip(CUser* user, uint16 equipId)
 {
 	if (m_petEquips.size() >= 1000)
@@ -1902,15 +1974,17 @@ bool CEquipManeger::AddEquip(CUser* user, uint16 equipId)
 		return false;
 	}
 	CEquip equip;
-	equip.id = equipId;
-	if (!equip.InitAttr())
-	{
-		return false;
-	}
-	equip.uid = MakeUniqueId(user, EIT_PET);
-    equip.InitAttr();
-	equip.InitSpecialAffix();
-	m_petEquips.insert(make_pair(equip.uid, equip));
+    return PrepareDrop(user,equipId,equip,nullptr) && StoreDrop(user,equip);
+}
+
+bool CEquipManeger::StoreDrop(CUser* user, const CEquip& candidate)
+{
+    if (m_petEquips.size() >= 1000 || !candidate.uid) return false;
+    InitDiscovery(user);
+    auto stored = m_petEquips.insert(make_pair(candidate.uid,candidate));
+    if (!stored.second) return false;
+    auto& equip = stored.first->second;
+    RememberLoot(user,equip);
 
 	CSocketServer &sock = SingletonSocket::instance();
 	CNetMessage trap;
@@ -1919,7 +1993,7 @@ bool CEquipManeger::AddEquip(CUser* user, uint16 equipId)
 	equip.MakeMsg(trap);
 	sock.SendMsg(user->GetSock(), trap);
 	SendPetEquipAffixList(user);
-	GlobalEvents().Publish(user,1007,1,equipId);
+	GlobalEvents().Publish(user,1007,1,equip.id);
 	return true;
 }
 
@@ -2678,6 +2752,7 @@ void CEquipManeger::SendPetEquipAffixList(CUser* user)
 	if (user == NULL)
 		return;
 	const uint8 salvage = MainLoot::ValidFilter(user->GetExtData8(MainLoot::SalvageQuality));
+    InitDiscovery(user);
 	vector<CEquip*> affixed;
 	for (EquipMapIt it = m_petEquips.begin(); it != m_petEquips.end(); ++it)
 	{
@@ -2689,7 +2764,9 @@ void CEquipManeger::SendPetEquipAffixList(CUser* user)
 	{
 		CNetMessage empty;
 		empty.SetType(PET_EQUIP_OPERATE);
-		empty << (uint8)40 << salvage << (uint16)0;
+        empty << (uint8)40 << salvage;
+        WriteProtection(user,empty);
+        empty << (uint16)0;
 		sock.SendMsg(user->GetSock(), empty);
 		return;
 	}
@@ -2702,7 +2779,9 @@ void CEquipManeger::SendPetEquipAffixList(CUser* user)
 		uint8 itemCount = (uint8)(remain > sendMax ? sendMax : remain);
 		CNetMessage out;
 		out.SetType(PET_EQUIP_OPERATE);
-		out << (uint8)40 << salvage << (uint16)affixed.size() << packetCount << packet << itemCount;
+        out << (uint8)40 << salvage;
+        WriteProtection(user,out);
+        out << (uint16)affixed.size() << packetCount << packet << itemCount;
 		for (uint8 i = 0; i < itemCount; ++i)
 			affixed[begin + i]->MakeAffixMsg(out);
 		sock.SendMsg(user->GetSock(), out);
@@ -2767,6 +2846,23 @@ bool CEquipManeger::EditEquipLine(CUser* user, CNetMessage& msg, uint8 op)
     if (op != 62) msg >> choice;
     CUnityCurrencyEventTransaction tx(user);
     if (!tx.Ready()) return fail("装备数据同步失败");
+    if (op == 64) {
+        // Same 3-word envelope as a roll. Bits 0..67 select lines, 72..75 select rules.
+        if (choice & ~0xf0fu) return fail("分解保护设置无效");
+        uint32 words[] = {uid,param,choice & 15u};
+        uint8 flags = (uint8)(choice >> 8);
+        for (unsigned i=0;i<MainLoot::AffixCount;++i)
+            if ((words[i/32] & (1u<<(i%32))) && !sCItemCfgManager.GetEquipAffixCfg(i+1))
+                return fail("指定词条不存在");
+        if ((flags & MainLoot::Wanted) && !(words[0] | words[1] | words[2])) return fail("请先选择保护词条");
+        InitDiscovery(user);
+        for (int i=0;i<3;++i) user->SetExtData32(MainLoot::Wishlist+i,words[i]);
+        user->SetExtData8(MainLoot::Protection,(uint8)(128 | flags));
+        if (!tx.Commit("equip.loot_protection",0,0,0)) return fail("保护设置未保存");
+        MakeEquipAffixOperateResult(msg,op,PRO_SUCCESS,"",0,nullptr);
+        WriteProtection(user,msg);
+        return true;
+    }
     if (op == 62) {
         // Role setting: toggle just this quality under the transaction lock. No gear is consumed.
         const uint8 bit = MainLoot::QualityBit(param);
@@ -2852,6 +2948,7 @@ bool CEquipManeger::EditEquipLine(CUser* user, CNetMessage& msg, uint8 op)
         m_petEquips.erase(param);
         result = "已消耗材料装备并传承所选词条";
     } else return fail("无效的装备操作");
+    if (op == 63 || op == 61) RememberLoot(user,*item);
     user->m_money -= gold;
     if (!tx.Commit("equip.edit_line",0,0,0)) return fail("操作失败，消耗已退回");
     if (gold) user->SendUpdateInfo(EUUT_Money);

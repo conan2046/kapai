@@ -192,6 +192,12 @@ bool CGuanQiaCfgMgr::LoadMapNodeCfg()
             node.lootChance = data["loot_chance"].GetUint();
             node.lootBonus = data["loot_bonus"].GetUint();
             if (!node.lootEquip || node.lootChance > 100 || (!node.lootNum != !node.lootPiece)) return false;
+            if (data.HasMember("loot_weight")) {
+                for (auto key : {"loot_a","loot_b","loot_weight"})
+                    if (!data.HasMember(key) || !data[key].IsUint() || !data[key].GetUint() || data[key].GetUint()>255) return false;
+                node.lootFocus = { (uint16)data["loot_a"].GetUint(), (uint16)data["loot_b"].GetUint(), (uint16)data["loot_weight"].GetUint() };
+                if (node.lootFocus.a == node.lootFocus.b) return false;
+            }
         }
         node.name = data["Name"].GetString();
         if (!ReadMultiAward(data["show_reward"], node.showAward)) return false;
@@ -1227,12 +1233,16 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
         const auto filter = MainLoot::ValidFilter(pUser->GetExtData8(MainLoot::SalvageQuality));
         auto loot = [&](uint16 id, uint16 piece, bool whole) {
             SAwardData item{};
+            CEquip candidate;
+            if (whole && !bag.PrepareDrop(pUser, id, candidate, cfg->lootFocus.weight ? &cfg->lootFocus : nullptr))
+                return false;
             if (whole && filter) {
                 auto* def = sCItemCfgManager.GetEquipCfg(id);
                 auto* recipe = sCItemCfgManager.GetComposeCfg(CPT_EQUIP_FJ, id);
                 if (def && (filter & MainLoot::QualityBit(def->quality)) && recipe && recipe->tar.type == HDAT_XingXiuJingHua &&
                     recipe->tar.num > 0 && pUser->GetPetEquipMoney() <= UINT_MAX - recipe->tar.num) {
                     for (const auto& owned : bag.GetPetEquips()) if (owned.second.id == id) {
+                        if (bag.ProtectDrop(pUser, candidate)) break;
                         pUser->AddEquipMoney(recipe->tar.num);
                         dropped.push_back(recipe->tar);
                         salvaged = true;
@@ -1243,7 +1253,7 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
             if (whole && bag.GetPetEquips().size() < 1000) {
                 if (!included && !tx->IncludeMissionEquip()) return false;
                 included = true;
-                if (!bag.AddEquip(pUser, id)) return false;
+                if (!bag.StoreDrop(pUser, candidate)) return false;
                 item.type = HDAT_EQUIP; item.typeId = id; item.num = 1;
                 dropped.push_back(item);
             } else if (piece || whole) {

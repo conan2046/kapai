@@ -26209,13 +26209,14 @@ void CPackageDeal::DealPetEquipOperate(CNetMessage *pMsg, int sock)
 	}
     case 42: // Paid roll
     case 63: // Keep original or accept one of the stored offers
+    case 64: // Save the three protection words together
     case 60: // Obsolete clients receive an explicit rejection
     case 61:
     case 62:
     {
         bool changed = equipMgr.EditEquipLine(pUser,msg,op);
         m_socketServer.SendMsg(sock,msg);
-        if (changed && op != 62) equipMgr.SendPetEquipAffixList(pUser);
+        if (changed && op != 62 && op != 64) equipMgr.SendPetEquipAffixList(pUser);
         return;
     }
 	case CUnityHeroBuildService::QueryOperation:

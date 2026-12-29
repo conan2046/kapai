@@ -102,6 +102,7 @@ namespace ProjectX.UI
 
         public bool CloseAffixDialog()
         {
+            if (!cultivationOnly && CloseLootOverlay()) return true;
             if (!cultivationOnly && listView.GameObject.activeInHierarchy && listView.GameObject.transform.Find("SalvageMenu")?.gameObject.activeSelf == true)
             {
                 SetSalvageOpen(false);
@@ -478,9 +479,7 @@ namespace ProjectX.UI
             }
             if (count > 1) summary = count == SalvageBits.Length ? "全部品质" : $"已选{count}种";
             Label(root, "Salvage/Text", "自动分解 · " + summary);
-            bool highQuality = (mask & ~3) != 0;
-            Label(menu, "Warning", highQuality ? "同名装备即使词条不同，也会被分解" : "全部取消勾选即可关闭",
-                highQuality ? Red : Dim);
+            BindProtection(menu);
         }
     }
 }

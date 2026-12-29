@@ -2374,7 +2374,14 @@ namespace ProjectX.Core
         public void EndHeroEquipmentUpdate()
         {
             using (var read = services.Lua.GetFunction("ReadEquipmentLootFilter"))
-                services.HeroEquipment.LootFilter = Convert.ToInt32(read.Call()[0]);
+            {
+                var data = read.Call();
+                var store = services.HeroEquipment;
+                store.LootFilter = Convert.ToInt32(data[0]);
+                store.Protection = Convert.ToInt32(data[1]);
+                for (int i = 0; i < store.Wanted.Length; i++)
+                    store.Wanted[i] = unchecked((uint)Convert.ToInt64(data[2 + i]));
+            }
             services.HeroEquipment.Replace(pendingHeroEquipment);
         }
 

@@ -125,6 +125,8 @@ namespace ProjectX.Data
     public sealed class HeroEquipmentStore
     {
         public int LootFilter { get; set; }
+        public int Protection { get; set; }
+        public readonly uint[] Wanted = new uint[3];
         public bool HasAuthoritativeState { get; private set; }
         private readonly Dictionary<uint, HeroEquipmentRecord> records = new Dictionary<uint, HeroEquipmentRecord>();
         public event Action Changed;
@@ -159,7 +161,14 @@ namespace ProjectX.Data
         }
 
         public bool TryGet(uint uid, out HeroEquipmentRecord value) => records.TryGetValue(uid, out value);
-        public void Clear() { LootFilter = 0; HasAuthoritativeState = false; records.Clear(); Changed?.Invoke(); }
+        public void Clear()
+        {
+            LootFilter = Protection = 0;
+            Array.Clear(Wanted, 0, Wanted.Length);
+            HasAuthoritativeState = false;
+            records.Clear();
+            Changed?.Invoke();
+        }
     }
 
     public sealed class FaBaoStore

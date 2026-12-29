@@ -25,7 +25,10 @@ local WelfareController = require("Welfare.WelfareController")
 local ActivityController = require("Activity.ActivityController")
 local TempActivityController = require("Activity.TempActivityController")
 local DrawController = require("Draw.DrawController")
-function ReadEquipmentLootFilter() return EquipmentController.lootFilter or 0 end
+function ReadEquipmentLootFilter()
+    local e = EquipmentController
+    return e.lootFilter or 0, e.protection or 0, e.wishA or 0, e.wishB or 0, e.wishC or 0
+end
 function ReadRecruitTier(quality) return DrawController.getTier(quality) end
 local GameplayController = require("Gameplay.GameplayController")
 local YouLiController = require("Gameplay.YouLiController")
@@ -48,7 +51,7 @@ local HotPointController = require("Shared.HotPointController")
 local ProtocolOpRouter = require("Shared.ProtocolOpRouter")
 
 local PetEquipRouter = ProtocolOpRouter.new(Protocol.PET_EQUIP_OPERATE)
-PetEquipRouter:register("HeroEquipment", { 1, 2, 3, 4, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 40, 41, 42, 60, 61, 62, 7 }, EquipmentController.onOperation)
+PetEquipRouter:register("HeroEquipment", { 1, 2, 3, 4, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 40, 41, 42, 60, 61, 62, 63, 64, 7 }, EquipmentController.onOperation)
 PetEquipRouter:register("XunBao", { 28, 29, 30, 31, 36 }, XunBaoController.onOperation)
 PetEquipRouter:register("HeroBuild", { 43, 44 }, HeroBuildController.onOperation)
 

@@ -234,6 +234,9 @@ namespace ProjectX.Data
                 ? value : EquipmentDefinition.Missing(id, HeroEquipmentKind.Equipment);
 
         public int AffixQuality(int id) => affixDescriptions.TryGetValue(id, out var line) ? line.Minimum : 1;
+        public IEnumerable<int> SelectableAffixes(int part) => affixDescriptions.Values
+            .Where(a => a.Skill > 0 && a.Id > 0 && a.Id <= 68 && (part == 0 || Array.IndexOf(a.Parts, part) >= 0))
+            .OrderBy(a => a.Id).Select(a => a.Id);
 
         public bool CanReceive(EquipmentDefinition item, int id)
             => affixDescriptions.TryGetValue(id, out var def) && def.Allows(item);

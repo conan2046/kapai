@@ -149,7 +149,7 @@ namespace ProjectX.UI
         }
     }
 
-    public sealed class WorldPresenter : IDisposable
+    public sealed partial class WorldPresenter : IDisposable
     {
         private static readonly Dictionary<string, Sprite> RuntimeSprites = new Dictionary<string, Sprite>();
         private readonly Dictionary<string, Button> interactionButtons = new Dictionary<string, Button>();
@@ -423,9 +423,10 @@ namespace ProjectX.UI
 
         private void BindChainControls()
         {
+            BindLoot();
             if (Find(mapView, "bg/Button_1") != null)
             {
-                Bind(mapView, "bg/Button_1", () => { chainStageActive = true; showChapters = false; Render(); challenge(); Mark("WORLD-14-CHALLENGE"); });
+                Bind(mapView, "bg/Button_1", StartChapter);
                 SetButtonLabel(mapView, "bg/Button_1", "挑战");
             }
             GameObject autoNode = Find(mapView, "bg/CheckBox_1");
@@ -500,6 +501,7 @@ namespace ProjectX.UI
             RenderStageMap();
             RenderStarBoxes();
             RenderBossRewardPreview();
+            RenderLootEntry();
             string chapterName = store.SelectedChapterName;
             if (string.IsNullOrWhiteSpace(chapterName)
                 && WorldVisualCatalog.TryGetChapter(store.SelectedChapterId, out WorldChapterVisualDefinition selectedVisual))
