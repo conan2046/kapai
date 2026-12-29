@@ -11,14 +11,14 @@ namespace ProjectX.UI
 {
     // Only the live settlement can drive gameplay. Archive rows read their own
     // captured data and never reuse a mutable replay or the current inventory.
-    internal sealed class BattleReportPresenter
+    internal sealed partial class BattleReportPresenter
     {
         readonly Transform page;
         readonly EquipmentCatalog equipment;
         readonly EquipmentAffixIcons icons;
         readonly IUiResourceProvider resources;
         readonly Action close;
-        readonly Action<int> navigate;
+        readonly Action<BattleAdjustment,int,int> navigate;
         Func<BattleFilter, IReadOnlyList<BattleReport>> query;
         readonly BattleReport[] entries = new BattleReport[5];
         BattleReport report;
@@ -37,7 +37,7 @@ namespace ProjectX.UI
         public bool Visible => page.parent.gameObject.activeInHierarchy;
 
         public BattleReportPresenter(Transform host, EquipmentCatalog equipment,
-            IUiResourceProvider resources, Action close, Action<int> navigate)
+            IUiResourceProvider resources, Action close, Action<BattleAdjustment,int,int> navigate)
         {
             this.equipment = equipment;
             this.resources = resources;
@@ -51,8 +51,8 @@ namespace ProjectX.UI
             {
                 int id=i;
                 Bind("Tabs/Tab"+i, () => Tab(id));
-                Bind("Analysis/Go"+i, () => { if (!InHistory && !report.Won) this.navigate(id); });
             }
+            BindReview();
             Bind("Analysis/Back", Back);
             for (int i=0; i<5; ++i)
             {
@@ -78,6 +78,7 @@ namespace ProjectX.UI
 
         public void Back()
         {
+            if (InRoster) { LeaveRoster(); return; }
             if (InHistory && report != null) History();
             else close();
         }
@@ -99,6 +100,9 @@ namespace ProjectX.UI
         void Open(BattleReport snapshot)
         {
             report=snapshot;
+            Set(page,"Roster",false);
+            Set(page,"Sep",true);
+            hint=0;
             selectedHero=0;
             more=false;
             Set(page,"History",false);
@@ -127,12 +131,14 @@ namespace ProjectX.UI
 
         void Tab(int index)
         {
-            Select(page.Find("Tabs"),index,3);
+            Select(page.Find("Tabs"),index,4);
             Set(page,"Overview",index==0);
             Set(page,"Affixes",index==1);
             Set(page,"Analysis",index==2);
+            Set(page,"Comparison",index==3);
             if (index==0) Overview();
             else if (index==1) Affixes();
+            else if (index==3) Compare();
             else Analysis();
         }
 
@@ -272,9 +278,9 @@ namespace ProjectX.UI
             var friends=report.Units.Where(u=>!u.Enemy).ToArray();
             var live=friends.Count(u=>u.FinalHp>0);
             Badge(view,won);
-            Label(view,"Stage",Stage(report,true));
-            Label(view,"Summary",$"共 {report.RoundCount} 回合    我方 {friends.Length} 人上阵"+
-                (detailed ? data.EnemySurvivors==0?"    敌方全灭":$"    敌方 {data.EnemySurvivors} 人存活" : ""));
+            Label(view,"Stage",Stage(report,false));
+            Label(view,"Summary",$"{report.RoundCount} 回合   我方上阵 {friends.Length} 人"+
+                (detailed ? data.EnemySurvivors==0?"   敌方全灭":$"   敌方存活 {data.EnemySurvivors} 人" : ""));
             var bar=view.Find("Fill").GetComponent<Image>();
             float fraction=won?(float)live/Math.Max(1,friends.Length):(float)data.EnemyHealthRemaining.GetValueOrDefault();
             bar.rectTransform.localScale=new Vector3(fraction,1,1);
@@ -317,17 +323,18 @@ namespace ProjectX.UI
                 row.Find("Dot").GetComponent<Image>().color=loss==friendly?Accent:Jade;
             }
             Label(view,"TitleC/Label",won?"战斗小结":"调整建议");
-            string advice=won && dealer!=null && other!=null?
-                $"{dealer.Name}输出最高，{other.Name}承伤最多。":string.Join("  ",data.Suggestions);
-            Label(view,"Advice",!detailed?"此战报仅保留基础统计。":advice);
-            for(int i=0;i<3;++i)Set(view,"Go"+i,!won&&!InHistory);
-            Set(view,"Back",won||InHistory);
+            hints=BattleAdvice.Explain(report,data,equipment);
+            RenderHint();
+            if (!detailed) Label(view,"Advice","此战报仅保留基础统计。");
+            else if (won) Label(view,"Advice",dealer==null||other==null?"":$"{dealer.Name}输出最高，{other.Name}承伤最多。");
+            Set(view,"Roster",friends.Length>0);
             Label(view,"Back/Label",InHistory?"返回战报":"返回结算");
         }
 
         void History()
         {
             report=null;
+            Set(page,"Comparison",false); Set(page,"Roster",false); Set(page,"Sep",true);
             Set(page,"Tabs",false);Set(page,"Overview",false);Set(page,"Affixes",false);Set(page,"Analysis",false);
             Set(page,"History",true);
             Label(page,"Title","最近战报");

@@ -115,6 +115,7 @@ namespace ProjectX.Data
                 throw new InvalidDataException($"Battle replay expected /38 op={expectedOperation}, got op={operation}.");
             ushort packetCount = message.ReadUShort();
             IProtocolNestedPacket detail = null;
+            IProtocolNestedPacket party = null;
             for (int index = 0; index < packetCount; index++)
             {
                 IProtocolNestedPacket packet = message.ReadNestedPacket();
@@ -122,6 +123,7 @@ namespace ProjectX.Data
                 else if (packet.Command == 22) ReadAction(packet.OpenBody());
                 else if (packet.Command == 23) ReadResult(packet.OpenBody());
                 else if (packet.Command == 0x7e01) detail = packet;
+                else if (packet.Command == 0x7e02) party = packet;
             }
             if (message.Remaining != 0)
                 throw new InvalidDataException($"Battle /38 op={expectedOperation} replay has {message.Remaining} unread bytes.");
@@ -136,6 +138,14 @@ namespace ProjectX.Data
                     // An optional extension must never interrupt combat or rewards.
                     UnityEngine.Debug.LogWarning("战报扩展数据无效，仅保留基础统计。" + ex.Message);
                     Report = BattleReport.Snapshot(this, parsedRound, null);
+                }
+                if (Report.Detailed && party != null)
+                {
+                    try { Report.Party = BattlePartySnapshot.Read(Report, party.OpenBody()); }
+                    catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException)
+                    {
+                        UnityEngine.Debug.LogWarning("战前阵容数据无效，已保留战斗统计。" + ex.Message);
+                    }
                 }
             }
             Changed?.Invoke();

@@ -36,6 +36,7 @@ namespace ProjectX.Data
 
     public sealed class WorldStageVisualDefinition
     {
+        public uint MapId { get; set; }
         public uint Id { get; set; }
         public string Name { get; set; } = string.Empty;
         public string Description { get; set; } = string.Empty;
@@ -76,6 +77,7 @@ namespace ProjectX.Data
     {
         private sealed class StageSource
         {
+            public uint MapId;
             public string Name;
             public string Description;
             public int Quality;
@@ -112,6 +114,11 @@ namespace ProjectX.Data
             new Dictionary<int, List<WorldAchievementDefinition>>();
         private static readonly Dictionary<int, int> PlayerExperienceLimits = new Dictionary<int, int>();
         private static bool loaded;
+
+        public static IEnumerable<WorldStageVisualDefinition> MainGearStages
+        {
+            get { EnsureLoaded(); return Stages.Values.Where(s=>s.Drop!=null && s.MapId>=1001 && s.MapId<2000); }
+        }
 
         public static bool TryGetChapter(uint id, out WorldChapterVisualDefinition value)
         {
@@ -223,8 +230,10 @@ namespace ProjectX.Data
                     TryGetInt(entry, "loot_weight", out drop.Weight);
                     TryGetString(entry, "loot_theme", out drop.Theme);
                 }
+                TryGetInt(entry, "mapid", out int mapId);
                 stageSources[(uint)id] = new StageSource
                 {
+                    MapId = (uint)Math.Max(0,mapId),
                     Name = name ?? string.Empty,
                     Quality = quality,
                     Description = description ?? string.Empty,
@@ -244,6 +253,7 @@ namespace ProjectX.Data
                 monsterPictures.TryGetValue(monsterId, out MonsterSource monster);
                 Stages[pair.Key] = new WorldStageVisualDefinition
                 {
+                    MapId = pair.Value.MapId,
                     Id = pair.Key,
                     Name = pair.Value.Name,
                     Description = pair.Value.Description,

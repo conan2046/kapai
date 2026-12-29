@@ -5,6 +5,10 @@ namespace ProjectX.Data
 {
     public readonly struct HeroBuildSelection
     {
+        private static readonly string[] StrategyNames = { "原有策略", "救场", "守护", "控制", "爆发", "持续" };
+        public static bool ValidStrategy(int strategy) => strategy >= 0 && strategy < StrategyNames.Length;
+        public static string StrategyName(int strategy) => ValidStrategy(strategy) ? StrategyNames[strategy] : "未记录";
+
         public HeroBuildSelection(int heroId, int branch, int strategy, int available,
             int effectiveBranch, int effectiveStrategy)
         {

@@ -13,6 +13,7 @@ namespace ProjectX.Core
         private HeroPresenter heroBuildSelectionSource;
         private void EnsureHeroBuildSelection()
         {
+            BindTeamGuide();
             heroBuildSelectionView = heroDetailView.GameObject.GetComponentInChildren<HeroBuildSelectionView>(true);
             if (heroBuildSelectionView == null) return;
             heroBuildSelectionView.Bind(services.HeroBuildSelections, RequestHeroBuildSelection, SaveHeroBuildSelection);

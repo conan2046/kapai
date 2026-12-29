@@ -145,6 +145,7 @@ namespace ProjectX.Data
                 foreach (var pair in skills) Skills[pair.Key] = pair.Value;
                 foreach (var pet in HeroBookCatalog.ReadHeroes(petAsset))
                 {
+                    AffixSkillSources.Index(skills, pet);
                     int skillId = pet.skills?.FirstOrDefault() ?? 0;
                     skills.TryGetValue(skillId, out XElement skill);
                     string description = StripCocosColorTags(skill?.Attribute("desc")?.Value ?? "");
@@ -174,6 +175,7 @@ namespace ProjectX.Data
             {
                 int id = ParseInt(element.Attribute("id")?.Value);
                 if (id <= 0) continue;
+                AffixSkillSources.Effect(id, element, ReferenceEquals(target, ActiveSkillEffects));
                 var parameters = new SkillEffectParameter[parameterCount];
                 for (int index = 1; index <= parameterCount; index++)
                 {

@@ -502,6 +502,7 @@ typedef map<uint32, FaBao>::iterator FaBaoMapIt;
 // 用户神将装备管理
 class CEquipManeger
 {
+    friend class CUnityHeroBuildService;
 public:
 	CEquipManeger();
 	~CEquipManeger();

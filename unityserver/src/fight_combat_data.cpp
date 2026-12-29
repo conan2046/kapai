@@ -104,6 +104,8 @@ void CFight::AppendFightReport(CNetMessage& msg,uint16& count)
     const unsigned limit=65535;
     unsigned used=msg.GetDataLen()+detail.GetDataLen()+4;
     if(used>limit)return;
+    // Separate packet keeps the existing 0x7e01 layout readable by older clients.
+    // Retain life events ahead of optional party metadata and visual cues.
     const auto lifeCount=std::min<size_t>(m_report.lives.size(),(limit-used)/5);
     detail<<uint16(lifeCount);
     for(size_t i=0;i<lifeCount;++i) {
@@ -111,6 +113,16 @@ void CFight::AppendFightReport(CNetMessage& msg,uint16& count)
         detail<<life.round<<life.kind<<life.subject<<life.source;
     }
     used+=static_cast<unsigned>(lifeCount*5);
+    CNetMessage party;
+    party.SetType(0x7e02);
+    party<<uint8(1)<<m_id<<m_report.stage<<m_report.mapType<<m_report.formation
+         <<m_report.formationLevel<<uint8(m_report.party.size());
+    for(const auto& entry:m_report.party) {
+        party<<entry.position<<entry.partySlot<<entry.hero<<entry.strategy<<uint8(entry.gear.size());
+        for(const auto& gear:entry.gear)party<<gear.slot<<gear.instance<<gear.equipment;
+    }
+    const bool includeParty=!m_report.party.empty() && used+party.GetDataLen()<=limit;
+    if(includeParty)used+=party.GetDataLen();
     const auto cueCount=std::min<size_t>(m_report.cues.size(),(limit-used)/10);
     detail<<uint16(cueCount);
     for(size_t i=0;i<cueCount;++i) {
@@ -120,6 +132,10 @@ void CFight::AppendFightReport(CNetMessage& msg,uint16& count)
     if(msg.GetDataLen()+detail.GetDataLen()<=limit) {
         msg<<detail;
         ++count;
+        if(includeParty) {
+            msg<<party;
+            ++count;
+        }
     }
 }
 
@@ -129,7 +145,17 @@ void CFight::CombatSnapshotEquipment(uint8 pos,CUser* owner,uint16 heroId)
     std::vector<CombatData::WornItem> items;
     auto& equipment=owner->GetPetEquipMgr();
     FormationEquipMap worn;
-    equipment.GetWornEquipment(owner->GetChuZhanIdx(heroId),worn);
+    const uint8 partySlot=owner->GetChuZhanIdx(heroId);
+    equipment.GetWornEquipment(partySlot,worn);
+    FightReport::Entry* snapshot=nullptr;
+    if(m_report.enabled && pos<=GROUP_MEMBER && partySlot && m_fightTurn==0) {
+        m_report.party.emplace_back();
+        snapshot=&m_report.party.back();
+        snapshot->position=pos;
+        snapshot->partySlot=partySlot;
+        snapshot->hero=heroId;
+        snapshot->strategy=m_members[pos-1].combatStrategy;
+    }
     for(const auto& entry:worn) {
         CombatData::WornItem item;item.slot=entry.first;item.instance=entry.second;
         // Slot/instance namespaces are structural; effects and selection use formal data.
@@ -139,6 +165,7 @@ void CFight::CombatSnapshotEquipment(uint8 pos,CUser* owner,uint16 heroId)
             if(!cfg)continue;item.id=value->id;item.suit=cfg->suit;item.part=cfg->part;
             for(int i=0;i<3;++i)m_report.Equip(pos,item.slot,value->id,value->affixIds[i],value->tiers[i]);
         }
+        if(snapshot)snapshot->gear.push_back({entry.first,entry.second,static_cast<uint32>(item.id)});
         items.push_back(item);
     }
     m_members[pos-1].combatLoadout=CombatData::Current().Snapshot(items);

@@ -767,6 +767,7 @@ namespace ProjectX.Core
             // 同步模式（结算层 C5/C12 依赖）
             worldOutcomePresenter.SetReplayStore(ActiveBattleReplayStore);
             worldOutcomePresenter.ReportCommand = HandleReportCommand;
+            worldOutcomePresenter.RecentBattles = singlePlayerSaves.RecentBattles;
         }
 
         private void EnsureWorldBattlePlaybackPresenter()

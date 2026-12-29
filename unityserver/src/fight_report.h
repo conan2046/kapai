@@ -19,6 +19,17 @@ struct FightReport
         uint16 round;
         uint8 kind, subject, source;
     };
+    // Captured when the player enters, before rewards can change the bag.
+    // Equipment slot + position joins to Line (including inactive duplicates).
+    struct Worn {
+        uint8 slot;
+        uint32 instance, equipment;
+    };
+    struct Entry {
+        uint16 hero=0;
+        uint8 position=0, partySlot=0, strategy=0;
+        std::vector<Worn> gear;
+    };
     struct Line {
         uint8 owner=0, slot=0, tier=0;
         uint16 affix=0;
@@ -45,6 +56,9 @@ struct FightReport
     bool ordering=false;
     uint32 chapter=0,stage=0;
     uint8 stageIndex=0,kind=0;
+    uint8 mapType=0;
+    uint16 formation=0, formationLevel=0;
+    std::vector<Entry> party;
     Unit units[MAX_FIGHT_MAMBER+1];
     std::vector<Life> lives;
     std::vector<Line> lines;

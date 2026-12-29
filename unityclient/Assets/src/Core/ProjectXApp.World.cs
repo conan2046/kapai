@@ -107,9 +107,18 @@ namespace ProjectX.Core
                 checked((uint)currentStageId), pendingWorldChapters);
             if (snapshotOnly || !IsWorldOpen) return;
             EnsureWorldPresenter();
-            // Entry always follows authoritative progress, regardless of an older selected chapter.
-            uint preferredChapterId = checked((uint)currentChapterId);
+            // Only explicit loot navigation may override the normal current-chapter entry.
+            uint destination=guideChapter;
+            guideChapter=0;
+            bool targeted=destination!=0 && destination<=currentChapterId &&
+                services.World.Chapters.Any(c=>c.Id==destination && c.OpenLevel<=services.Player.Level);
+            uint preferredChapterId=targeted ? destination : checked((uint)currentChapterId);
             worldPresenter.ShowWorld(preferredChapterId);
+            if(targeted)
+            {
+                InvokeLuaOrFail(onWorldRequestChapter,"World.RequestChapter",(double)destination);
+                return;
+            }
             // 底栏「通关奖励」条（DadituuiLayer/bg/Panel_2/ListView_1）由
             // WorldPresenter.RenderBossRewardPreview() 汇总 store.Stages[].Rewards 绘制。
             // 而 SelectedChapterId / Stages 只在 ReplaceStages（/320 op=2 回包）里赋值，

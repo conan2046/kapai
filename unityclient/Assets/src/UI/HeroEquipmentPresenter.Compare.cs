@@ -11,6 +11,19 @@ namespace ProjectX.UI
     {
         private Transform ComparePanel => changeView.GameObject.transform.Find("GearCompare");
 
+        public void InspectCandidate(int position,uint uid)
+        {
+            if(!equipment.TryGet(uid,out var item)||item.FormationPosition!=0||item.PendingSlot!=0)return;
+            var current=equipment.Items.FirstOrDefault(x=>x.FormationPosition==position && x.Slot==item.Slot);
+            if(current.Uid==0)return;
+            formationPosition=position;
+            activeKind=HeroEquipmentKind.Equipment;
+            returnToListOnDetailClose=false;
+            detailFromHeroSlot=true;
+            ShowChange(new DisplayRecord(current));
+            ShowComparison(uid);
+        }
+
         private void SetCompareVisible(bool open)
         {
             ComparePanel.gameObject.SetActive(open);

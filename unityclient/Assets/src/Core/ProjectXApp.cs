@@ -2383,6 +2383,7 @@ namespace ProjectX.Core
                     store.Wanted[i] = unchecked((uint)Convert.ToInt64(data[2 + i]));
             }
             services.HeroEquipment.Replace(pendingHeroEquipment);
+            teamGuide?.ProtectionChanged();
         }
 
         public void UpsertHeroEquipmentRecord()
@@ -5201,7 +5202,7 @@ namespace ProjectX.Core
             formationPopupView.ShowPopup();
             // Activate the surface before loading/playing Imod. Otherwise the
             // subsequent OnEnable replaces Cocos PlayStand(1,true) with action 0.
-            formationPopupPresenter.Render();
+            formationPopupPresenter.FocusHero(0);
             formationPopupPresenter.RefreshCloseInteraction();
             StartCoroutine(RefreshFormationPopupInteractionAfterVisibilityChange());
         }

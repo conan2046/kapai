@@ -36,7 +36,11 @@ namespace ProjectX.Data
                 if (file.Length > 4 * 1024 * 1024) throw new InvalidDataException("战报文件过大");
                 var archive = JsonConvert.DeserializeObject<Archive>(File.ReadAllText(path, Encoding.UTF8));
                 if (archive?.Version != 1 || archive.Role != role || archive.Reports == null) return;
-                recent.AddRange(archive.Reports.Where(Valid).Take(Limit));
+                foreach (var report in archive.Reports.Where(Valid).Take(Limit))
+                {
+                    if (report.Party != null && !report.Party.Matches(report)) report.Party = null;
+                    recent.Add(report);
+                }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
             {

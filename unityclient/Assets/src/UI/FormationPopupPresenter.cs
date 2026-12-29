@@ -70,6 +70,26 @@ namespace ProjectX.UI
 
         public Button CloseInteractionButton => closeInteractionButton;
         public int SelectedFormationId => selectedFormationId;
+        private int focusHero;
+        internal static int SnapshotGrid(int formationId,int combatIndex)
+        {
+            var def=Array.Find(Definitions,x=>x.Id==formationId);
+            return def.Id>0 && combatIndex>=0 && combatIndex<def.GridPositions.Length ? def.GridPositions[combatIndex] : 0;
+        }
+
+        internal static string SnapshotName(int id, int level)
+        {
+            var definition=Array.Find(Definitions,d=>d.Id==id);
+            return definition.Id>0 ? $"{definition.Name}    {level} 级" : "阵法    未记录";
+        }
+
+        public void FocusHero(int hero)
+        {
+            focusHero=hero;
+            selectedCombatPosition=0;
+            if (hero>0) selectedFormationId=formation.ActiveFormationId;
+            Render();
+        }
         public Button GetFormationButton(int formationId)
             => formationButtons.TryGetValue(formationId, out Button button) ? button : null;
 
@@ -133,7 +153,13 @@ namespace ProjectX.UI
                 int combat = Array.IndexOf(definition.GridPositions, grid) + 1;
                 Transform position = Find($"Layer/FormationUI/Show/Formation/Position{grid}");
                 Text number = position?.Find("Num")?.GetComponent<Text>();
-                if (number != null) { number.gameObject.SetActive(combat > 0); number.text = combat > 0 ? combat.ToString() : ""; }
+                if (number != null)
+                {
+                    number.gameObject.SetActive(combat > 0);
+                    number.text = combat > 0 ? combat.ToString() : "";
+                    if (focusHero>0 && combat>0 && combat==formation.GetCombatPosition(focusHero))
+                        number.text="<color=#FFE459>"+combat+"</color>";
+                }
                 Transform lockNode = position?.Find("Lock");
                 if (lockNode != null) lockNode.gameObject.SetActive(false);
                 if (position != null)

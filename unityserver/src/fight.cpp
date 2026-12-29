@@ -906,13 +906,13 @@ uint8 CFight::AddPet(SharePetPtr pet,uint8 pos,uint32 userId,uint8 zhenfaPos)
 	ShareUserPtr owner = SingletonOnlineUser::instance().GetUserByRoleId(userId);
 	if (owner.get() != NULL && owner->GetPet(pet->id).get() == pet.get())
 	{
-		CombatSnapshotEquipment(pos,owner.get(),pet->id);
 		uint8 branch=0,strategy=0;
 		if (CUnityHeroBuildService::ReadBattleSelection(owner.get(),pet->id,branch,strategy))
 		{
 			m_members[pos-1].combatBranch = branch;
 			m_members[pos-1].combatStrategy = strategy;
 		}
+		CombatSnapshotEquipment(pos,owner.get(),pet->id);
 	}
 	return petPos;
 }
@@ -13748,6 +13748,11 @@ void CFight::AddSingleUserToFight(ShareUserPtr &user,uint8 group)
 	if(pZhenFaAttr == NULL)
 		return;
 	SetGroupZhenFaData(zhenFaId,zhenFaLv,group);
+	if(m_report.enabled && group==EGT_GROUP1)
+	{
+		m_report.formation=zhenFaId;
+		m_report.formationLevel=zhenFaLv;
+	}
 	AddUser(user, group);
 	pUser->SetFight(GetId());
 	for(uint8 i=0;i < zhenfaMem.size();i++)

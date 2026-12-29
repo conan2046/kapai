@@ -584,6 +584,7 @@ namespace ProjectX.Core
 
         private void CloseHeroHub()
         {
+            teamGuide?.Close();
             HideHeroCultivationForNavigation();
             heroHubOpen = false;
             heroFragmentBagActive = false;

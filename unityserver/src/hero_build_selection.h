@@ -8,6 +8,8 @@ class CUnityHeroBuildService {
 public:
     static constexpr uint8 QueryOperation=43;
     static constexpr uint8 SaveOperation=44;
+    static constexpr uint8 TeamOperation=45;
+    static void TeamPlan(CUser* user,CNetMessage& message);
     static void Handle(CUser* user,uint8 operation,CNetMessage& message);
     // Shared by protocol previews and the production AddPet snapshot.
     static bool ReadBattleSelection(CUser* user,uint16 hero,uint8& branch,uint8& strategy);

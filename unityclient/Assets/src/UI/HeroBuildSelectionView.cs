@@ -55,7 +55,7 @@ namespace ProjectX.UI
             Render();
         }
         private void OnEnable() { Close(); Render(); }
-        private void Open() { if (hero <= 0 || store == null) return; panel.SetActive(true); query?.Invoke(hero); Render(); }
+        public void Open() { if (hero <= 0 || store == null) return; panel.SetActive(true); query?.Invoke(hero); Render(); }
         public bool TryHandleBack()
         {
             if (!IsOpen) return false;
@@ -86,13 +86,11 @@ namespace ProjectX.UI
             { branchButtons[i].gameObject.SetActive(false); branchButtons[i].interactable = false; Mark(branchSelected, i, false); }
             for (int i = 0; i < strategyButtons.Length; i++)
             { strategyButtons[i].interactable = ready && !pending && state.CanSelect(0); Mark(strategySelected, i, ready && state.Strategy == i); }
-            selection.text = ready ? StrategyName(state.Strategy) : "请选择自动策略";
+            selection.text = ready ? HeroBuildSelection.StrategyName(state.Strategy) : "请选择自动策略";
             string error = store != null ? store.Error(hero) : string.Empty;
             status.text = pending ? (store.IsSaving(hero) ? "保存中…" : "读取中…") : !string.IsNullOrEmpty(error) ? error
                 : ready && !state.CanSelect(0) ? "当前英雄配置不可用" : "战斗中自动执行";
         }
-        private static string StrategyName(int value)
-        { string[] names = { "原有策略", "救场", "守护", "控制", "爆发", "持续" }; return value >= 0 && value < names.Length ? names[value] : names[0]; }
         private static bool Complete(Button[] values, int count)
         { if (values == null || values.Length != count) return false; foreach (Button value in values) if (value == null) return false; return true; }
         private static void Mark(GameObject[] values, int index, bool active)

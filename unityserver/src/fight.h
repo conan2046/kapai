@@ -527,9 +527,10 @@ public:
 	void SetZhuZhan(vector<SFightZhuZhanCfg> &zhuzhan){m_zhuzhan.assign(zhuzhan.begin(),zhuzhan.end());}
 	
 	void DelMember(uint8 pos);
-	void SetReportStage(uint32 chapter,uint32 stage,uint8 index,uint8 kind)
+	void SetReportStage(uint32 chapter,uint32 stage,uint8 index,uint8 kind,uint8 mapType=0)
 	{
 		m_report.chapter=chapter;m_report.stage=stage;m_report.stageIndex=index;m_report.kind=kind;
+		m_report.mapType=mapType;
 	}
 	void SetFightType(EFightType type)
 	{

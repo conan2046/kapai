@@ -17,7 +17,32 @@ function M.save(heroId, branch, strategy)
     Bridge:Send(message)
 end
 
+function M.takePlan()
+    local reply = M.planReply
+    M.planReply = nil
+    if reply then return (table.unpack or unpack)(reply) end
+end
+
+function M.team(action, slot, revision)
+    M.planReply = nil
+    local message = Protocol.newMessage(Protocol.PET_EQUIP_OPERATE)
+    message:WriteByte(45)
+    message:WriteByte(action)
+    message:WriteByte(slot)
+    message:WriteUInt(revision)
+    Bridge:Send(message)
+end
+
 function M.onOperation(op, message)
+    if op == 45 then
+        local ok, action, slot = message:ReadByte() == 1, message:ReadByte(), message:ReadByte()
+        local version, reason = message:ReadUInt(), message:ReadString()
+        local current, first, second = message:ReadString(), message:ReadString(), message:ReadString()
+        local a, b = message:ReadString(), message:ReadString()
+        if message.Remaining ~= 0 then Bridge:Fail("HeroBuild/319 incomplete plan reply"); return true end
+        M.planReply = {ok, action, slot, version, reason, current, first, second, a, b}
+        return true
+    end
     if op ~= 43 and op ~= 44 then return false end
     local success = message:ReadByte() == 1
     local heroId = message:ReadWord()
@@ -35,5 +60,5 @@ function M.onOperation(op, message)
     return true
 end
 
-function M.reset() Bridge:ClearHeroBuildSelections() end
+function M.reset() M.planReply = nil; Bridge:ClearHeroBuildSelections() end
 return M

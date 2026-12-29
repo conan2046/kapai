@@ -123,6 +123,7 @@ namespace ProjectX.Core
                 onHeroEquipmentAffixLock = services.Lua.GetFunction("OnHeroEquipmentAffixLock");
                 onHeroEquipmentAffixReroll = services.Lua.GetFunction("OnHeroEquipmentAffixReroll");
                 onHeroBuildQuery = services.Lua.GetFunction("OnHeroBuildQuery");
+                onTeamPlan = services.Lua.GetFunction("OnTeamPlan");
                 onHeroBuildSave = services.Lua.GetFunction("OnHeroBuildSave");
                 onHeroEquipmentStrength = services.Lua.GetFunction("OnHeroEquipmentStrength");
                 onHeroEquipmentStrengthAll = services.Lua.GetFunction("OnHeroEquipmentStrengthAll");
@@ -346,6 +347,7 @@ namespace ProjectX.Core
             onHeroEquipmentAffixLock?.Dispose();
             onHeroEquipmentAffixReroll?.Dispose();
             onHeroBuildQuery?.Dispose();
+            onTeamPlan?.Dispose();
             onHeroBuildSave?.Dispose();
             onHeroEquipmentStrength?.Dispose();
             onHeroEquipmentStrengthAll?.Dispose();

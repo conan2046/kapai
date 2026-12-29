@@ -975,7 +975,7 @@ void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint
 	m_curNodeId = curNodeId;
 	chainTotal = static_cast<uint8>(std::min<size_t>(255,sCGuanQiaCfgMgr.GetZhangJieCfg(mapId)->nodes.size()));
 	fight->SetFightType(CFight::EFT_GuanQia);
-	fight->SetReportStage(mapId,curNodeId,chainIndex,cfg->type);
+	fight->SetReportStage(mapId,curNodeId,chainIndex,cfg->type,type);
 	fight->SetFightChooseMode();
 	fight->AddUserGroupToFight(SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId()));
 	fight->AddMonsterWithFightId(cfg->fightId);

@@ -6,6 +6,7 @@ namespace ProjectX.Core
     {
         public bool HandleBack()
         {
+            if(teamGuide?.Back()==true) return true;
             if(IsStoryDialogueOpen){if(storyLines[storyLineIndex].Value<int>("showskip")==1)FinishStoryDialogue();else NextStoryLine();return true;}
             if (heroEquipmentPresenter?.CloseAffixDialog() == true) return true;
             if (worldOutcomePresenter?.BackFromStatistics() == true) return true;

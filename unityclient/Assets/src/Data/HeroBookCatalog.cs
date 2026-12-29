@@ -84,6 +84,7 @@ namespace ProjectX.Data
             public string name { get; set; }
             public string feature { get; set; }
             public int[] skills { get; set; }
+            public int[][][] breakattr { get; set; }
             public int pic { get; set; }
             public int quality { get; set; }
             public int attack_type { get; set; }

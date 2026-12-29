@@ -42,7 +42,24 @@ namespace ProjectX.UI
         private int renderedEnemyStatisticsCount;
         private bool returnBattleAfterStatistics;
         private readonly BattleReportPresenter reports;
-        public Action<int> ReportCommand { get; set; }
+        public Action<BattleAdjustment,int,int> ReportCommand { get; set; }
+        public Func<BattleFilter,IReadOnlyList<BattleReport>> RecentBattles { set => reports.Recent=value; }
+
+        public void SetAdjustingReport(bool adjusting)
+        {
+            if (adjusting)
+            {
+                HideStatistics();
+                HideBattle();
+            }
+            else if (returnBattleAfterStatistics)
+            {
+                battleView.GameObject.SetActive(true);
+                battleView.GameObject.transform.SetAsLastSibling();
+                RefreshBattleInteractionGraphic();
+                ShowReportLayer(true);
+            }
+        }
 
         public WorldOutcomePresenter(UnityUiView worldView, UnityUiView battleView,
             UnityUiView statisticsView, GameObject statisticsFrameTemplate,
@@ -73,7 +90,7 @@ namespace ProjectX.UI
             Reparent(battleView, overlayParent);
             Reparent(statisticsView, overlayParent);
             reports = new BattleReportPresenter(statisticsView.GameObject.transform, equipment, resources,
-                CloseStatistics, command => ReportCommand?.Invoke(command));
+                CloseStatistics, (action,hero,slot) => ReportCommand?.Invoke(action,hero,slot));
             continueInteractionButton = Bind(battleView, "Layer/Panel", () => { Continue(); Mark("WORLD-21-BATTLE-RESULT-CONTINUE"); });
             replayInteractionButton = Bind(battleView, "Layer/Panel/victorypanel/Button_Replay", () => { Replay(); Mark("WORLD-22-BATTLE-RESULT-REPLAY"); });
             statisticsInteractionButton = Bind(battleView, "Layer/Panel/victorypanel/Button_tongji", () => { ShowStatistics(); Mark("WORLD-23-BATTLE-STATISTICS"); });

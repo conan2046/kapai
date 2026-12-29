@@ -2315,7 +2315,7 @@ namespace ProjectX.UI
             return values.Any(pair => pair.Value != 0);
         }
 
-        private static string AttributeName(int type)
+        internal static string AttributeName(int type)
         {
             switch (type)
             {

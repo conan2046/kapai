@@ -28,14 +28,13 @@ namespace ProjectX.UI
             return false;
         }
 
-        private static bool HasLine(uint[] words, int id) =>
-            (words[(id-1)/32] & (1u << ((id-1)%32))) != 0;
+        private static bool HasLine(uint[] words, int id) => EquipmentWishes.Has(words,id);
 
-        private IEnumerable<int> Wishes(uint[] words) => catalog.SelectableAffixes(0).Where(id => HasLine(words, id));
+        private IEnumerable<int> Wishes(uint[] words) => EquipmentWishes.Selected(catalog,words);
 
         private void SaveProtection(int flags, uint[] words)
         {
-            rerollAffix(words[0], 64, words[1], (words[2] & 15u) | ((uint)flags << 8));
+            rerollAffix(words[0], 64, words[1], EquipmentWishes.Pack(flags,words));
         }
 
         private void BindProtection(Transform menu)

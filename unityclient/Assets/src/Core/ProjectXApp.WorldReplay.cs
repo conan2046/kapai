@@ -686,30 +686,44 @@ namespace ProjectX.Core
             }
         }
 
-        private void HandleReportCommand(int command)
+        private void HandleReportCommand(BattleAdjustment command, int hero, int slot)
         {
             bool story = battlePlaybackContext == BattlePlaybackContext.FengShenStory;
             var report = ActiveBattleReplayStore?.Report;
             if (report == null || report.Won || !worldOutcomePresenter.IsBattleVisible
                 || !worldOutcomePresenter.IsStatisticsVisible || report.Story != story) return;
-            if (command == 1 && services.Player.Level < FunctionUnlockCatalog.Resolve(1110).OpenLevel)
+            if (command == BattleAdjustment.Equipment && services.Player.Level < FunctionUnlockCatalog.Resolve(1110).OpenLevel)
             {
                 ShowToast("装备功能尚未解锁", 2f);
                 return;
             }
-            if (command == 2 && story && (services.FengShenStory.LevelId != report.Stage
+            if (command != BattleAdjustment.Retry)
+            {
+                int position = services.Formation.GetDisplayPosition(hero);
+                if (report.Party?.ForHero(hero)==null || position==0 || services.Formation.GetCombatPosition(hero)==0 ||
+                    !services.Heroes.TryGet(hero,out var unit))
+                {
+                    ShowToast("这位神将已不在当前阵容",2f);
+                    return;
+                }
+                StartCoroutine(ReviewAdjustment(report,command,unit,position,slot));
+                return;
+            }
+            if (story && (services.FengShenStory.LevelId != report.Stage
                 || !services.FengShenStory.CanChallenge(services.Player.Level)))
             {
                 ShowToast("请返回列传查看当前关卡和剩余次数", 2f);
                 return;
             }
-            if (command == 2 && !story && (WorldChainRunning || services.World.SelectedChapterId != report.Chapter))
+            if (!story && (WorldChainRunning || services.World.SelectedChapterId != report.Chapter ||
+                (report.Party!=null && report.Party.MapType!=services.World.MapType) ||
+                (services.World.SelectedStageId != 0 && services.World.SelectedStageId != report.Stage)))
             {
                 ShowToast("请返回副本选择当前章节", 2f);
                 return;
             }
 
-            if (story && command == 2)
+            if (story)
             {
                 worldOutcomePresenter.DismissDefeat();
                 fengShenBattleRuntime.PendingResult = false;
@@ -719,16 +733,62 @@ namespace ProjectX.Core
                 return;
             }
             worldOutcomePresenter.InvokeContinue();
-            if (command == 0)
+            worldPresenter.BeginChainStage();
+            HandleWorldChallengeRequest();
+        }
+
+        // Keep the settled encounter and the selected review tab intact.
+        // Only the explicit Retry action is allowed to start another fight.
+        private IEnumerator ReviewAdjustment(BattleReport source, BattleAdjustment action,
+            HeroRecord unit, int displayPosition, int preferredSlot)
+        {
+            var owner=worldOutcomePresenter;
+            var playback=GetBattlePlaybackPresenter(battlePlaybackContext);
+            bool wasVisible=playback?.IsVisible==true;
+            owner.SetAdjustingReport(true);
+            adjustingBattle=true;
+            if (wasVisible) playback.SetVisible(false);
+            try
             {
-                if (story) ShowFormationPopup();
-                else HandleWorldFormationPopupClick();
+                if (action==BattleAdjustment.Position)
+                {
+                    ShowFormationPopup();
+                    formationPopupPresenter.FocusHero(unit.Id);
+                    ShowToast($"{unit.Name}在当前布阵第 {services.Formation.GetCombatPosition(unit.Id)} 位，点选两名神将可换位",2f);
+                    while (formationPopupView?.GameObject.activeSelf==true && owner==worldOutcomePresenter)
+                        yield return null;
+                }
+                else
+                {
+                    pendingHeroEntry=HeroEntry.Formation;
+                    ShowHeroHubTab(HeroHubTab.Formation);
+                    oneLevelFrameView.GameObject.transform.SetAsLastSibling();
+                    InvokeLuaOrFail(onHeroSelected, "Hero.Select", unit.Id);
+                    heroPresenter.SelectFromAuthority(unit.Id);
+                    if (action==BattleAdjustment.Strategy) heroBuildSelectionView?.Open();
+                    else
+                    {
+                        var bag=services.HeroEquipment.Items;
+                        // Open a usable slot, never equip a candidate on entry.
+                        int slot=preferredSlot>0 && preferredSlot<=4 && bag.Any(x=>x.FormationPosition==displayPosition && x.Slot==preferredSlot)
+                            ? preferredSlot : new[]{2,3,4,1}.FirstOrDefault(i=>bag.Any(x=>x.FormationPosition==displayPosition && x.Slot==i)
+                                && bag.Any(x=>x.FormationPosition==0 && x.Slot==i));
+                        if (slot==0) slot=new[]{preferredSlot,2,3,4,1}.Where(i=>i>0 && i<=4)
+                            .FirstOrDefault(i=>bag.Any(x=>x.FormationPosition==displayPosition && x.Slot==i));
+                        if (slot!=0) ShowHeroEquipmentSlot(displayPosition,slot);
+                        else ShowToast($"{unit.Name}暂无已穿戴装备，点选部位可查看可用装备",2f);
+                    }
+                    while (heroHubOpen && owner==worldOutcomePresenter) yield return null;
+                }
             }
-            else if (command == 1) OpenHeroEquipmentFromWearEntry();
-            else
+            finally
             {
-                worldPresenter.BeginChainStage();
-                HandleWorldChallengeRequest();
+                adjustingBattle=false;
+                if (worldOutcomePresenter==owner && ActiveBattleReplayStore?.Report==source)
+                {
+                    if (wasVisible) playback.SetVisible(true);
+                    owner.SetAdjustingReport(false);
+                }
             }
         }
 

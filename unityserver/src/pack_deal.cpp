@@ -26219,6 +26219,10 @@ void CPackageDeal::DealPetEquipOperate(CNetMessage *pMsg, int sock)
         if (changed && op != 62 && op != 64) equipMgr.SendPetEquipAffixList(pUser);
         return;
     }
+	case CUnityHeroBuildService::TeamOperation:
+		CUnityHeroBuildService::TeamPlan(pUser,msg);
+		m_socketServer.SendMsg(sock,msg);
+		return;
 	case CUnityHeroBuildService::QueryOperation:
 	case CUnityHeroBuildService::SaveOperation:
 		CUnityHeroBuildService::Handle(pUser,op,msg);
