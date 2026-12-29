@@ -2,9 +2,7 @@
 // resolution, event dispatch, HP/buff/cooldown paths; no player save or database.
 {
     auto attachNew=[&](int id,int tier,uint8 pos=1) {
-        const auto* cfg=sCItemCfgManager.GetEquipAffixCfg(id);
-        if(!cfg)throw std::runtime_error("missing new equipment affix");
-        fight.m_members[pos-1].passive_skill.push_back(SSkillData(cfg->passiveSkillId,tier));
+        fight.Attach(pos,id,tier);
     };
     auto setupNew=[&](int id,int tier) {
         fight.Clear();fight.m_combatObserver={};fight.m_fightTurn=1;

@@ -185,6 +185,7 @@ namespace ProjectX.Core
                 singlePlayerSaves.UpdatePlayer(activeSaveSlotId, roleId, name, model, services.Player.Level, services.Player.Power);
                 if (singlePlayerSaves.ActiveSlotId != activeSaveSlotId)
                     singlePlayerSaves.BeginSession(activeSaveSlotId);
+                singlePlayerSaves.BindBattleHistory(activeSaveSlotId, roleId);
             }
             services.Mails.ConfigureAccount(roleId, activeSaveSlotId > 0 ? singlePlayerSaves : null);
         }

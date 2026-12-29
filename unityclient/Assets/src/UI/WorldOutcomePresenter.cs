@@ -41,6 +41,8 @@ namespace ProjectX.UI
         private int renderedFriendlyStatisticsCount;
         private int renderedEnemyStatisticsCount;
         private bool returnBattleAfterStatistics;
+        private readonly BattleReportPresenter reports;
+        public Action<int> ReportCommand { get; set; }
 
         public WorldOutcomePresenter(UnityUiView worldView, UnityUiView battleView,
             UnityUiView statisticsView, GameObject statisticsFrameTemplate,
@@ -70,6 +72,8 @@ namespace ProjectX.UI
             Transform overlayParent = worldView.GameObject.transform.parent ?? worldView.GameObject.transform;
             Reparent(battleView, overlayParent);
             Reparent(statisticsView, overlayParent);
+            reports = new BattleReportPresenter(statisticsView.GameObject.transform, equipment, resources,
+                CloseStatistics, command => ReportCommand?.Invoke(command));
             continueInteractionButton = Bind(battleView, "Layer/Panel", () => { Continue(); Mark("WORLD-21-BATTLE-RESULT-CONTINUE"); });
             replayInteractionButton = Bind(battleView, "Layer/Panel/victorypanel/Button_Replay", () => { Replay(); Mark("WORLD-22-BATTLE-RESULT-REPLAY"); });
             statisticsInteractionButton = Bind(battleView, "Layer/Panel/victorypanel/Button_tongji", () => { ShowStatistics(); Mark("WORLD-23-BATTLE-STATISTICS"); });
@@ -149,6 +153,8 @@ namespace ProjectX.UI
 
         private void Continue()
         {
+            returnBattleAfterStatistics = false;
+            HideStatistics();
             HideBattle();
             requestContinue();
         }
@@ -162,11 +168,45 @@ namespace ProjectX.UI
         private void ShowStatistics()
         {
             returnBattleAfterStatistics = IsBattleVisible;
+            bool detailed = replay.Report != null;
+            ShowReportLayer(detailed);
+            if (detailed)
+            {
+                renderedFriendlyStatisticsCount = replay.Report.Units.Count(u => !u.Enemy);
+                renderedEnemyStatisticsCount = replay.Report.Units.Count(u => u.Enemy);
+                reports.Show(replay.Report);
+                Canvas.ForceUpdateCanvases();
+                return;
+            }
+            RenderStatistics();
+            Canvas.ForceUpdateCanvases();
+        }
+
+        public void OpenHistory(Func<BattleFilter, IReadOnlyList<BattleReport>> query)
+        {
+            if (IsBattleVisible || IsStatisticsVisible) return;
+            returnBattleAfterStatistics = false;
+            ShowReportLayer(true);
+            reports.ShowHistory(query);
+        }
+
+        private void ShowReportLayer(bool useReport)
+        {
+            Transform root = statisticsView.GameObject.transform;
+            root.Find("Panel").gameObject.SetActive(!useReport);
+            root.Find("Report").gameObject.SetActive(useReport);
+            if (useReport) statisticsCloseInteractionButton = reports.CloseButton;
             statisticsView.GameObject.SetActive(true);
             statisticsView.GameObject.transform.SetAsLastSibling();
             Canvas.ForceUpdateCanvases();
-            RenderStatistics();
-            Canvas.ForceUpdateCanvases();
+        }
+
+        public bool BackFromStatistics()
+        {
+            if (!IsStatisticsVisible) return false;
+            if (reports.Visible) reports.Back();
+            else CloseStatistics();
+            return true;
         }
 
         private void RenderStatistics()
@@ -368,6 +408,8 @@ namespace ProjectX.UI
         {
             showReviveUnavailable();
         }
+
+        public void DismissDefeat() => HideAll();
 
         private void HideAll()
         {

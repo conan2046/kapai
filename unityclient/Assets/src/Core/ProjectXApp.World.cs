@@ -571,7 +571,14 @@ namespace ProjectX.Core
 
         private IEnumerator AutoContinueWorldChainSettlement(BattlePlaybackContext context, int token)
         {
-            yield return new WaitForSecondsRealtime(WorldChainAutoSettlementSeconds);
+            float remaining = WorldChainAutoSettlementSeconds;
+            while (remaining > 0f && token == worldChainAutoSettlementToken && battlePlaybackContext == context)
+            {
+                bool looking = worldOutcomePresenter?.IsStatisticsVisible == true;
+                yield return null;
+                if (!looking && worldOutcomePresenter?.IsStatisticsVisible != true)
+                    remaining -= Time.unscaledDeltaTime;
+            }
             if (token != worldChainAutoSettlementToken || battlePlaybackContext != context)
             {
                 // A page transition or another battle owner may invalidate

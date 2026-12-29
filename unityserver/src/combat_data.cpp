@@ -737,7 +737,8 @@ void Catalog::Execute(const Event& event, State& state, const std::function<int(
                       const std::function<std::vector<Values>(const std::string&,int)>& targets,
                       const std::function<void(const Values&, const Command&)>& apply,
                       const std::function<bool(const std::string&)>& admit,
-                      const std::function<int64_t()>& actualHpLoss) const {
+                      const std::function<int64_t()>& actualHpLoss,
+                      const std::function<void(const Effect&,int64_t)>& committedState) const {
     std::set<int> groups;
     for (const auto& b : bindings_) if (b.hero == event.hero && b.branch == event.branch) groups.insert(b.groups.begin(),b.groups.end());
     for(const auto& g:event.equipmentGroups) groups.insert(g.first);
@@ -900,20 +901,24 @@ void Catalog::Execute(const Event& event, State& state, const std::function<int(
             if(In(e.op,"gate|chance_gate")) {
                 gateFacts["gate_"+std::to_string(e.id)]=1;
                 gateFacts["gate_count_"+std::to_string(e.id)]=gateCount;
+                if(e.affix && committedState)committedState(e,gateCount);
             } else if(e.op=="add_event_bonus") {
                 gateFacts["event_bonus"]+=command.second.value;
             } else if(e.op=="reset_counter") {
                 const auto* record=EffectById(command.second.argument);
                 state.counts[{event.actor,record->counterKey?record->counterKey:record->id,0}]=Counter();
+                if(e.affix && committedState)committedState(e,0);
             } else if(e.op=="mark") {
                 TimedMark mark;mark.source=event.actor;mark.group=e.group;mark.value=command.second.value;mark.expires=command.second.duration?event.turn+command.second.duration:std::numeric_limits<int>::max();
                 state.marks[{static_cast<int>(Get(command.first,"position")),counterKey}]=mark;
+                if(e.affix && committedState)committedState(e,mark.value);
             } else if(In(e.op,"state_set|state_add")) {
                 const int recipient=e.counterScope=="target"?static_cast<int>(Get(command.first,"position")):0;
                 auto& value=state.counts[{event.actor,counterKey,recipient}].value;
                 int64_t updated=e.op=="state_set"?command.second.value:value+command.second.value;
                 if(e.argument)updated=std::min<int64_t>(e.argument,updated);
                 value=std::max<int64_t>(std::numeric_limits<int>::min(),std::min<int64_t>(std::numeric_limits<int>::max(),updated));
+                if(e.affix && committedState)committedState(e,value);
             } else apply(command.first, command.second);
         }
     }

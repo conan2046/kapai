@@ -131,7 +131,8 @@ public:
                  const std::function<std::vector<Values>(const std::string&,int)>& targets,
                  const std::function<void(const Values&, const Command&)>& apply,
                  const std::function<bool(const std::string&)>& admit,
-                 const std::function<int64_t()>& actualHpLoss = {}) const;
+                 const std::function<int64_t()>& actualHpLoss = {},
+                 const std::function<void(const Effect&,int64_t)>& committedState = {}) const;
     std::set<int> BoundGroups(int hero,int branch) const;
     const Strategy* ChooseStrategy(int strategy, int rage, int tacticCost, const Values& facts,
                                   const std::function<bool(const std::string&)>& usable) const;

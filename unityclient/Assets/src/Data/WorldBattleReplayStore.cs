@@ -32,6 +32,7 @@ namespace ProjectX.Data
         private readonly List<WorldBattleUnitRecord> summonedUnits = new List<WorldBattleUnitRecord>();
         public int Sequence { get; set; }
         public int Round { get; set; }
+        public byte RoundAction { get; internal set; }
         public byte ActionCount { get; set; }
         public byte FirstActionType { get; set; }
         public byte FirstSourcePosition { get; set; }
@@ -103,6 +104,7 @@ namespace ProjectX.Data
         public IReadOnlyList<WorldBattleActionRecord> Actions => actions;
         public int StatisticsCount => units.Count(value => value.HasStatistics);
         public bool HasAuthoritativeReplay { get; private set; }
+        public BattleReport Report { get; private set; }
 
         public void Load(IProtocolMessageReader message, byte expectedOperation = 5)
         {
@@ -112,18 +114,30 @@ namespace ProjectX.Data
             if (operation != expectedOperation)
                 throw new InvalidDataException($"Battle replay expected /38 op={expectedOperation}, got op={operation}.");
             ushort packetCount = message.ReadUShort();
+            IProtocolNestedPacket detail = null;
             for (int index = 0; index < packetCount; index++)
             {
                 IProtocolNestedPacket packet = message.ReadNestedPacket();
                 if (packet.Command == 21) ReadEnter(packet.OpenBody());
                 else if (packet.Command == 22) ReadAction(packet.OpenBody());
                 else if (packet.Command == 23) ReadResult(packet.OpenBody());
+                else if (packet.Command == 0x7e01) detail = packet;
             }
             if (message.Remaining != 0)
                 throw new InvalidDataException($"Battle /38 op={expectedOperation} replay has {message.Remaining} unread bytes.");
             HasAuthoritativeReplay = FightId != 0 && units.Count > 0 && actions.Count > 0;
             if (!HasAuthoritativeReplay)
                 throw new InvalidDataException($"Battle /38 op={expectedOperation} replay is incomplete: fight={FightId}, units={units.Count}, actions={actions.Count}.");
+            if (expectedOperation == 5 && (FightType == 16 || FightType == 19) && StatisticsCount > 0)
+            {
+                try { Report = BattleReport.Snapshot(this, parsedRound, detail?.OpenBody()); }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException)
+                {
+                    // An optional extension must never interrupt combat or rewards.
+                    UnityEngine.Debug.LogWarning("战报扩展数据无效，仅保留基础统计。" + ex.Message);
+                    Report = BattleReport.Snapshot(this, parsedRound, null);
+                }
+            }
             Changed?.Invoke();
         }
 
@@ -141,6 +155,7 @@ namespace ProjectX.Data
             FriendlyName = EnemyName = string.Empty;
             Won = false;
             HasAuthoritativeReplay = false;
+            Report = null;
             units.Clear();
             actions.Clear();
             parsedRound = 0;
@@ -228,6 +243,7 @@ namespace ProjectX.Data
                 {
                     action.Sequence = actions.Count + 1;
                     action.Round = parsedRound;
+                    action.RoundAction = (byte)(index + 1);
                     actions.Add(action);
                 }
             }

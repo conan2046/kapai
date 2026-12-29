@@ -7,6 +7,7 @@
 #include <boost/thread.hpp>
 #include <boost/any.hpp>
 #include "combat_data.h"
+#include "fight_report.h"
 
 class COnlineUser;
 class CFight;
@@ -22,7 +23,6 @@ const int MATCH_TIME_OUT = 60*10;
 const int KUA_FU_1V1_TIME_OUT = 60*4;
 
 const uint8 CartonType_ShuiGhui = 1;
-const uint8 MAX_FIGHT_MAMBER = 18;
 const int TASK_NUM_LIMIT = 10;
 const int TASK_MAX_LIMIT = 50;
 
@@ -527,9 +527,14 @@ public:
 	void SetZhuZhan(vector<SFightZhuZhanCfg> &zhuzhan){m_zhuzhan.assign(zhuzhan.begin(),zhuzhan.end());}
 	
 	void DelMember(uint8 pos);
+	void SetReportStage(uint32 chapter,uint32 stage,uint8 index,uint8 kind)
+	{
+		m_report.chapter=chapter;m_report.stage=stage;m_report.stageIndex=index;m_report.kind=kind;
+	}
 	void SetFightType(EFightType type)
 	{
 		m_type = type;
+		m_report.enabled = type == EFT_GuanQia || type == EFTLieZhuanFight;
 //		if(type == EFTPlayerPk || type == EFTPlayerQieCuo || type == EFTBangPaiPK || type == EFTBangZhan || type == EFXtmasTree	
 //			|| type == EFXtmasBox || type == EFKuaFuXueLian || type == EFTGrabFish || type == EFTHuSong)
 //		{
@@ -608,6 +613,10 @@ private:
 		int appliedDuringRound;
 		bool periodicTicked;
 		int combatStackKey;
+		int reportLine = -1;
+		int reportShield = 0;
+		int reportCapacity = 0;
+		int reportCredited = 0;
 		vector<int> paraList;	// 参数
 	};
 	
@@ -805,7 +814,7 @@ private:
 	int GetPower(uint8 pos);
 	void ClearChaoFeng(uint8 diePos);
 	int GetChaoFengTarget(uint8 pos);
-	void DecreaseHp(uint8 pos, uint8 srcPos, int &hp, int &absorpionHp, bool ignoreDun=false, int *fuhuoHp=NULL, bool activeTongShengGongSi=true);
+	void DecreaseHp(uint8 pos, uint8 srcPos, int &hp, int &absorpionHp, bool ignoreDun=false, int *fuhuoHp=NULL, bool activeTongShengGongSi=true, FightReport::HpChange* change=nullptr);
 	void ImproveRevovery(uint8 pos,int revovery);
 
 	int GetSkillAddHpValue(uint8 src,uint8 target,int skillId,int skillLevel);
@@ -839,9 +848,11 @@ private:
 	bool CombatTryExtraAttack(uint8 source);
 	void CombatShieldLost(uint8 target,uint8 attacker,const SFightBuffData& shield,const char* reason);
 	uint8 CombatPeriodicActions(uint8 target,EFightStep step,CNetMessage& msg,int input);
-	void AddBuff(uint8 pos, uint8 src, uint16 buffId, uint8 effectTurn=0, vector<int> *para=NULL, uint16 originSkill=0, int skillLevel=1, int combatEffect=0);
+	void AddBuff(uint8 pos, uint8 src, uint16 buffId, uint8 effectTurn=0, vector<int> *para=NULL, uint16 originSkill=0, int skillLevel=1, int combatEffect=0,
+		const FightReport::Grant* grant=nullptr, bool* applied=nullptr);
 	void CombatEvent(const char* event, uint8 src, uint8 target, uint16 skill, uint16 buff,
-		int level, CombatData::Values values, CombatData::Modifiers* modifiers=NULL,const vector<int>* parameters=NULL);
+		int level, CombatData::Values values, CombatData::Modifiers* modifiers=NULL,const vector<int>* parameters=NULL,
+		FightReport::Discount* discount=nullptr);
 	void CombatAfterHeal(uint8 src, uint8 target, uint16 skill, int level, int beforeHp, int overheal, bool wasAlive);
 	CombatData::Values CombatTargetFacts(uint8 target,uint8 owner=0);
 	void CombatPassiveList(uint8 src,uint8 target,uint16 skill,int level,int trigger,vector<int>& effects);
@@ -882,7 +893,8 @@ private:
 	bool IsRoleSkillUseful(uint8 pos,uint16 skillId);
 	int GetTeamRage(uint8 pos) const;
 	void AddTeamRage(uint8 pos,int value,bool extra=true);
-	int GetTacticCost(uint8 pos,const HeroSkillRoleCfg &roleCfg);
+	int GetTacticCost(uint8 pos,const HeroSkillRoleCfg &roleCfg,FightReport::Discount* discount=nullptr);
+	void AppendFightReport(CNetMessage& msg,uint16& count);
 	int GetAffixTier(uint8 pos,uint16 affixId) const;
 	int GetAffixValue(uint8 pos,uint16 affixId,uint8 valueIndex) const;
 	int GetTeamBestAffixValue(uint8 pos,uint16 affixId,uint8 valueIndex);
@@ -1489,6 +1501,7 @@ private:
 	int m_fightTurn;	//战斗轮次
 	int m_teamRage[2];	// 神将战意，按双方独立结算，范围0~100
 	CombatData::State m_combatState;
+	FightReport m_report;
 	int m_combatDepth;
 	int m_combatDamageScale;
 	bool m_combatStatQuery=false;

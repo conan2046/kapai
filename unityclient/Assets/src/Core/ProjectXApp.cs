@@ -4318,6 +4318,10 @@ namespace ProjectX.Core
                         battlePlaybackContext = replayContext;
                         WorldBattleReplayStore replay = GetBattleReplayStore(replayContext);
                         replay.Load(new LegacyTcpMessage(payload), 5);
+                        // Receive once, before any skip/background/desktop decisions.
+                        // Reopening the stored replay never traverses this network path.
+                        if (replay.Report != null && activeSaveSlotId > 0 && services.Player.IsLoaded)
+                            singlePlayerSaves?.RecordBattle(activeSaveSlotId, services.Player.RoleId, replay.Report);
                         if (replayContext == BattlePlaybackContext.Monopoly) PrepareMonopolyBattlePlayback();
                         BeginWorldBattlePlayback();
                     }

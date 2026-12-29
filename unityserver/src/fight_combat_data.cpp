@@ -78,6 +78,51 @@ void CFight::CombatWriteEntryEvidence()
     }
 }
 
+// Optional nested /38 detail. Never extend /23: old readers demand an exact body.
+// The summary has priority over visual hints when a long fight approaches 64 KiB.
+void CFight::AppendFightReport(CNetMessage& msg,uint16& count)
+{
+    CNetMessage detail;
+    detail.SetType(0x7e01);
+    detail<<uint8(2)<<m_id<<uint16(m_fightTurn)<<uint8(m_fightTurn>=GetTurnLimit());
+    detail<<m_report.chapter<<m_report.stage<<m_report.stageIndex<<m_report.kind;
+    uint8 size=0;
+    for(uint8 pos=1;pos<=MAX_MEMBER;++pos)if(GetFightMember(pos))++size;
+    detail<<size;
+    for(uint8 pos=1;pos<=MAX_MEMBER;++pos) {
+        auto* unit=GetFightMember(pos);
+        if(!unit)continue;
+        const auto& row=m_report.units[pos];
+        detail<<pos<<uint64(std::max<int64>(0,unit->hp))<<uint64(std::max<int64>(0,unit->unitAttr.maxHp))
+              <<row.absorbed<<row.healed<<row.kills<<row.tactics<<row.firstDown<<row.revivals<<row.firstTactic;
+    }
+    detail<<uint8(m_report.lines.size());
+    for(const auto& line:m_report.lines) {
+        detail<<line.owner<<line.slot<<line.equipment<<line.affix<<line.tier<<uint8(line.active)
+              <<line.count<<line.amount<<line.secondary<<line.peak<<line.last;
+    }
+    const unsigned limit=65535;
+    unsigned used=msg.GetDataLen()+detail.GetDataLen()+4;
+    if(used>limit)return;
+    const auto lifeCount=std::min<size_t>(m_report.lives.size(),(limit-used)/5);
+    detail<<uint16(lifeCount);
+    for(size_t i=0;i<lifeCount;++i) {
+        const auto& life=m_report.lives[i];
+        detail<<life.round<<life.kind<<life.subject<<life.source;
+    }
+    used+=static_cast<unsigned>(lifeCount*5);
+    const auto cueCount=std::min<size_t>(m_report.cues.size(),(limit-used)/10);
+    detail<<uint16(cueCount);
+    for(size_t i=0;i<cueCount;++i) {
+        const auto& cue=m_report.cues[i];
+        detail<<cue.round<<cue.line<<cue.actor<<cue.target<<cue.amount<<cue.roundAction;
+    }
+    if(msg.GetDataLen()+detail.GetDataLen()<=limit) {
+        msg<<detail;
+        ++count;
+    }
+}
+
 void CFight::CombatSnapshotEquipment(uint8 pos,CUser* owner,uint16 heroId)
 {
     if(!owner || !GetFightMember(pos))return;
@@ -91,7 +136,9 @@ void CFight::CombatSnapshotEquipment(uint8 pos,CUser* owner,uint16 heroId)
         item.artifact=entry.first>4;
         if(item.artifact){auto* artifact=equipment.GetFaBao(entry.second);if(!artifact)continue;item.id=artifact->id;}
         else{auto* value=equipment.GetEqiup(entry.second);auto* cfg=value?sCItemCfgManager.GetEquipCfg(value->id):NULL;
-            if(!cfg)continue;item.id=value->id;item.suit=cfg->suit;item.part=cfg->part;}
+            if(!cfg)continue;item.id=value->id;item.suit=cfg->suit;item.part=cfg->part;
+            for(int i=0;i<3;++i)m_report.Equip(pos,item.slot,value->id,value->affixIds[i],value->tiers[i]);
+        }
         items.push_back(item);
     }
     m_members[pos-1].combatLoadout=CombatData::Current().Snapshot(items);
@@ -334,7 +381,8 @@ bool CFight::CombatPassiveParameters(uint8 src,uint8 target,uint16 skill,SSkillA
 }
 
 void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,uint16 buff,
-                        int level,CombatData::Values values,CombatData::Modifiers* modifiers,const std::vector<int>* parameters)
+                        int level,CombatData::Values values,CombatData::Modifiers* modifiers,const std::vector<int>* parameters,
+                        FightReport::Discount* discount)
 {
     SFightMember* member = GetFightMember(src);
     const auto& catalog=CombatData::Current();
@@ -380,7 +428,7 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
     if(!relevant)return;
     // One healing operation combines its affix and branch conversion before
     // same-source shield refresh, so one contribution cannot erase the other.
-    struct ShieldGrant {int64 amount=0;int duration=0,originSkill=0,originLevel=1,presentation=0;bool emitAction=true;};
+    struct ShieldGrant {int64 amount=0;int duration=0,originSkill=0,originLevel=1,presentation=0;bool emitAction=true;FightReport::Grant report;};
     std::map<uint8,ShieldGrant> shields;
     std::map<uint8,int64> overhealShields;
     const int64 overhealLimit=values["overheal"]*CombatData::Current().Rule("overheal_shield_conversion_cap_bp");
@@ -424,6 +472,8 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
         }
         event.contentValues[group.first]["source_is_group_hp_leader"]=leader==src?1:0;
     }
+    std::map<int,int> sourceLines;
+    std::set<int> reported;
     for(size_t index:eventEffects) {
         const auto& effect=catalog.Effects()[index];
         if(!effect.affix || event.contentValues.count(effect.group))continue;
@@ -436,6 +486,10 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
             if(value>best){best=value;owner=static_cast<uint8>(pos);}
         }
         if(!owner)continue;
+        if(m_report.enabled) {
+            const int line=m_report.Find(owner,effect.affix);
+            if(line>=0)sourceLines.emplace(effect.group,line);
+        }
         const auto* config=sCItemCfgManager.GetEquipAffixCfg(effect.affix);
         if(!config)throw std::runtime_error("missing loaded affix configuration");
         event.contentValues[effect.group]={{"affix_value1",GetAffixValue(owner,effect.affix,1)},{"affix_value2",GetAffixValue(owner,effect.affix,2)},
@@ -540,6 +594,11 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
     // These selectors represent one chosen recipient for the complete event,
     // so a cleanse followed by healing retains the original selected unit.
     std::map<std::string,uint8> selectedRecipients;
+    auto sourceLine=[&](const CombatData::Effect* def) {
+        if(!def || !def->affix)return -1;
+        const auto found=sourceLines.find(def->group);
+        return found==sourceLines.end()?-1:found->second;
+    };
     CombatData::Current().Execute(event,m_combatState,[](int maximum) { return Random(1,maximum); },
         [&](const std::string& selector,int group) {
             std::vector<CombatData::Values> targets;
@@ -638,21 +697,36 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
         [&](const CombatData::Values& facts,const CombatData::Command& command) {
             const uint8 recipient=static_cast<uint8>(facts.at("position"));
             int amount=static_cast<int>(command.value);
+            const auto* definition=catalog.EffectById(command.effect);
+            const int line=sourceLine(definition);
+            // One combat event may issue several commands/targets for the same
+            // line. Sum the actual deltas, but only count the activation once.
+            auto credit=[&](int64 value,int64 extra) {
+                if(line>=0)m_report.Credit(line,m_fightTurn,src,recipient,value,extra,reported.insert(line).second);
+            };
             if(command.op=="reserve_overheal"){reservedOverheal+=static_cast<int64>(amount)*10000;return;}
             if(command.op=="multiply_amount") {
                 if(!modifiers)throw std::runtime_error("sequential multiplier has no owning operation");
                 const int64 scaled=static_cast<int64>(modifiers->amount)*(10000+static_cast<int64>(amount))/10000;
                 const int64 minimum=event.name=="before_stat" || event.name=="before_speed"?std::numeric_limits<int>::min():0;
                 modifiers->amount=static_cast<int>(std::max<int64>(minimum,std::min<int64>(std::numeric_limits<int>::max(),scaled)));
+                if(line>=0 && amount && m_report.ordering && event.name=="before_speed" && m_report.lines[line].lastRound!=m_fightTurn+1)
+                    credit(0,0);
                 return;
             }
             if(command.op=="combine_remaining") {
                 if(!modifiers)throw std::runtime_error("defense modifier has no owning operation");
-                modifiers->amount=static_cast<int>(10000-(10000-static_cast<int64>(modifiers->amount))*(10000-amount)/10000);return;
+                const int prior=modifiers->amount;
+                modifiers->amount=static_cast<int>(10000-(10000-static_cast<int64>(modifiers->amount))*(10000-amount)/10000);
+                if(modifiers->amount!=prior)credit(0,0);
+                return;
             }
             if(command.op=="add_duration") {
                 if(!modifiers)throw std::runtime_error("duration addition has no owning operation");
-                modifiers->duration=static_cast<int>(std::min<int64>(std::numeric_limits<int>::max(),static_cast<int64>(modifiers->duration)+amount));return;
+                const int prior=modifiers->duration;
+                modifiers->duration=static_cast<int>(std::min<int64>(std::numeric_limits<int>::max(),static_cast<int64>(modifiers->duration)+amount));
+                if(modifiers->duration>prior)credit(modifiers->duration-prior,0);
+                return;
             }
             if(command.op=="add_parameter_flat") {
                 if(!modifiers)throw std::runtime_error("parameter addition has no owning operation");
@@ -675,10 +749,25 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
             }
             if(command.op=="add_amount_bonus" || command.op=="add_parameter_bonus") {
                 if(!modifiers) throw std::runtime_error("combat bonus has no owning operation");
+                if(line>=0 && amount) {
+                    const int id=definition->affix;
+                    if(event.name=="before_tactic_cost") {
+                        // AI affordability queries have no receipt. Commit only after SkillButtle succeeds.
+                        if(discount){discount->line=line;discount->bonus+=amount;}
+                    } else if(id==43) {
+                        auto& row=m_report.lines[line];
+                        if(event.name=="before_summon_attack")credit(1,0);
+                        else {
+                            if(row.secondary>=row.amount)credit(0,1);
+                            else ++row.secondary;
+                        }
+                    } else if(id==68 || id==18) {
+                        ++m_report.lines[line].secondary;
+                    } else if(event.name!="before_action_order")credit(0,0);
+                }
                 if(command.op=="add_amount_bonus") {
                     modifiers->amountBonus+=amount;
                     if(event.name=="before_direct_damage") {
-                        const auto* definition=CombatData::Current().EffectById(command.effect);
                         const bool equipment=definition && (definition->affix || event.equipmentGroups.count(definition->group));
                         modifiers->parameterBonuses[equipment?1:0]+=amount;
                     }
@@ -688,11 +777,11 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
             }
             if(command.op=="shield") {
                 const int64 raw=static_cast<int64>(amount)*10000+command.fraction;
-                const auto* definition=CombatData::Current().EffectById(command.effect);
                 const int presentation=definition && definition->presentationSkill>=0?definition->presentationSkill:skill;
                 const int origin=definition && definition->originSkill>=0?definition->originSkill:presentation;
                 const int originLevel=definition && definition->originLevel?definition->originLevel:level;
                 auto& grant=shields[recipient];
+                if(line>=0){grant.report.line=line;grant.report.raw+=raw;}
                 if(grant.amount && (grant.originSkill!=origin || grant.originLevel!=originLevel || grant.presentation!=presentation))
                     throw std::runtime_error("incompatible merged shield origin");
                 if(grant.amount && grant.emitAction!=(definition?definition->emitAction:true))throw std::runtime_error("incompatible merged shield presentation");
@@ -710,7 +799,6 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
                 return;
             }
             if(command.op=="promote_buff") {
-                const auto* definition=CombatData::Current().EffectById(command.effect);
                 if(IsAlive(recipient))for(auto& active:GetFightMember(recipient)->buff_list)
                     if(active.id==command.argument && active.originSkill==definition->originSkill && !active.paraList.empty()) {
                         active.paraList[0]=static_cast<int>(std::min<int64>(std::numeric_limits<int>::max(),static_cast<int64>(active.paraList[0])+amount));
@@ -770,7 +858,6 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
             }
             // A scope guard prevents secondary damage/healing from recursively
             // dispatching content events, including on exceptional exits.
-            const auto* definition=CombatData::Current().EffectById(command.effect);
             std::vector<int> effectParameters=command.parameters;
             if(definition && definition->queryEffect) {
                 if(definition->checkSkillImmunity && GetFightMember(recipient)->InNotEffectBuff(command.argument)) {
@@ -785,9 +872,22 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
                 effectParameters[definition->queryParameter]=GetAttrValue(attributes,definition->queryAttribute);
             }
             CombatData::ScopedDepth secondary(m_combatDepth);
-            if (command.op == "rage") { AddTeamRage(recipient,amount); return; }
+            if (command.op == "rage") {
+                const int prior=GetTeamRage(recipient);
+                AddTeamRage(recipient,amount);
+                const int gained=GetTeamRage(recipient)-prior;
+                if(gained>0)credit(gained,0);
+                return;
+            }
             if (command.op == "cooldown") {
-                if(definition && definition->argumentRole=="all"){member->DecAllSkillCD(amount);return;}
+                auto cooldown=[&]() {
+                    int64 sum=0;
+                    if(line>=0)for(const auto& owned:member->skill_list)sum+=std::max<int>(0,owned.leftCD);
+                    return sum;
+                };
+                const auto prior=cooldown();
+                auto applied=[&](){const int64 reduced=prior-cooldown();if(reduced>0)credit(reduced,0);};
+                if(definition && definition->argumentRole=="all"){member->DecAllSkillCD(amount);applied();return;}
                 if(definition && definition->argumentRole=="revive") {
                     auto& skills=SingletonCSkillMgr::instance();
                     for(const auto& entry:member->skill_list) {
@@ -795,6 +895,7 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
                         const auto* active=cfg?skills.GetActiveEffectCfg(cfg->activeEffect.GetEffectId()):nullptr;
                         if(active && active->effect_type==ESkill_Active_FuHuo)member->DecSkillCD(entry.id,amount);
                     }
+                    applied();
                     return;
                 }
                 int skill=command.argument;
@@ -802,11 +903,15 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
                     const auto* role=SingletonCSkillMgr::instance().GetHeroSkillRoleCfg(GetHeroId(src));
                     skill=role?(definition->argumentRole=="regular"?role->regularSkillId:role->tacticSkillId):0;
                 }
-                if(skill)member->DecSkillCD(skill,amount);return;
+                if(skill)member->DecSkillCD(skill,amount);
+                applied();return;
             }
             if(command.op=="extend_buff") {
-                for(auto& buff:GetFightMember(recipient)->buff_list)if(buff.id==command.argument)
+                for(auto& buff:GetFightMember(recipient)->buff_list)if(buff.id==command.argument) {
+                    const int prior=buff.leftTurn;
                     buff.leftTurn=static_cast<int>(std::min<int64>(std::numeric_limits<int>::max(),static_cast<int64>(buff.leftTurn)+amount));
+                    if(buff.leftTurn>prior)credit(buff.leftTurn-prior,0);
+                }
                 return;
             }
             const bool allowsDead=definition && (command.op=="buff" || command.op=="copy_buff" || command.op=="heal" || command.op=="restore_hp" || command.op=="damage") && (definition->target=="self_any" || definition->target=="target_any");
@@ -820,7 +925,10 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
                 if (command.op == "heal" || command.op=="split_heal") value=-static_cast<int>(static_cast<int64>(amount)*std::max(0,10000-GetStatePara1(recipient,ESBUFF_JinLiaoShu))/10000);
                 if(command.op=="restore_hp")value=-amount;
                 const bool damage=command.op=="damage" || passiveDamage;
-                DecreaseHp(recipient,src,value,absorption,!damage,&revived,!passiveDamage);
+                FightReport::HpChange change;
+                DecreaseHp(recipient,src,value,absorption,!damage,&revived,!passiveDamage,line>=0?&change:nullptr);
+                if(damage && (change.damage || change.absorbed))credit(change.damage,change.absorbed);
+                if(!damage && value<0)credit(change.healing,change.healing?0:1);
                 delta=static_cast<int>(GetHp(recipient)-before);
                 if(m_combatObserver && definition && presentation && (delta || absorption || revived))
                     m_combatObserver(src,damage?"data_damage_applied":"data_heal_applied",presentation,command.effect);
@@ -833,7 +941,13 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
                 }
                 std::vector<int> parameters=effectParameters;
                 const uint16 origin=definition && definition->originSkill>=0?static_cast<uint16>(definition->originSkill):presentation;
-                AddBuff(recipient,src,command.argument,command.duration,&parameters,origin,definition && definition->originLevel?definition->originLevel:level,command.effect);
+                bool applied=false;
+                AddBuff(recipient,src,command.argument,command.duration,&parameters,origin,definition && definition->originLevel?definition->originLevel:level,command.effect,nullptr,&applied);
+                if(applied && line>=0) {
+                    if(definition->affix==42)m_report.Stack(line,m_fightTurn,src,recipient,m_report.lines[line].last+1,true);
+                    else if(definition->affix==66)++m_report.lines[line].secondary;
+                    else credit(1,0);
+                }
             }
             if(definition && !definition->emitAction)return;
             m_extActionMsg.SetType(m_extActionMsg.GetType()+1);
@@ -846,7 +960,17 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
                 // callbacks, whose nested recovery may offset this target's loss.
                 actualHpLoss+=std::max<int64>(0,before-GetHp(recipient));
             }
-        },[&](const std::string& budget) { return budget=="none" || CombatTryExtraAttack(src); },[&]() {return actualHpLoss;});
+        },[&](const std::string& budget) { return budget=="none" || CombatTryExtraAttack(src); },[&]() {return actualHpLoss;},
+        [&](const CombatData::Effect& def,int64_t current) {
+            const int line=sourceLine(&def);
+            if(line<0)return;
+            if(def.affix==18 || def.affix==67 || def.affix==68 || (def.affix==66 && def.op=="mark"))
+                m_report.Stack(line,m_fightTurn,src,target,static_cast<int>(current),current>0);
+            else if(def.affix==60 && def.op=="mark")
+                m_report.Credit(line,m_fightTurn,src,target,1);
+            else if(def.affix==23 && def.event=="after_direct_kill" && def.op=="gate" && reported.insert(line).second)
+                ++m_report.lines[line].secondary;
+        });
     if(modifiers) {
         auto scale=[](int value,int64 bonus) { return static_cast<int>(std::max<int64>(std::numeric_limits<int>::min(),std::min<int64>(std::numeric_limits<int>::max(),static_cast<int64>(value)*(10000+bonus)/10000))); };
         for(const auto& bonus:modifiers->parameterBonuses) if(bonus.first>=0 && static_cast<size_t>(bonus.first)<modifiers->parameters.size())
@@ -859,7 +983,10 @@ void CFight::CombatEvent(const char* name,uint8 src,uint8 target,uint16 skill,ui
         if(whole<=0)continue;
         CombatData::ScopedDepth secondary(m_combatDepth);
         std::vector<int> parameters(2,static_cast<int>(std::min<int64>(whole,std::numeric_limits<int>::max())));
-        AddBuff(grant.first,src,ESBUFF_Shield,grant.second.duration,&parameters,static_cast<uint16>(grant.second.originSkill),grant.second.originLevel);
+        auto share=grant.second.report;
+        share.total=grant.second.amount-excess;
+        share.raw=std::min(share.raw,share.total);
+        AddBuff(grant.first,src,ESBUFF_Shield,grant.second.duration,&parameters,static_cast<uint16>(grant.second.originSkill),grant.second.originLevel,0,&share);
         if(!grant.second.emitAction)continue;
         m_extActionMsg.SetType(m_extActionMsg.GetType()+1);
         m_extActionMsg << (uint8)EFOT_Passive << src << static_cast<uint16>(grant.second.presentation) << string("") << (uint8)1;
@@ -990,7 +1117,30 @@ bool CFight::RunCombatDataRegression(bool probeOnly)
     const auto* suitBase=sCItemCfgManager.GetSuitAttr(1);
     const int baseSuitCounter=suitBase && suitBase->cntAttrs.count(2) ? suitBase->cntAttrs.at(2).front().attrValue : 0;
     const int staleSuitTiers=suitBase?static_cast<int>(suitBase->cntAttrs.count(3)+suitBase->cntAttrs.count(4)):0;
-    CFight fight;
+    // Accumulate observations from the same isolated encounters used to assert the
+    // underlying mechanics. Fixtures attach passive skills directly, without a DB.
+    struct ReportSpecimen : CFight {
+        std::map<int,FightReport::Line> totals;
+        void Attach(uint8 pos,int id,int tier) {
+            const auto* cfg=sCItemCfgManager.GetEquipAffixCfg(id);
+            if(!cfg)throw std::runtime_error("unknown regression affix");
+            m_members[pos-1].passive_skill.push_back(SSkillData(cfg->passiveSkillId,tier));
+            m_report.enabled=true;
+            m_report.Equip(pos,0,0,static_cast<uint16>(id),static_cast<uint8>(tier));
+            m_report.Select(static_cast<int>(m_report.lines.size()-1),GetAffixTier(pos,id));
+        }
+        void Collect() {
+            for(const auto& line:m_report.lines) {
+                auto& total=totals[line.affix];
+                total.count+=line.count;total.amount+=line.amount;total.secondary+=line.secondary;
+                total.peak=std::max(total.peak,line.peak);
+            }
+        }
+        void Clear() {
+            Collect();
+            CFight::Clear();
+        }
+    } fight;
     auto unit=[&](uint8 pos,int hero,int branch,int hp) {
         SharePetPtr pet(new SPet); pet->ClearSkill();pet->id=hero;
         SFightMember& m=fight.m_members[pos-1]; m.memPtr=pet; m.type=EFMT_PET;
@@ -1410,7 +1560,7 @@ bool CFight::RunCombatDataRegression(bool probeOnly)
     const int unshieldedLife=10000-static_cast<int>(fight.GetHp(enemy));
     fight.Clear();unit(1,23,0,3000);unit(2,23,0,10000);unit(enemy,23,0,10000);
     auto fullSet=[&](int suit){return catalog.Snapshot({equip(1,suit,1,1),equip(2,suit,2,2),equip(3,suit,3,3),equip(4,suit,4,4)});};
-    auto affix=[&](uint8 pos,int id,int tier){fight.m_members[pos-1].passive_skill.push_back(SSkillData(sCItemCfgManager.GetEquipAffixCfg(id)->passiveSkillId,tier));};
+    auto affix=[&](uint8 pos,int id,int tier){fight.Attach(pos,id,tier);};
     // The base engine floors defense at 1; use 1001 attack for 1000 pre-guard damage.
     fight.m_members[0].combatLoadout=fullSet(2);fight.m_members[enemy-1].unitAttr.attack=1001;
     const int setGuardDamage=fight.CalculateDamage(enemy,1,emptyAttrs,emptyAttrs);
@@ -3810,6 +3960,12 @@ bool CFight::RunCombatDataRegression(bool probeOnly)
         // Run after the frozen scenarios so the new chance gates cannot alter
         // their RNG sequence or captured battle-state measurements.
         #include "../tests/NewEquipmentAffixRegression.inc"
+        #include "../tests/BattleReportRegression.inc"
+        fight.Collect();
+        for(const auto& item:fight.totals) {
+            const auto& row=item.second;
+            std::cout<<"BATTLE_REPORT "<<item.first<<" "<<row.count<<" "<<row.amount<<" "<<row.secondary<<" "<<row.peak<<std::endl;
+        }
     }
     return probeOnly || (shield==200 && rage==9 && cooldown==5 && nextRage==12 && guard==2000 && baseSuitCounter==1200 && staleSuitTiers==0
         && pursuit==600 && repeated==600 && control==2 && poison==1200 && explosion==552 && strategySkill==tacticSkill

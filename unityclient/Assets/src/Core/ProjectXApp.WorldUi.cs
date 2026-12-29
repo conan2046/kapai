@@ -54,7 +54,15 @@ namespace ProjectX.Core
                 showRewardDetail: ShowWorldRewardDetail,
                 feedback: message => ShowToast(message, 2f),
                 goldAdd: HandleShopClick, staminaAdd: OpenWorldStaminaItem, redDotTemplate: RedDotTemplate);
+            worldPresenter.OpenReports = OpenRecentBattles;
             RenderHeroRedDots();
+        }
+
+        private void OpenRecentBattles()
+        {
+            if (singlePlayerSaves == null || activeSaveSlotId <= 0 || WorldChainRunning) return;
+            EnsureWorldOutcomePresenter();
+            worldOutcomePresenter.OpenHistory(singlePlayerSaves.RecentBattles);
         }
 
         private void RestoreWorldAfterHeroFormation()
@@ -758,6 +766,7 @@ namespace ProjectX.Core
                 });
             // 同步模式（结算层 C5/C12 依赖）
             worldOutcomePresenter.SetReplayStore(ActiveBattleReplayStore);
+            worldOutcomePresenter.ReportCommand = HandleReportCommand;
         }
 
         private void EnsureWorldBattlePlaybackPresenter()
@@ -779,7 +788,8 @@ namespace ProjectX.Core
                     fengShenBattlePlaybackView,
                     message => ShowToast(message, 2f),
                     automatedBattleValidation ? null : (Func<int>)LoadWorldBattleSpeedStep,
-                    automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep);
+                    automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep,
+                    automatedBattleValidation: automatedBattleValidation);
                 worldBattlePlaybackPresenter = fengShenBattlePlaybackPresenter;
                 return;
             }
@@ -792,7 +802,8 @@ namespace ProjectX.Core
                     monopolyBattlePlaybackView,
                     message => ShowToast(message, 2f),
                     automatedBattleValidation ? null : (Func<int>)LoadWorldBattleSpeedStep,
-                    automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep);
+                    automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep,
+                    automatedBattleValidation: automatedBattleValidation);
                 worldBattlePlaybackPresenter = monopolyBattlePlaybackPresenter;
                 return;
             }
@@ -804,7 +815,8 @@ namespace ProjectX.Core
                 message => ShowToast(message, 2f),
                 automatedBattleValidation ? null : (Func<int>)LoadWorldBattleSpeedStep,
                 automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep,
-                returnToCity: ReturnFromWorldBattleToCity);
+                returnToCity: ReturnFromWorldBattleToCity,
+                automatedBattleValidation: automatedBattleValidation);
             worldBattlePlaybackPresenter = worldBattleWorldPresenter;
         }
 
@@ -812,11 +824,16 @@ namespace ProjectX.Core
             => $"ProjectX.WorldBattle.SpeedStep.{services.Player.RoleId}";
 
         private int LoadWorldBattleSpeedStep()
-            => Mathf.Clamp(PlayerPrefs.GetInt(WorldBattleSpeedPreferenceKey(), 0), 0, 5);
+        {
+            int stored = PlayerPrefs.GetInt(WorldBattleSpeedPreferenceKey(), 0);
+            int step = WorldBattlePlaybackPresenter.ClampPlayerSpeedStep(stored);
+            if (stored != step) SaveWorldBattleSpeedStep(step);
+            return step;
+        }
 
         private void SaveWorldBattleSpeedStep(int value)
         {
-            PlayerPrefs.SetInt(WorldBattleSpeedPreferenceKey(), Mathf.Clamp(value, 0, 5));
+            PlayerPrefs.SetInt(WorldBattleSpeedPreferenceKey(), WorldBattlePlaybackPresenter.ClampPlayerSpeedStep(value));
             PlayerPrefs.Save();
         }
 

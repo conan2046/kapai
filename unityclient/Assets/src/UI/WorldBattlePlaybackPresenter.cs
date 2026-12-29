@@ -95,6 +95,7 @@ namespace ProjectX.UI
         private readonly BattlePresentationCatalog presentationCatalog;
         private readonly GameObject root;
         private readonly Transform battleLayer;
+        private BattleAffixCuePlayer affixCues;
         private readonly Transform unitLayer;
         private readonly UnityUiView importedView;
         private readonly IUiAssetProvider uiAssets;
@@ -204,11 +205,18 @@ namespace ProjectX.UI
             new Vector2(1076f / 1334f, 174f / 750f), new Vector2(942f / 1334f, 105.975f / 750f)
         };
 
-        private static readonly int[] CocosSpeedLabels = { 1, 2, 3, 5, 10, 15 };
-        private static readonly float[] CocosPlaybackFactors = { 1f, 2f, 3f, 3.5f, 4f, 4.5f };
+        private static readonly (int Label, float Factor)[] PlayerSpeeds = { (1, 1f), (2, 2f), (3, 3f) };
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Keep the old accelerated steps exclusive to explicit automated validation.
+        private static readonly (int Label, float Factor)[] ValidationSpeeds = PlayerSpeeds
+            .Concat(new (int Label, float Factor)[] { (5, 3.5f), (10, 4f), (15, 4.5f) }).ToArray();
+#endif
+        internal static int MaxPlayerSpeed => PlayerSpeeds[PlayerSpeeds.Length - 1].Label;
+        public static int ClampPlayerSpeedStep(int step) => Mathf.Clamp(step, 0, PlayerSpeeds.Length - 1);
+        private readonly (int Label, float Factor)[] speeds = PlayerSpeeds;
         private int speedStep;
-        public float PlaybackSpeed { get; private set; } = 1f;
-        public int SpeedDisplayMultiplier => CocosSpeedLabels[Mathf.Clamp(speedStep, 0, CocosSpeedLabels.Length - 1)];
+        public float PlaybackSpeed => speeds[speedStep].Factor;
+        public int SpeedDisplayMultiplier => speeds[speedStep].Label;
         public bool SkipRequested { get; private set; }
         public int DirectionalModelCount => units.Values.Count(value => value?.Model != null);
         public bool UnitDirectionalActionsCorrect => units.Values
@@ -226,7 +234,8 @@ namespace ProjectX.UI
 
         public WorldBattlePlaybackPresenter(Transform parent, WorldBattleReplayStore store, IUiResourceProvider resources,
             IUiAssetProvider uiAssets, UnityUiView importedView = null, Action<string> showControlMessage = null,
-            Func<int> loadSpeedStep = null, Action<int> saveSpeedStep = null, Action returnToCity = null)
+            Func<int> loadSpeedStep = null, Action<int> saveSpeedStep = null, Action returnToCity = null,
+            bool automatedBattleValidation = false)
         {
             this.store = store ?? throw new ArgumentNullException(nameof(store));
             this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
@@ -235,8 +244,10 @@ namespace ProjectX.UI
             this.showControlMessage = showControlMessage;
             this.loadSpeedStep = loadSpeedStep;
             this.saveSpeedStep = saveSpeedStep;
-            speedStep = Mathf.Clamp(loadSpeedStep?.Invoke() ?? 0, 0, CocosSpeedLabels.Length - 1);
-            PlaybackSpeed = CocosPlaybackFactors[speedStep];
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (automatedBattleValidation) speeds = ValidationSpeeds;
+#endif
+            speedStep = ClampPlayerSpeedStep(loadSpeedStep?.Invoke() ?? 0);
             presentationCatalog = BattlePresentationCatalog.LoadFromResources();
             RectTransform rect;
             if (importedView?.GameObject != null)
@@ -322,7 +333,7 @@ namespace ProjectX.UI
                 roundLabel.fontStyle = FontStyle.Bold;
                 friendlyLabel = null;
                 enemyLabel = null;
-                speedButton = CreateControlButton(rect, "Speed", new Vector2(.875f, .075f), "×5\n加速", out speedLabel);
+                speedButton = CreateControlButton(rect, "Speed", new Vector2(.875f, .075f), $"×{SpeedDisplayMultiplier}\n加速", out speedLabel);
                 speedButton.onClick.AddListener(ToggleSpeed);
                 skipButton = CreateControlButton(rect, "Skip", new Vector2(.955f, .075f), "跳过", out _);
                 skipButton.onClick.AddListener(RequestSkip);
@@ -540,7 +551,7 @@ namespace ProjectX.UI
             ClearUnits();
             battleRootHome = root.transform.localPosition;
             if (loadSpeedStep != null)
-                speedStep = Mathf.Clamp(loadSpeedStep(), 0, CocosSpeedLabels.Length - 1);
+                speedStep = ClampPlayerSpeedStep(loadSpeedStep());
             ApplySpeedStep(false);
             SkipRequested = false;
             ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] Show reset skip context={store.FightType} canSkip={store.CanSkip} visible={visible}");
@@ -595,6 +606,17 @@ namespace ProjectX.UI
             showControlMessage?.Invoke("精英、BOSS关无法跳过！");
         }
 
+        public void PrepareAffixCues(EquipmentCatalog equipment)
+        {
+            if (store.Report == null || importedView == null) return;
+            var layer = battleLayer.Find("AffixCues");
+            if (!layer) return;
+            if (!affixCues) affixCues = layer.GetComponent<BattleAffixCuePlayer>();
+            if (!affixCues) return;
+            affixCues.Prepare(store.Report, equipment, resources,
+                pos => units.TryGetValue(pos, out var unit) ? unit.HealthRoot : null);
+        }
+
         public void BeginAction(WorldBattleActionRecord action, bool preserveExistingDamage = false)
         {
             // Cocos removes zhandoukaishi before the first action begins.  The
@@ -604,6 +626,7 @@ namespace ProjectX.UI
             startEffect.gameObject.SetActive(false);
             ClearActionEffects();
             EnsureSummonedUnits(action);
+            affixCues?.ActionStarted(action, SpeedDisplayMultiplier);
             activeSource = ResolveSource(action);
             activeTarget = ResolveTarget(action, activeSource);
             activeTargets.Clear();
@@ -764,6 +787,7 @@ namespace ProjectX.UI
 
         public void ShowOutcome()
         {
+            affixCues?.ResetPlayback();
             foreach (UnitView unit in units.Values)
             {
                 HideDamage(unit);
@@ -777,6 +801,7 @@ namespace ProjectX.UI
 
         public void Hide()
         {
+            affixCues?.ResetPlayback();
             startShade.gameObject.SetActive(false);
             startEffect.gameObject.SetActive(false);
             battleAudio.Stop();
@@ -1842,14 +1867,12 @@ namespace ProjectX.UI
 
         private void ToggleSpeed()
         {
-            speedStep = (speedStep + 1) % CocosSpeedLabels.Length;
+            speedStep = (speedStep + 1) % speeds.Length;
             ApplySpeedStep(true);
         }
 
         private void ApplySpeedStep(bool persist)
         {
-            speedStep = Mathf.Clamp(speedStep, 0, CocosSpeedLabels.Length - 1);
-            PlaybackSpeed = CocosPlaybackFactors[speedStep];
             if (speedLabel != null) speedLabel.text = $"×{SpeedDisplayMultiplier}\n加速";
             RefreshImportedSpeedVisual();
             float animationScale = 1f / Mathf.Max(1f, PlaybackSpeed);

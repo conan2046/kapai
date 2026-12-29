@@ -975,6 +975,7 @@ void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint
 	m_curNodeId = curNodeId;
 	chainTotal = static_cast<uint8>(std::min<size_t>(255,sCGuanQiaCfgMgr.GetZhangJieCfg(mapId)->nodes.size()));
 	fight->SetFightType(CFight::EFT_GuanQia);
+	fight->SetReportStage(mapId,curNodeId,chainIndex,cfg->type);
 	fight->SetFightChooseMode();
 	fight->AddUserGroupToFight(SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId()));
 	fight->AddMonsterWithFightId(cfg->fightId);
@@ -1493,6 +1494,8 @@ void CUserGuanQia::TiaoZhanLieZhuan(CUser* pUser, CNetMessage &msg)
 		return;
 
 	pFight->SetFightType(CFight::EFTLieZhuanFight);
+	// Story nodes encode (4000 + chapter) * 10 + level, matching FengShenStoryStore.
+	pFight->SetReportStage(m_lzGuanQia.curMapIdx+1, completedNode, static_cast<uint8>(completedNode % 10), cfg->type);
 	pFight->SetFightChooseMode();
 	ShareUserPtr ptrUser = SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId());
 	pFight->AddUserGroupToFight(ptrUser);

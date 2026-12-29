@@ -70,6 +70,9 @@ namespace ProjectX.UI
             musicSlider = Require<Slider>(view, "Layer/Panel/SystemBg/CheckBox_1/Slider");
             effectsMuted = Require<Toggle>(view, "Layer/Panel/SystemBg/CheckBox_2");
             effectsSlider = Require<Slider>(view, "Layer/Panel/SystemBg/CheckBox_2/Slider");
+            var hideCues = view.GameObject.transform.Find("Panel/SystemBg/HideAffixCues").GetComponent<Toggle>();
+            hideCues.SetIsOnWithoutNotify(BattleAffixCuePlayer.Hidden);
+            hideCues.onValueChanged.AddListener(value => BattleAffixCuePlayer.Hidden = value);
             ConfigureSlider(musicSlider);
             ConfigureSlider(effectsSlider);
             BindAudioControls();

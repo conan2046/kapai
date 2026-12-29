@@ -792,6 +792,7 @@ void CFight::Clear()
 	m_teamRage[0] = 0;
 	m_teamRage[1] = 0;
 	m_combatState = CombatData::State();
+	m_report = FightReport();
 	m_combatObserver={};
 	m_combatDepth = 0;
 	m_combatDamageScale = 10000;
@@ -1530,6 +1531,10 @@ void CFight::BeginFastFight(SFastFightResult &result, bool isShowFight, int sock
 {
 	result.Clear();
 
+	for(size_t i=0;i<m_report.lines.size();++i) {
+		const auto& line=m_report.lines[i];
+		m_report.Select(static_cast<int>(i),GetAffixTier(line.owner,line.affix));
+	}
 	InitActionFirstGroup();
 	InitTeamBuff();
 	RecoverAllUserHp(true);
@@ -2427,7 +2432,8 @@ bool CFight::HaveState(uint8 pos, int state)
 	return false;
 }
 
-void CFight::AddBuff(uint8 pos, uint8 src, uint16 buffId, uint8 effectTurn, vector<int> *para, uint16 originSkill, int skillLevel, int combatEffect)
+void CFight::AddBuff(uint8 pos, uint8 src, uint16 buffId, uint8 effectTurn, vector<int> *para, uint16 originSkill, int skillLevel, int combatEffect,
+	const FightReport::Grant* grant,bool* applied)
 {
 	if(buffId == 0 || buffId >= ESBUFF_MAX || effectTurn == 0)
 		return;
@@ -2471,6 +2477,16 @@ void CFight::AddBuff(uint8 pos, uint8 src, uint16 buffId, uint8 effectTurn, vect
 			if(it->combatStackKey==data.combatStackKey && (effect->stackPolicy=="highest" || it->srcPos==src))it=buffs.erase(it);else ++it;
 	}
 	if (!ApplyCombatBuffRules(pos,data)) return;
+	if(applied)*applied=true;
+	if(grant && grant->line>=0 && grant->total>0 && grant->raw>0 && !data.paraList.empty() && data.paraList[0]>0) {
+		// Credit the affix's share of the final, capped shield. The rest belongs
+		// to the originating skill/branch. Replacement never counts as absorption.
+		data.reportCapacity=data.paraList[0];
+		data.reportShield=static_cast<int>(data.reportCapacity*
+			(static_cast<long double>(std::min(grant->raw,grant->total))/grant->total));
+		data.reportLine=grant->line;
+		if(data.reportShield>0)m_report.Credit(grant->line,m_fightTurn,src,pos,data.reportShield);
+	}
 	if (!hadBuff) SpecialBuffPassAttr(pos,buffId,true);
 	m_members[pos-1].buff_list.push_back(data);
 	if(m_combatObserver && originSkill)m_combatObserver(src,"buff_applied",originSkill,buffId);
@@ -2528,6 +2544,15 @@ void CFight::ShieldAbsorptionDamage(uint8 pos, int &hp, int &absorptionHp)
 					absorptionHp += val;
 					hp -= val;
 					val = 0;
+				}
+				if(m_report.enabled)m_report.units[pos].absorbed+=it->paraList[0]-val;
+				if(it->reportLine>=0 && it->reportCapacity>0) {
+					const int absorbed=it->reportCapacity-val;
+					const int credit=static_cast<int>(static_cast<int64>(it->reportShield)*absorbed/it->reportCapacity);
+					if(credit>it->reportCredited) {
+						m_report.lines[it->reportLine].secondary+=credit-it->reportCredited;
+						it->reportCredited=credit;
+					}
 				}
 				it->paraList[0] = val;
 			}
@@ -7732,7 +7757,7 @@ int CFight::GetChaoFengTarget(uint8 pos)
 	return -1;
 }
 
-void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool ignoreDun,int *fuhuoHp,bool activeTongShengGongSi)
+void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool ignoreDun,int *fuhuoHp,bool activeTongShengGongSi,FightReport::HpChange* change)
 {
 	absorpionHp = 0;
 	int addFuHuoHp = 0;
@@ -7758,6 +7783,7 @@ void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool i
 		if(!ignoreDun)	// 护盾生效
 		{
 			ShieldAbsorptionDamage(pos, hp, absorpionHp);
+			if(change)change->absorbed+=absorpionHp;
 			p->sum_beDamage += absorpionHp;
 			if(pSrc != NULL)
 				pSrc->sum_damage += absorpionHp;
@@ -7794,7 +7820,7 @@ void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool i
 					{
 						int tarAbsorpionHp = 0;
 						int tarFuhuoHp = 0;
-						DecreaseHp(tarMem[i], srcPos, dam, tarAbsorpionHp, ignoreDun, &tarFuhuoHp, false);
+						DecreaseHp(tarMem[i], srcPos, dam, tarAbsorpionHp, ignoreDun, &tarFuhuoHp, false,change);
 						m_shareDamageMsg<<tarMem[i]<<-dam<<tarAbsorpionHp<<tarFuhuoHp;
 						MakeBuffList(tarMem[i],m_shareDamageMsg);
 					}
@@ -7806,6 +7832,11 @@ void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool i
 	int maxHp = GetMaxHp(pos);
 	CombatEvent("after_hp_observed",pos,pos,0,0,1,{});
 	int val = p->AddHp(-hp,maxHp);
+	if(change && val<0)change->damage-=static_cast<int64>(val);
+	if(previouslyAlive && val>0 && pSrc) {
+		if(m_report.enabled)m_report.units[srcPos].healed+=val;
+		if(change)change->healing+=val;
+	}
 	CombatEvent("after_hp_observed",pos,pos,0,0,1,{});
 	if(val < 0)
 	{
@@ -7840,6 +7871,7 @@ void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool i
 			if(m_forceEnd || fuhuoHp == NULL || !CalculateIsFuHuo(pos,addFuHuoHp))
 			{
 				SetState(pos, EFST_STATE_Die);
+				if(previouslyAlive)m_report.RecordLife(m_fightTurn,FightReport::Down,pos,srcPos,pSrc && !IsSameGroup(pos,srcPos));
 				AddDieUnit(pos);
 				ClearChaoFeng(pos);
 			}
@@ -7847,6 +7879,7 @@ void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool i
 			{
 				p->AddHp(addFuHuoHp,maxHp);
 				CombatRecordRevive(pos,pos);
+				if(p->hp>0)m_report.RecordLife(m_fightTurn,FightReport::SelfRevived,pos,pos);
 				// Attribute only a committed HP restoration, never the eligibility query.
 				// Inspect fixed effect IDs without GetEffectId(), which may consume RNG.
 				if(m_combatObserver && addFuHuoHp>0 && p->hp>0) {
@@ -7872,7 +7905,10 @@ void CFight::DecreaseHp(uint8 pos, uint8 srcPos, int &hp,int &absorpionHp,bool i
 		{
 			ClearState(pos, EFST_STATE_Die);
 			DelDieUnit(pos);
-			if(revival) CombatRecordRevive(pos,srcPos);
+			if(revival) {
+				CombatRecordRevive(pos,srcPos);
+				m_report.RecordLife(m_fightTurn,FightReport::Revived,pos,srcPos);
+			}
 		}
 	}
 
@@ -11347,6 +11383,14 @@ uint8 CFight::SkillButtle(uint8 src,uint16 skillId)
 	auto finish=[&](uint8 success)->uint8 {
 		if(!success && m_combatDepth==0)for(auto& skill:pSrc->skill_list)if(skill.id==skillId)skill.leftCD=previousCd;
 		if(success && m_combatObserver)m_combatObserver(src,"skill_cast",skillId,0);
+		if(success && m_report.enabled) {
+			const auto* role=mgr.GetHeroSkillRoleCfg(GetHeroId(src));
+			if(role && role->tacticSkillId==skillId) {
+				auto& row=m_report.units[src];
+				if(row.tactics==0)row.firstTactic=static_cast<uint16>(m_fightTurn+1);
+				++row.tactics;
+			}
+		}
 		return success;
 	};
 	int skillType = pActive->effect_type;
@@ -12543,11 +12587,15 @@ void CFight::ApplyAffixSummonBonus(uint8 pos)
 	}
 }
 
-int CFight::GetTacticCost(uint8 pos,const HeroSkillRoleCfg &roleCfg)
+int CFight::GetTacticCost(uint8 pos,const HeroSkillRoleCfg &roleCfg,FightReport::Discount* discount)
 {
 	CombatData::Modifiers modifiers;
-	CombatEvent("before_tactic_cost",pos,pos,0,0,1,{},&modifiers);
+	CombatEvent("before_tactic_cost",pos,pos,0,0,1,{},&modifiers,nullptr,discount);
 	const int64 cost=static_cast<int64>(roleCfg.tacticCost)+modifiers.amountBonus;
+	if(discount && discount->line>=0) {
+		const auto floor=CombatData::Current().Rule("rage_tactic_min_cost");
+		discount->saved=std::max<int64>(floor,cost-discount->bonus)-std::max<int64>(floor,cost);
+	}
 	return static_cast<int>(std::max<int64>(CombatData::Current().Rule("rage_tactic_min_cost"),std::min<int64>(std::numeric_limits<int>::max(),cost)));
 }
 
@@ -13058,6 +13106,7 @@ void CFight::CalculateFight(CNetMessage &msg)
 		m_members[src-1].combatHitIndex=0;
 		m_members[src-1].combatNormalHit=false;
 		++m_members[src-1].combatActionIndex;
+		size_t firstCue = m_report.cues.size();
 		CombatEvent("action_start",src,src,0,0,1,{});
 		CalculatePassiveSkill_ExtAttrEffect(src,0,trigger,passList);
 
@@ -13106,12 +13155,15 @@ void CFight::CalculateFight(CNetMessage &msg)
 			bool isRegular = pRoleCfg != NULL && para == pRoleCfg->regularSkillId;
 			const int group=src<=GROUP2_BEGIN?EGT_GROUP1:EGT_GROUP2;
 			const int rageBefore=GetTeamRage(src);const bool usedBefore=m_tacticUsedThisTurn[group];
+			FightReport::Discount discount;
 			if(isTactic)
 			{
-				AddTeamRage(src,-GetTacticCost(src,*pRoleCfg));
+				AddTeamRage(src,-GetTacticCost(src,*pRoleCfg,&discount));
 				m_tacticUsedThisTurn[src <= GROUP2_BEGIN ? EGT_GROUP1 : EGT_GROUP2] = true;
 			}
 			const uint8 success=SkillButtle(src,para);
+			if(success && isTactic && discount.saved>0)
+				m_report.Credit(discount.line,m_fightTurn,src,src,discount.saved);
 			if(!success && isTactic){m_teamRage[group]=rageBefore;m_tacticUsedThisTurn[group]=usedBefore;}
 			if(success && isRegular) {
 				AddTeamRage(src,static_cast<int>(CombatData::Current().Rule("rage_regular_success")),false);
@@ -13156,18 +13208,28 @@ void CFight::CalculateFight(CNetMessage &msg)
 			auto& member=m_members[fallen-1];
 			if(!member.affixSummoned && !member.combatDeathRage){member.combatDeathRage=true;AddTeamRage(fallen,static_cast<int>(CombatData::Current().Rule("rage_first_death")),false);}
 		}
-		damageNum += MergeUnitAcionMsg(msg,addOtherMsg);
+		// Bind to the emitted action, not the owner. A teammate may supply
+		// a discount, and the same attacker may act again within this turn.
+		// Kill rewards without an extra attack belong to the preceding hit.
+		uint8 roundAction = 0;
+		auto appendAction = [&](uint8 emitted) {
+			if(emitted) roundAction = static_cast<uint8>(damageNum + 1);
+			while(firstCue < m_report.cues.size())
+				m_report.cues[firstCue++].roundAction = roundAction;
+			damageNum += emitted;
+		};
+		appendAction(MergeUnitAcionMsg(msg,addOtherMsg));
 
 		// 非击杀 重新出手判断
-		damageNum += NotKilledAction(src,msg);
+		appendAction(NotKilledAction(src,msg));
 
 		// 击杀判定
 		while(1)
 		{
 			uint8 addNum = KilledAction(src,msg);
+			appendAction(addNum);
 			if(addNum == 0)
 				break;
-			damageNum += addNum;
 			if(m_members[src-1].killUnit_ext_IsLimit)
 				break;
 		}
@@ -13964,6 +14026,7 @@ bool CFight::GetFightAllNetMsg(CNetMessage &msg, int type)
 		num++;
 	}
 
+	if(m_report.enabled && type==EFPT_PlayBack_2)AppendFightReport(msg,num);
 	if(msg.GetDataLen() > 30000)
 	{
 		cout<<">> CFight::GetFightAllNetMsg MSG_LEN="<<msg.GetDataLen()<<endl;
@@ -14929,7 +14992,9 @@ void CFight::SortBySpeed(uint8 *arr,uint8 num)
 {
  	SSortMemberSpeed sortSpeed;
 	sortSpeed.pFight = this;
+	m_report.ordering=true;
 	std::sort(arr,arr+num,sortSpeed);
+	m_report.ordering=false;
 }
 
 bool CFight::AllUserAutoFight(uint16 &userMask)

@@ -56,6 +56,25 @@ namespace ProjectX.Data
 
         public string RootPath => root;
         public int ActiveSlotId => sessionSlotId;
+        private BattleHistory battleHistory;
+        private uint battleRole;
+
+        public void BindBattleHistory(int slotId, uint roleId)
+        {
+            if (slotId <= 0 || sessionSlotId != slotId || roleId == 0) return;
+            if (battleRole == roleId && battleHistory != null) return;
+            battleHistory = new BattleHistory(GetSlotDirectory(slotId), roleId);
+            battleRole = roleId;
+        }
+
+        public void RecordBattle(int slotId, uint roleId, BattleReport report)
+        {
+            if (slotId > 0 && slotId == sessionSlotId && roleId == battleRole)
+                battleHistory?.Record(report);
+        }
+
+        public IReadOnlyList<BattleReport> RecentBattles(BattleFilter filter) =>
+            battleHistory?.Query(filter) ?? Array.Empty<BattleReport>();
 
         public IReadOnlyList<SinglePlayerSaveSlot> GetSlots()
         {
@@ -268,6 +287,7 @@ namespace ProjectX.Data
                 if (!HasSqliteHeader(candidate) || !ValidateDatabase(candidate, targetMetadata))
                     throw new InvalidOperationException("存档快照无效，原档已保留。");
                 WriteMetadata(Path.Combine(installDirectory, MetadataName), targetMetadata);
+                if (source.roleId == roleId) BattleHistory.CopyToSnapshot(GetSlotDirectory(sourceSlotId), installDirectory);
                 if (Directory.Exists(targetDirectory))
                 {
                     replacedDirectory = Path.Combine(pendingDirectory, "Replaced-" + transaction);
@@ -346,6 +366,8 @@ namespace ProjectX.Data
                 // A failed metadata write must not keep an ended session active or
                 // charge its elapsed time again during the subsequent OnDestroy.
                 sessionSlotId = 0;
+                battleHistory = null;
+                battleRole = 0;
             }
         }
 

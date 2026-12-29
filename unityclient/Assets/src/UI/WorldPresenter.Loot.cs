@@ -34,6 +34,8 @@ namespace ProjectX.UI
     {
         private Transform lootPanel;
         private Button lootEntry;
+        private Button reportEntry;
+        public Action OpenReports { get; set; }
         private uint previewChapter;
 
         private void BindLoot()
@@ -41,6 +43,8 @@ namespace ProjectX.UI
             lootPanel = mapView.GameObject.transform.Find("ChapterLoot");
             lootEntry = mapView.GameObject.transform.Find("OpenLoot").GetComponent<Button>();
             lootEntry.onClick.AddListener(PreviewLoot);
+            reportEntry = mapView.GameObject.transform.Find("OpenReports").GetComponent<Button>();
+            reportEntry.onClick.AddListener(() => OpenReports?.Invoke());
             lootPanel.Find("Close").GetComponent<Button>().onClick.AddListener(() => CloseChapterLoot());
             lootPanel.Find("Challenge").GetComponent<Button>().onClick.AddListener(() =>
             {
@@ -72,6 +76,7 @@ namespace ProjectX.UI
             bool available = !chainStageActive && store.Stages.Any(stage =>
                 WorldVisualCatalog.TryGetStage(stage.Id, out var visual) && visual.Drop != null);
             lootEntry.gameObject.SetActive(available);
+            reportEntry.gameObject.SetActive(!chainStageActive && store.SelectedChapterId != 0);
             if (!available || previewChapter != store.SelectedChapterId) lootPanel.gameObject.SetActive(false);
             if (lootPanel.gameObject.activeSelf) SetActive(worldView, "ChapterNavigation", false);
         }

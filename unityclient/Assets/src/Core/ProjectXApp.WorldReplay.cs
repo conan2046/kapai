@@ -341,6 +341,7 @@ namespace ProjectX.Core
             bool backgroundAtStart = battlePlaybackContext == BattlePlaybackContext.World
                 && !CanShowWorldBattleUi();
             worldBattlePlaybackPresenter.Show(!backgroundAtStart);
+            worldBattlePlaybackPresenter.PrepareAffixCues(services.EquipmentCatalog);
             ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayStarted context={battlePlaybackContext} fight={replay.FightId} actions={replay.Actions.Count} skip={worldBattlePlaybackPresenter.SkipRequested}");
             if (backgroundAtStart)
                 SetStatus("World battle replay running in background; authoritative action timing is preserved.");
@@ -654,6 +655,14 @@ namespace ProjectX.Core
             }
 #endif
             yield return new WaitForSecondsRealtime(.72f);
+            // A defeat in story mode has no victory/reward push. The live
+            // fight report supplies its result only after natural playback.
+            if (battlePlaybackContext == BattlePlaybackContext.FengShenStory
+                && replay.Report != null && !replay.Won && !runtime.PendingResult)
+            {
+                runtime.PendingResult = true;
+                runtime.PendingStars = 0;
+            }
             // Current Cocos keeps the completed battle scene, units and HUD
             // beneath zhandoujiesuanLayer. Hide only when no settlement is
             // queued; Continue/Replay performs the eventual lifecycle cleanup.
@@ -674,6 +683,52 @@ namespace ProjectX.Core
                     MarkValidationControl("WORLD-31-BATTLE-TO-SETTLEMENT");
 #endif
                 ShowWorldBattleResultNow(stars, battlePlaybackContext);
+            }
+        }
+
+        private void HandleReportCommand(int command)
+        {
+            bool story = battlePlaybackContext == BattlePlaybackContext.FengShenStory;
+            var report = ActiveBattleReplayStore?.Report;
+            if (report == null || report.Won || !worldOutcomePresenter.IsBattleVisible
+                || !worldOutcomePresenter.IsStatisticsVisible || report.Story != story) return;
+            if (command == 1 && services.Player.Level < FunctionUnlockCatalog.Resolve(1110).OpenLevel)
+            {
+                ShowToast("装备功能尚未解锁", 2f);
+                return;
+            }
+            if (command == 2 && story && (services.FengShenStory.LevelId != report.Stage
+                || !services.FengShenStory.CanChallenge(services.Player.Level)))
+            {
+                ShowToast("请返回列传查看当前关卡和剩余次数", 2f);
+                return;
+            }
+            if (command == 2 && !story && (WorldChainRunning || services.World.SelectedChapterId != report.Chapter))
+            {
+                ShowToast("请返回副本选择当前章节", 2f);
+                return;
+            }
+
+            if (story && command == 2)
+            {
+                worldOutcomePresenter.DismissDefeat();
+                fengShenBattleRuntime.PendingResult = false;
+                fengShenBattlePlaybackPresenter?.Hide();
+                services.FengShenStory.BeginChallenge();
+                InvokeLuaOrFail(onFengShenStoryChallengeClicked, "FengShenStory.Challenge");
+                return;
+            }
+            worldOutcomePresenter.InvokeContinue();
+            if (command == 0)
+            {
+                if (story) ShowFormationPopup();
+                else HandleWorldFormationPopupClick();
+            }
+            else if (command == 1) OpenHeroEquipmentFromWearEntry();
+            else
+            {
+                worldPresenter.BeginChainStage();
+                HandleWorldChallengeRequest();
             }
         }
 
