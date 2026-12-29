@@ -99,12 +99,7 @@ local function readEquipmentRecord(message)
         strengthAttributeType = strengthAttributeType, strengthAttributeValue = strengthAttributeValue,
     }
     local previous = EquipmentModel:GetEquipment(uid)
-    if previous and previous.affixId and previous.affixId > 0 then
-        for _, key in ipairs({ "affixSeed", "affixId", "affixTier", "affixLockMask", "affixKey",
-            "affixName", "affixDescription", "affixValue1", "affixValue2" }) do
-            value[key] = previous[key]
-        end
-    end
+    if previous then value.affixes = previous.affixes end
     return value
 end
 
@@ -133,10 +128,16 @@ local function syncRenderMirror()
         local value = EquipmentModel.equipment[uid]
         Bridge:BeginHeroEquipmentRecord(value.uid, value.templateId, value.fpos, value.experience,
             value.baseAttributeType, value.baseAttributeValue, value.strengthAttributeType, value.strengthAttributeValue)
-        if value.affixId and value.affixId > 0 then
-            Bridge:SetPendingHeroEquipmentAffix(value.affixSeed or 0, value.affixId, value.affixTier or 0,
-                value.affixLockMask or 0, value.affixKey or "", value.affixName or "", value.affixDescription or "",
-                value.affixValue1 or 0, value.affixValue2 or 0)
+        local a = value.affixes
+        if a then
+            -- Keep the exported nine-argument xLua ABI. Text comes from the local equipment catalog.
+            if #a.lines == 0 then Bridge:SetPendingHeroEquipmentAffix(a.seed, 0, 0, a.lock, "", "", "", 0, 0) end
+            for _, line in ipairs(a.lines) do
+                Bridge:SetPendingHeroEquipmentAffix(a.seed, line.id, line.tier, a.lock, "", "", "", a.slot, 0)
+            end
+            for index, id in ipairs(a.offers) do
+                Bridge:SetPendingHeroEquipmentAffix(a.seed, id, a.lines[a.slot].tier, a.lock, "", "", "", a.slot, index)
+            end
         end
         for _, level in ipairs(value.cultivation) do Bridge:AddHeroEquipmentCultivation(level[1], level[2]) end
         Bridge:EndHeroEquipmentRecord()
@@ -193,11 +194,17 @@ local function sendEquipmentTakeOff(uid, position)
     Bridge:Send(message)
 end
 
-local function sendAffixOperation(uid, op)
-    if (op ~= 41 and op ~= 42) or uid == nil or uid < 1 then return end
+local function sendAffixOperation(uid, op, param, choice)
+    if op == 62 then
+        if uid ~= 0 or not param or param < 2 or param > 7 then return end
+    elseif (op ~= 41 and op ~= 42 and op ~= 61 and op ~= 63) or uid == nil or uid < 1 then
+        return
+    end
     local message = Protocol.newMessage(Protocol.PET_EQUIP_OPERATE)
     message:WriteByte(op)
     message:WriteUInt(uid)
+    if op ~= 41 then message:WriteUInt(param) end
+    if op ~= 41 and op ~= 62 then message:WriteUInt(choice) end
     Bridge:Send(message)
 end
 
@@ -456,56 +463,64 @@ local function readList(message, kind)
     end
 end
 
+-- Shared /319 record for page updates and operation replies. Names and tier text use the client catalog.
+local function readAffixes(message)
+    local uid = message:ReadUInt()
+    local a = {seed = message:ReadUInt(), lock = message:ReadByte(), lines = {}, offers = {}}
+    for i = 1, 3 do
+        local id, tier = message:ReadWord(), message:ReadByte()
+        if id > 0 then a.lines[i] = {id=id, tier=tier} end
+    end
+    a.slot = message:ReadByte()
+    local count = message:ReadByte()
+    for i = 1, count do a.offers[i] = message:ReadWord() end
+    return uid, a
+end
+
 local function readAffixList(message)
+    M.lootFilter = message:ReadByte()
     local total = message:ReadWord()
-    if total == 0 then return end
+    if total == 0 then M.pendingAffixes = {}; syncRenderMirror(); return end
     local packetCount = message:ReadByte()
     local packetIndex = message:ReadByte()
     local itemCount = message:ReadByte()
     if packetIndex == 0 then M.pendingAffixes = {} end
     for _ = 1, itemCount do
-        local value = {
-            uid = message:ReadUInt(), affixSeed = message:ReadUInt(), affixId = message:ReadWord(),
-            affixTier = message:ReadByte(), affixLockMask = message:ReadByte(), affixKey = message:ReadString(),
-            affixName = message:ReadString(), affixDescription = message:ReadString(),
-            affixValue1 = message:ReadInt(), affixValue2 = message:ReadInt(),
-        }
-        M.pendingAffixes[value.uid] = value
+        local uid, a = readAffixes(message)
+        M.pendingAffixes[uid] = a
     end
-    if message.Remaining ~= 0 then Bridge:Fail("HeroEquipment/319 affix list has unread bytes: " .. tostring(message.Remaining)); return end
+    if message.Remaining ~= 0 then Bridge:Fail("HeroEquipment/319 unread affix bytes"); return end
     if packetIndex == packetCount - 1 then
-        for uid, affix in pairs(M.pendingAffixes) do
+        for uid, a in pairs(M.pendingAffixes) do
             local equipment = EquipmentModel:GetEquipment(uid)
-            if equipment then
-                for key, value in pairs(affix) do if key ~= "uid" then equipment[key] = value end end
-            end
+            if equipment then equipment.affixes = a end
         end
         syncRenderMirror()
     end
 end
 
-local function readAffixOperationResponse(message)
+local function readAffixOperationResponse(op, message)
     local success = message:ReadByte()
     local resultText = message:ReadString()
-    local nextCost = message:ReadUInt()
+    local value = message:ReadUInt() -- next roll price, or the saved salvage filter for op 62
     if success == 0 then showBusinessError(resultText); return end
-    local value = {
-        uid = message:ReadUInt(), affixSeed = message:ReadUInt(), affixId = message:ReadWord(),
-        affixTier = message:ReadByte(), affixLockMask = message:ReadByte(), affixKey = message:ReadString(),
-        affixName = message:ReadString(), affixDescription = message:ReadString(),
-        affixValue1 = message:ReadInt(), affixValue2 = message:ReadInt(), affixNextCost = nextCost,
-    }
-    if message.Remaining ~= 0 then
-        Bridge:Fail("HeroEquipment/319 affix operation has unread bytes: " .. tostring(message.Remaining))
+    if op == 62 then
+        if value > 63 or message.Remaining ~= 0 then Bridge:Fail("HeroEquipment/319 invalid loot filter"); return end
+        M.lootFilter = value
+        syncRenderMirror()
         return
     end
-    local equipment = EquipmentModel:GetEquipment(value.uid)
+    local uid, a = readAffixes(message)
+    if message.Remaining ~= 0 then Bridge:Fail("HeroEquipment/319 unread affix reply"); return end
+    local equipment = EquipmentModel:GetEquipment(uid)
     if equipment then
-        for key, field in pairs(value) do if key ~= "uid" then equipment[key] = field end end
+        equipment.affixes = a
         syncRenderMirror()
     end
-    Bridge:SetStatus(resultText)
-    Bridge:ShowToast(resultText, 2.0)
+    if resultText ~= "" then
+        Bridge:SetStatus(resultText)
+        Bridge:ShowToast(resultText, 2.0)
+    end
 end
 
 function M.onHeroReady()
@@ -534,7 +549,7 @@ end
 function M.wearEquipment(uid, position) sendEquipmentWear(uid, position) end
 function M.takeOffEquipment(uid, position) sendEquipmentTakeOff(uid, position) end
 function M.toggleAffixLock(uid) sendAffixOperation(uid, 41) end
-function M.rerollAffix(uid) sendAffixOperation(uid, 42) end
+function M.rerollAffix(uid, op, param, choice) sendAffixOperation(uid, op, param, choice) end
 function M.strengthEquipment(uid, strengthType)
     if not EquipmentModel:GetEquipment(uid) then return end
     local cost = Bridge:GetEquipmentStrengthCost(uid)
@@ -837,13 +852,14 @@ function M.onOperation(op, message)
     if op == 1 then readList(message, 1); return true end
     if op == 17 then readList(message, 2); return true end
     if op == 40 then readAffixList(message); return true end
-    if op == 41 or op == 42 then readAffixOperationResponse(message); return true end
+    if op == 41 or op == 42 or op == 63 or op == 61 or op == 62 then readAffixOperationResponse(op, message); return true end
     if op == 6 then
         EquipmentModel:UpsertEquipment(readEquipmentRecord(message)); syncRenderMirror()
         if M.stage == "await_injection" then M.injectedEquipment = true end
     elseif op == 22 then
         EquipmentModel:UpsertFaBao(readFaBaoRecord(message)); syncRenderMirror()
         if M.stage == "await_injection" then M.injectedFaBao = true end
+    elseif op == 7 then EquipmentModel:RemoveEquipment(message:ReadUInt()); syncRenderMirror()
     elseif op == 16 then EquipmentModel:UpsertEquipment(readEquipmentRecord(message)); syncRenderMirror()
     elseif op == 2 or op == 3 then readEquipmentWearResponse(message, op)
     elseif op == 4 then readEquipmentStrengthResponse(message)
@@ -874,6 +890,7 @@ function M.reset()
     M.stage, M.injectedEquipment, M.injectedFaBao = nil, false, false
     M.equipmentUid, M.faBaoUid, M.strengthBefore = 0, 0, 0
     M.originalEquipmentUid, M.originalFaBaoUid = 0, 0
+    M.lootFilter = 0
     M.pendingEquipment, M.pendingFaBao, M.pendingAffixes = {}, {}, {}
     M.invalidReason, M.repeatReason = "", ""
     M.openKind = 1

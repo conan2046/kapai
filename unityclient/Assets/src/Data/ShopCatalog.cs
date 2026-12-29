@@ -16,6 +16,7 @@ namespace ProjectX.Data
         [JsonProperty("itemid")] public int[] Item { get; set; }
         [JsonProperty("count")] public int[] Count { get; set; }
         [JsonProperty("price")] public int[][] Price { get; set; }
+        [JsonProperty("first_price")] public int FirstPrice { get; set; }
         [JsonProperty("price_real")] public int[] PricePercentages { get; set; }
     }
 
@@ -121,7 +122,13 @@ namespace ProjectX.Data
             return item != null && item.Type == 2;
         }
 
+        // The legacy Lua entries for these IDs disagree with the single-player item table.
+        public static bool UsesNativePresentation(int id) =>
+            id == 400 || id == 402 || (id >= 851 && id <= 855) || (id >= 1000 && id <= 1002)
+            || (id >= 2401 && id <= 2462) || (id >= 4605 && id <= 4644);
+
         private ShopItemDefinition FindCocosItem(int id) =>
+            UsesNativePresentation(id) ? FindItem(id) :
             cocosItems.TryGetValue(id, out ShopItemDefinition value) ? value : null;
 
         private void EnsureCocosItems()
@@ -220,6 +227,13 @@ namespace ProjectX.Data
                 : -1;
 
             ShopItemDefinition item = FindItem(rewardType);
+            if (UsesNativePresentation(rewardType) && item != null)
+            {
+                fallbackName = item.Name;
+                fallbackDescription = item.Description;
+                fallbackPicture = item.Picture;
+                fallbackQuality = item.Quality;
+            }
             ShopItemDefinition cocosItem = FindCocosItem(rewardType);
             ShopItemDefinition currency = FindItem(configuredCostType) ?? FindItem(costType);
             // The shipped Lua catalog is the visual authority for normal items, while
@@ -234,7 +248,7 @@ namespace ProjectX.Data
                 picture,
                 fallbackQuality > 0 ? fallbackQuality : item?.Quality ?? 0,
                 costType, currency?.Picture ?? 0, NonEmpty(currency?.Name, $"货币 #{costType}"),
-                baseCost, limit, definition.PricePercentages);
+                baseCost, limit, definition.PricePercentages, firstPrice: definition.FirstPrice);
         }
 
         public void Clear()

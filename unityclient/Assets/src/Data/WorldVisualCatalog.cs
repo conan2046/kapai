@@ -12,6 +12,7 @@ namespace ProjectX.Data
         public uint Id { get; set; }
         public string Name { get; set; } = string.Empty;
         public int BundleId { get; set; }
+        public int BossRewardId { get; set; }
         public string Background { get; set; } = string.Empty;
         public string ButtonImage { get; set; } = string.Empty;
         public Vector2 Position { get; set; }
@@ -38,6 +39,7 @@ namespace ProjectX.Data
         public int Hope { get; set; }
         public int LevelLimit { get; set; }
         public int MaxAttempts { get; set; }
+        public int FirstEquipmentId { get; set; }
         public WorldConfiguredReward[] ShowRewards { get; set; } = Array.Empty<WorldConfiguredReward>();
     }
 
@@ -74,6 +76,7 @@ namespace ProjectX.Data
             public int Hope;
             public int LevelLimit;
             public int MaxAttempts;
+            public int FirstEquipmentId;
             public WorldConfiguredReward[] ShowRewards;
         }
 
@@ -199,6 +202,7 @@ namespace ProjectX.Data
                 TryGetInt(entry, "Hope", out int hope);
                 bool hasLevelLimit = TryGetInt(entry, "Levellimit", out int levelLimit);
                 TryGetInt(entry, "AttackCount", out int maxAttempts);
+                TryGetInt(entry, "first_equip", out int firstEquipmentId);
                 stageSources[(uint)id] = new StageSource
                 {
                     Name = name ?? string.Empty,
@@ -208,6 +212,7 @@ namespace ProjectX.Data
                     Hope = hope,
                     LevelLimit = hasLevelLimit ? levelLimit : int.MaxValue,
                     MaxAttempts = maxAttempts,
+                    FirstEquipmentId = firstEquipmentId,
                     ShowRewards = ParseTriples(GetBraceField(entry, "show_reward"))
                 };
             }
@@ -227,6 +232,7 @@ namespace ProjectX.Data
                     Hope = pair.Value.Hope,
                     LevelLimit = pair.Value.LevelLimit,
                     MaxAttempts = pair.Value.MaxAttempts,
+                    FirstEquipmentId = pair.Value.FirstEquipmentId,
                     ShowRewards = pair.Value.ShowRewards ?? Array.Empty<WorldConfiguredReward>()
                 };
             }
@@ -238,8 +244,11 @@ namespace ProjectX.Data
             {
                 if (!TryGetInt(entry, "Id", out int rawId) || !TryGetInt(entry, "BundleId", out int bundleId)
                     || !TryGetString(entry, "World_bg", out string background)
-                    || !TryGetString(entry, "btn_Image", out string buttonImage)
-                    || !TryGetPair(entry, "Position_btn", out Vector2 position)) continue;
+                    || !TryGetString(entry, "btn_Image", out string buttonImage)) continue;
+                TryGetInt(entry, "MapType", out int mapType);
+                // Biography chapters use the scroll, with no world map button coordinates.
+                if (!TryGetPair(entry, "Position_btn", out Vector2 position) && mapType != 4) continue;
+                TryGetInt(entry, "boss_reward", out int bossRewardId);
                 TryGetString(entry, "Name", out string name);
                 uint id = (uint)rawId;
                 Chapters[id] = new WorldChapterVisualDefinition
@@ -247,6 +256,7 @@ namespace ProjectX.Data
                     Id = id,
                     Name = name ?? string.Empty,
                     BundleId = bundleId,
+                    BossRewardId = bossRewardId,
                     Background = background,
                     Position = position,
                     ButtonImage = buttonImage

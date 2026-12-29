@@ -44,6 +44,12 @@ namespace ProjectX.Data
         public IReadOnlyList<RewardRecord> ItemRewards => itemRewards;
         public bool IsUnlocked => Stars != byte.MaxValue;
 
+        internal void RemoveReceivedEquipment(uint id)
+        {
+            rewards.RemoveAll(r => r.Type == 60005 && r.Id == id);
+            itemRewards.RemoveAll(r => r.Type == 60005 && r.Id == id);
+        }
+
         public void AddReward(RewardRecord reward, bool isCurrency)
         {
             if (reward.Amount == 0) return;
@@ -196,11 +202,12 @@ namespace ProjectX.Data
         }
 
         public void ApplyBattleResult(byte foughtCount, uint foughtStageId, uint unlockedChapterId,
-            uint unlockedStageId, byte stars)
+            uint unlockedStageId, byte stars, uint receivedEquipmentId = 0)
         {
             WorldStageRecord stage = stages.FirstOrDefault(value => value.Id == foughtStageId);
             if (stage != null)
             {
+                if (receivedEquipmentId != 0) stage.RemoveReceivedEquipment(receivedEquipmentId);
                 stage.Stars = Math.Max(stage.Stars == byte.MaxValue ? (byte)0 : stage.Stars, stars);
                 stage.FoughtCount = foughtCount;
                 if (stage.RemainingAttempts > 0) stage.RemainingAttempts--;

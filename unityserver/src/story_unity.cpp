@@ -1,4 +1,5 @@
 #include "story_unity.h"
+#include "chou_ka_manager.h"
 #include "global_event.h"
 #include "global_event_journal.h"
 #include "user.h"
@@ -73,10 +74,10 @@ const Config& Definitions(){static Config c=LoadConfig();return c;}
 State Read(CUser* u,DB* db){State s;SQL(db,"SELECT step,started,last_event,progress,revision,equip_uid FROM unity_story_state WHERE role_id="+std::to_string(u->GetRoleId()));char** r=db->GetRow();if(r){s.step=atoi(r[0]);s.started=atoi(r[1])!=0;s.last=atoi(r[2]);s.progress=atoi(r[3]);s.revision=atoi(r[4]);s.uid=(uint32)strtoul(r[5],nullptr,10);}else s.step=-1;return s;}
 void Persist(CUser* u,DB* db,const State& s){SQL(db,"UPDATE unity_story_state SET step="+std::to_string(s.step)+",started="+std::to_string(s.started)+",last_event="+std::to_string(s.last)+",progress="+std::to_string(s.progress)+",revision="+std::to_string(s.revision)+",equip_uid="+std::to_string(s.uid)+" WHERE role_id="+std::to_string(u->GetRoleId()));}
 struct Inventory{
- std::string pet,formation,equipment,save,chapter;
- Inventory(CUser* u){u->GetPet(pet);u->GetZhenFa(formation);u->GetPetEquipMgr().SaveData(equipment);u->WriteSaveData(save);u->GetGuanQia().SaveData(chapter);}
- void Restore(CUser* u){u->SetPet(const_cast<char*>(pet.c_str()));u->SetZhenFa(const_cast<char*>(formation.c_str()));u->GetPetEquipMgr().LoadData(const_cast<char*>(equipment.c_str()));u->ReadSaveData(const_cast<char*>(save.c_str()));}
- void Save(CUser* u,DB* db){Inventory now(u);SQL(db,"UPDATE role_info SET pet="+Q(now.pet)+",zhenfa="+Q(now.formation)+",pet_equip="+Q(now.equipment)+",save_data="+Q(now.save)+",guan_qia="+Q(now.chapter)+" WHERE id="+std::to_string(u->GetRoleId()));}
+ std::string pet,formation,equipment,save,chapter,recruit;
+ Inventory(CUser* u){u->GetChouKa()->SaveData(recruit);u->GetPet(pet);u->GetZhenFa(formation);u->GetPetEquipMgr().SaveData(equipment);u->WriteSaveData(save);u->GetGuanQia().SaveData(chapter);}
+ void Restore(CUser* u){u->GetChouKa()->LoadData(recruit.c_str());u->SetPet(const_cast<char*>(pet.c_str()));u->SetZhenFa(const_cast<char*>(formation.c_str()));u->GetPetEquipMgr().LoadData(const_cast<char*>(equipment.c_str()));u->ReadSaveData(const_cast<char*>(save.c_str()));}
+ void Save(CUser* u,DB* db){Inventory now(u);SQL(db,"UPDATE role_info SET chou_ka="+Q(now.recruit)+",pet="+Q(now.pet)+",zhenfa="+Q(now.formation)+",pet_equip="+Q(now.equipment)+",save_data="+Q(now.save)+",guan_qia="+Q(now.chapter)+" WHERE id="+std::to_string(u->GetRoleId()));}
 };
 bool Current(CUser* u,const GlobalEventDefinition* e,int& p){
  uint32 value=0;if(!e||!GlobalEvents().ReadCurrent(u,*e,value))return false;p=(int)value;return value>=e->num;
@@ -94,7 +95,7 @@ void Advance(CUser* u,State& state,uint16 type,int value,int parameter){
   bool done=false;
   if(s.action==3){
    const auto& r=c.rewards.at(s.target);
-   if(r.first==60002){if(!u->HavePet(r.second)&&!AddPet(u,r.second,1,1,false))throw std::runtime_error("神将赠送失败");}
+   if(r.first==60002){if(!u->GetChouKa()->StoryRecruit(u,r.second))throw std::runtime_error("封神台首次招募失败");}
    else{std::set<uint32> old;for(const auto& e:u->GetPetEquipMgr().GetPetEquips())old.insert(e.first);if(!u->GetPetEquipMgr().AddEquip(u,r.second))throw std::runtime_error("装备背包已满，请整理后重试");for(const auto& e:u->GetPetEquipMgr().GetPetEquips())if(!old.count(e.first))state.uid=e.first;if(!state.uid)throw std::runtime_error("教学装备实例缺失");}
    done=true;
   }else if(s.action==4){

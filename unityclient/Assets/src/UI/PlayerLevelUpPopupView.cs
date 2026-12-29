@@ -22,8 +22,6 @@ namespace ProjectX.UI
         public void Show(int currentLevel, int staminaBefore, int staminaAfter)
         {
             SetText("Panel_shengji/Panel_gongxi/Num", CultivationDisplay.Name(currentLevel));
-            SetText("Panel_shengji/Panel_tili/Image_tili/Text1", staminaBefore.ToString());
-            SetText("Panel_shengji/Panel_tili/Image_tili/Text2", staminaAfter.ToString());
 
             FunctionUnlockDefinition[] upcoming = FunctionUnlockCatalog.GetUpcoming(currentLevel, 3);
             for (int i = 0; i < 3; i++)
@@ -51,7 +49,7 @@ namespace ProjectX.UI
                 if (locked != null) locked.SetActive(definition.OpenLevel > currentLevel);
             }
 
-            view.FindNode("Panel_shengji/Panel_tili")?.SetActive(true);
+            view.FindNode("Panel_shengji/Panel_tili")?.SetActive(false);
             view.ShowPopup();
             Animator animator = view.GameObject.GetComponent<Animator>();
             if (animator == null)

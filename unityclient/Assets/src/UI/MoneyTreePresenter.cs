@@ -86,12 +86,13 @@ namespace ProjectX.UI
                 return;
             }
 
-            rewardValue.text = record.RewardValue.ToString();
-            costValue.text = record.CostValue.ToString();
-            countValue.text = $"{record.RemainingCount}/{record.MaxCount}";
-            buttonText.text = record.RemainingFreeCount > 0 ? "免费次数" : "摇金币";
-            freeCount.text = record.RemainingFreeCount > 0 ? $"({record.RemainingFreeCount})" : string.Empty;
-            shakeButton.interactable = record.RemainingCount > 0 && store.PendingShakeType == 0;
+            bool available = record.RemainingFreeCount > 0 && record.RemainingCount > 0 && record.CostValue == 0;
+            rewardValue.text = available ? record.RewardValue.ToString() : "--";
+            costValue.text = "0";
+            countValue.text = $"{record.RemainingFreeCount}/{record.FreeCount}";
+            buttonText.text = available ? "免费领取" : "今日已领取";
+            freeCount.text = string.Empty;
+            shakeButton.interactable = store.HasFreeShake && store.PendingShakeType == 0;
         }
 
         private GameObject Node(string path) =>

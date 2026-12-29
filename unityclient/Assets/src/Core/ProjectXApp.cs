@@ -388,6 +388,9 @@ namespace ProjectX.Core
         private int pendingEquipmentStrengthAttributeType;
         private uint pendingEquipmentStrengthAttributeValue;
         private HeroEquipmentAffix pendingEquipmentAffix;
+        private readonly List<HeroEquipmentAffix> pendingLines = new List<HeroEquipmentAffix>(3);
+        private readonly List<HeroEquipmentAffix> pendingOffers = new List<HeroEquipmentAffix>(10);
+        private int pendingRollSlot;
         private int pendingFaBaoSlot;
         private UnityUiView settingsView;
         private SettingsPresenter settingsPresenter;
@@ -1702,6 +1705,17 @@ namespace ProjectX.Core
                     return;
                 }
             }
+            // Normal materials use the type as item ID. Do not reinterpret equipment sub-IDs.
+            if ((id == 0 || id == type) && (ShopCatalog.UsesNativePresentation(type)
+                || (picture == 0 && (string.IsNullOrEmpty(name) || name.StartsWith("奖励 #", StringComparison.Ordinal)))))
+            {
+                RewardRecord material = services.ShopCatalog.DescribeServerReward(type, (int)id, checked((uint)amount));
+                if (material.Picture > 0)
+                {
+                    pendingRewards.Add(material);
+                    return;
+                }
+            }
             pendingRewards.Add(new RewardRecord(type, checked((uint)id), checked((uint)amount), name, picture, quality));
         }
 
@@ -2318,14 +2332,30 @@ namespace ProjectX.Core
             pendingEquipmentStrengthAttributeType = strengthAttributeType;
             pendingEquipmentStrengthAttributeValue = checked((uint)strengthAttributeValue);
             pendingEquipmentAffix = HeroEquipmentAffix.None;
+            pendingLines.Clear();
+            pendingOffers.Clear();
+            pendingRollSlot = 0;
             pendingCultivation.Clear();
         }
 
+        // Retain the exported xLua signature. The last pair identifies the pending roll and its offers.
         public void SetPendingHeroEquipmentAffix(double seed, int id, int tier, int lockMask,
-            string key, string name, string description, int value1, int value2)
+            string key, string name, string description, int pendingSlot, int offerIndex)
         {
-            pendingEquipmentAffix = new HeroEquipmentAffix(checked((uint)seed), id, tier, lockMask,
-                key, name, description, value1, value2);
+            pendingRollSlot = pendingSlot;
+            uint state = checked((uint)seed);
+            if (id == 0)
+            {
+                pendingEquipmentAffix = new HeroEquipmentAffix(state, 0, 0, lockMask, "", "", "", 0, 0);
+                return;
+            }
+            var line = services.EquipmentCatalog.ResolveLine(id, tier, state, lockMask);
+            if (offerIndex > 0) pendingOffers.Add(line);
+            else
+            {
+                if (pendingLines.Count == 0) pendingEquipmentAffix = line;
+                pendingLines.Add(line);
+            }
         }
 
         public void AddHeroEquipmentCultivation(int type, int level)
@@ -2337,10 +2367,16 @@ namespace ProjectX.Core
                 pendingEquipmentFormationPosition, pendingEquipmentExperience, pendingCultivation.ToArray(),
                 pendingEquipmentBaseAttributeType, pendingEquipmentBaseAttributeValue,
                 pendingEquipmentStrengthAttributeType, pendingEquipmentStrengthAttributeValue,
-                services.EquipmentCatalog.GetEquipment(pendingEquipmentTemplateId), pendingEquipmentAffix));
+                services.EquipmentCatalog.GetEquipment(pendingEquipmentTemplateId), pendingEquipmentAffix,
+                pendingLines.ToArray(), pendingRollSlot, pendingOffers.ToArray()));
         }
 
-        public void EndHeroEquipmentUpdate() => services.HeroEquipment.Replace(pendingHeroEquipment);
+        public void EndHeroEquipmentUpdate()
+        {
+            using (var read = services.Lua.GetFunction("ReadEquipmentLootFilter"))
+                services.HeroEquipment.LootFilter = Convert.ToInt32(read.Call()[0]);
+            services.HeroEquipment.Replace(pendingHeroEquipment);
+        }
 
         public void UpsertHeroEquipmentRecord()
         {
@@ -2348,7 +2384,8 @@ namespace ProjectX.Core
                 pendingEquipmentFormationPosition, pendingEquipmentExperience, pendingCultivation.ToArray(),
                 pendingEquipmentBaseAttributeType, pendingEquipmentBaseAttributeValue,
                 pendingEquipmentStrengthAttributeType, pendingEquipmentStrengthAttributeValue,
-                services.EquipmentCatalog.GetEquipment(pendingEquipmentTemplateId), pendingEquipmentAffix));
+                services.EquipmentCatalog.GetEquipment(pendingEquipmentTemplateId), pendingEquipmentAffix,
+                pendingLines.ToArray(), pendingRollSlot, pendingOffers.ToArray()));
         }
 
         public void NotifyHeroEquipmentCultivationSuccess(int operation)
@@ -2454,9 +2491,9 @@ namespace ProjectX.Core
             if (formationPosition <= 0)
             {
                 formationPosition = 1;
-                for (int index = 0; index < services.Formation.CombatHeroes.Count; index++)
+                for (int index = 0; index < services.Formation.DisplayHeroes.Count; index++)
                 {
-                    if (services.Formation.CombatHeroes[index] <= 0) continue;
+                    if (services.Formation.DisplayHeroes[index] <= 0) continue;
                     formationPosition = index + 1;
                     break;
                 }
@@ -4508,7 +4545,6 @@ namespace ProjectX.Core
                 mainView.BindClickNode(heroBagEntry, HandleHeroBagClick, true, HeroBagPath);
             else
                 Debug.LogError($"Main HUD hero entry was not found: {HeroBagPath}");
-            BindHudBoundary(mainView, "Layer/Main_UI/ButtonGroup6/Icon_tili/AddBtn", "体力补充业务不属于主界面 HUD。");
             mainView.BindClick("Layer/Main_UI/ButtonGroup6/Icon_jinbi/AddBtn",
                 () => HandleCommerceRoute(13), true);
             Button premium = mainView.FindNode("Layer/Main_UI/ButtonGroup6/Icon_yuanbao/AddBtn")?.GetComponent<Button>();
@@ -4994,7 +5030,8 @@ namespace ProjectX.Core
         private void ShowShopPurchaseConfirmation(ShopRecord item, int quantity)
         {
             EnsureErrorPresenter();
-            string limitText = item.Limit < 0 ? "不限购" : $"剩余限购 {item.RemainingLimit} 次";
+            string limitText = item.FirstOffer ? $"首份 {item.FirstPrice} 元宝，之后每份 {item.BaseCost} 元宝"
+                : item.Limit < 0 ? "不限购" : $"剩余限购 {item.RemainingLimit} 次";
             long totalCost = item.TotalCost(quantity);
             uint totalReward = checked(item.RewardAmount * checked((uint)Math.Max(1, quantity)));
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -5899,8 +5936,7 @@ namespace ProjectX.Core
             for (int position = 1; position <= 5; position++)
             {
                 string root = $"Layer/qianghuadashi_layer/shenjianglist/shenjiang{position}";
-                int heroId = services.Formation.CombatHeroes.Count >= position
-                    ? services.Formation.CombatHeroes[position - 1] : 0;
+                int heroId = services.Formation.GetDisplayHeroAt(position);
                 SetBoundVisible(view, root, heroId > 0);
                 SetBoundVisible(view, root + "/Choose", position == formationPosition);
                 if (heroId > 0 && services.Heroes.TryGet(heroId, out HeroRecord member)
@@ -6170,6 +6206,7 @@ namespace ProjectX.Core
 
         private void ShowHeroEquipmentSlot(int formationPosition, int slot)
         {
+            if (BlockWrongTutorialSlot(formationPosition, slot)) return;
             bool equipped = slot <= 4
                 ? services.HeroEquipment.Items.Any(item => item.FormationPosition == formationPosition
                     && item.Definition != null && item.Definition.Part == slot)
@@ -6206,7 +6243,7 @@ namespace ProjectX.Core
             bool hasAvailable = slot <= 4
                 ? services.HeroEquipment.Items.Any(item => item.FormationPosition == 0
                     && item.Definition != null && item.Definition.Part == slot)
-                : services.FaBao.Items.Any(item => item.FormationPosition == 0);
+                : services.FaBao.Items.Any(item => item.CanEquip && item.FormationPosition == 0);
             if (!hasAvailable)
             {
                 ShowHeroItemSource(slot);
@@ -6827,7 +6864,7 @@ namespace ProjectX.Core
             if (gold4 != null) gold4.gameObject.SetActive(true);
             RectTransform stamina = binding.FindNode("Layer/GoldCheck/GoldIcon1")?.GetComponent<RectTransform>();
             if (stamina == null) return;
-            stamina.gameObject.SetActive(true);
+            stamina.gameObject.SetActive(false);
             RefreshStandardCurrencyHeader(binding, "Layer/GoldCheck");
 
             foreach (Transform child in binding.GameObject.transform.GetComponentsInChildren<Transform>(true))
@@ -6847,10 +6884,9 @@ namespace ProjectX.Core
         private void RefreshStandardCurrencyHeader(UnityUiView view, string rootPath)
         {
             if (view == null || services == null) return;
-            Text stamina = view.FindNode(rootPath + "/GoldIcon1/GoldNumBg/Num")?.GetComponent<Text>();
+            view.FindNode(rootPath + "/GoldIcon1")?.SetActive(false);
             Text gold = view.FindNode(rootPath + "/GoldIcon3/GoldNumBg/Num")?.GetComponent<Text>();
             Text premium = view.FindNode(rootPath + "/GoldIcon4/GoldNumBg/Num")?.GetComponent<Text>();
-            if (stamina != null) stamina.text = $"{services.Currencies.Stamina}/100";
             if (gold != null) gold.text = FormatHeaderCurrency(services.Currencies.Gold);
             if (premium != null) premium.text = services.Currencies.Premium.ToString();
         }
@@ -7989,7 +8025,7 @@ namespace ProjectX.Core
                 (uid, position) => InvokeLuaOrFail(onHeroEquipmentWear, "HeroEquipment.Wear", (double)uid, position),
                 (uid, position) => InvokeLuaOrFail(onHeroEquipmentTakeOff, "HeroEquipment.TakeOff", (double)uid, position),
                 uid => InvokeLuaOrFail(onHeroEquipmentAffixLock, "HeroEquipment.AffixLock", (double)uid),
-                uid => InvokeLuaOrFail(onHeroEquipmentAffixReroll, "HeroEquipment.AffixReroll", (double)uid),
+                (uid, op, param, choice) => InvokeLuaOrFail(onHeroEquipmentAffixReroll, "HeroEquipment.AffixReroll", (double)uid, (double)op, (double)param, (double)choice),
                 uid => InvokeLuaOrFail(onHeroEquipmentStrength, "HeroEquipment.Strength", (double)uid),
                 uid => InvokeLuaOrFail(onHeroEquipmentStrength, "HeroEquipment.StrengthFive", (double)uid, 1),
                 position => InvokeLuaOrFail(onHeroEquipmentStrengthAll, "HeroEquipment.StrengthAll", position),
@@ -8138,9 +8174,7 @@ namespace ProjectX.Core
             if (portrait == null) return;
 
             int formationPosition = heroEquipmentPresenter?.ActiveCultivationFormationPosition ?? 0;
-            int heroId = formationPosition > 0 && services.Formation.CombatHeroes.Count >= formationPosition
-                ? services.Formation.CombatHeroes[formationPosition - 1]
-                : 0;
+            int heroId = services.Formation.GetDisplayHeroAt(formationPosition);
             bool hasHeroDefinition = HeroCatalog.TryGet(heroId, out HeroDefinition heroDefinition);
             heroEquipmentCultivateView.FindNode(
                 "Layer/zhuangbeiyangchengUI/zhuangbei/Panel_zhujue")?.SetActive(hasHeroDefinition);
@@ -8196,11 +8230,11 @@ namespace ProjectX.Core
                 staleTab.gameObject.SetActive(false);
             string[] labels = kind == HeroEquipmentKind.FaBao
                 ? new[] { "强化", "精炼" }
-                : new[] { "强化", "精炼", "觉醒", "神铸" };
+                : new[] { "强化", "精炼", "觉醒", "神铸", "词条" };
             RectTransform firstRect = first as RectTransform;
-            Transform[] orderedTabs = new Transform[4];
+            Transform[] orderedTabs = new Transform[5];
             int firstTabIndex = first.GetSiblingIndex();
-            for (int index = 0; index < 4; index++)
+            for (int index = 0; index < orderedTabs.Length; index++)
             {
                 Transform tab = index == 0 ? first : panel.Find($"Button{index + 1}_StrengthRuntime");
                 if (tab == null)
@@ -8215,7 +8249,7 @@ namespace ProjectX.Core
                 orderedTabs[index] = tab;
                 if (!visible) continue;
                 SetTabText(tab, labels[index], index == selectedMode);
-                RedDotVisual.Set(tab, heroEquipmentPresenter != null && CanCultivateEquipment(
+                RedDotVisual.Set(tab, index < 4 && heroEquipmentPresenter != null && CanCultivateEquipment(
                     heroEquipmentPresenter.SelectedUid, kind, index), RedDotTemplate);
                 heroEquipmentPresenter?.ApplyRedDots();
                 Button button = EnsureRuntimeButton(tab);
@@ -8779,25 +8813,9 @@ namespace ProjectX.Core
                     services.UiAssets.Release(cleanPreviewFrame);
                 }
             }
-            drawView.BindClick("Layer/GoldCheck/GoldIcon1/AddBtn", () =>
-            {
-                EnsureErrorPresenter();
-                errorPresenter.ShowHelp($"持有基础招募券 {GetBagQuantityByItemId(1000)} 张。\n可用于基础招募，单次招募优先使用免费次数。");
-            }, true);
             drawView.BindClick("Layer/GoldCheck/GoldIcon2/AddBtn", () =>
             {
                 HandleCommerceRoute(15);
-            }, true);
-            drawView.BindClick("Layer/GoldCheck/GoldIcon3/AddBtn", () =>
-            {
-                if (IsSteamExcludedModule("Friend"))
-                {
-                    const string message = "好友功能未包含在当前 Steam 版本中";
-                    ShowToast(message, 2f);
-                    SetStatus("Draw friend shortcut unavailable: Friend is excluded from the Steam build.");
-                    return;
-                }
-                HandleFriendClick();
             }, true);
             drawView.BindClick("Layer/Shop", () =>
             {
@@ -8806,7 +8824,7 @@ namespace ProjectX.Core
             drawView.BindClick("Layer/Title/TitleName/Button_1", () =>
             {
                 EnsureErrorPresenter();
-                errorPresenter.ShowHelp("单次招募优先使用免费次数。\n免费次数用尽或选择十连时，消耗对应的招募券。");
+                errorPresenter.ShowHelp("每日首次单抽免费，其余每抽消耗1张招募券。每抽另得100神魂。\n普通抽取有20%获得整将，其余为1至3个神将碎片。\n通关第2、15、37章分别开放橙、红、金将。解锁后每10、30、60抽内必得对应或更高品质整将。\n通关第5章可为每个已开放品质选择心愿。抽到该品质整将时有30%命中，连续3次未中后下次必得。");
             }, true);
         }
 
@@ -8857,7 +8875,7 @@ namespace ProjectX.Core
             fengShenStoryPresenter = fengShenStoryPresenter ?? new FengShenStoryPresenter(
                 fengShenStoryView, fengShenStoryLevelView,
                 () => services.UiRouter.FindByKey(UiPrefabKey.FengShenStoryLevel),
-                services.FengShenStory, services.Currencies,
+                services.FengShenStory, services.Currencies, services.ShopCatalog,
                 services.Resources, errorPresenter, heroItemSourceView, rewardView, rewardPresenter,
                 commonHeaderTemplate, commonCurrencyTemplate,
                 () => HandleBack(),

@@ -99,6 +99,8 @@ function Get-UnityWorldRewardData([string]$Root) {
         $rewardRows.Add([ordered]@{rewardid=$id;drop_type=$mode;reward=$items;weight=$weight});$compatibility++
     }
     foreach($r in $rewardRows){$key=[string]$r.rewardid;if($r.drop_type -eq 2){$sum[$key]+=$r.weight;if($sum[$key] -gt 2147483647){throw "Reward weight sum overflow: $key"}}}
+    $fixedPreview=@{}
+    foreach($r in $rewardRows){if($r.drop_type -eq 1){$fixedPreview[[string]$r.rewardid]=$r.reward}}
     $allIds=@{};foreach($r in $rewardRows){$allIds[[string]$r.rewardid]=$true}
     $maps=[Collections.Generic.List[object]]::new();$seen=@{}
     foreach($r in @(Read-UnityVisualExcelRows (Join-Path $Root 'unitydata/excel/maplist.xlsx') -SheetName maplist -ResolveIntegerFormulas -IgnoreCommentColumns)){
@@ -113,6 +115,22 @@ function Get-UnityWorldRewardData([string]$Root) {
         if($v.rewardID -and -not $allIds.ContainsKey([string]$v.rewardID)){throw "Missing reward group $($v.rewardID) for map $($v.ID)"}
         $v.Name=[string]$r.Name;$v.Des=[string]$r.Des
         $v.show_reward=Read-WorldAwardArray ([string]$r.show_reward) "maplist $($v.ID) preview" -Preview
+        if($v.mapid -ge 1001 -and $v.mapid -le 1127) {
+            $v.show_reward=@($v.show_reward)+@($fixedPreview[[string]$v.rewardID])
+        }
+        if($r.Contains('loot_equip') -and [string]$r.loot_equip){
+            foreach($k in @('loot_equip','loot_piece','loot_num','loot_chance','loot_bonus')){
+                $v[$k]=Convert-WorldInteger $r[$k] "maplist $($v.ID) $k" 0 65535
+            }
+            if($v.mapid -notin (1003..1127) -or $v.type -notin @(2,3) -or $v.loot_chance -notin (1..100) -or
+               ($v.loot_piece -eq 0) -ne ($v.loot_num -eq 0) -or ($v.loot_bonus -gt 0 -and $v.type -ne 3) -or
+               @($v.show_reward | Where-Object {$_[0] -eq 60005 -and $_[1] -eq $v.loot_equip}).Count -ne 1){throw "Invalid loot node $($v.ID)"}
+        }
+        if($r.Contains('first_equip') -and [string]$r.first_equip){
+            $equip=Convert-WorldInteger $r.first_equip "maplist $($v.ID) first_equip" 1 65535
+            if(@($v.show_reward | Where-Object {$_[0] -eq 60005 -and $_[1] -eq $equip -and $_[2] -eq 1}).Count -ne 1){throw "First equipment must match exactly one preview: $($v.ID)"}
+            $v.first_equip=$equip
+        }
         $maps.Add($v)
     }
     if(-not $maps.Count){throw 'Formal maplist sheet is empty.'}
@@ -142,7 +160,9 @@ function Get-UnityWorldRewardData([string]$Root) {
     $mainFights=@{};$mainMonsters=@{};$missing=@{};$deferred=@{};$missingMonsters=@{}
     foreach($m in $maps) {
         if(-not $chapterTypes.ContainsKey([string]$m.mapid)){throw "Missing chapter for map $($m.ID)"}
-        if($chapterTypes[[string]$m.mapid] -ne 1){
+        $mapType=$chapterTypes[[string]$m.mapid]
+        if($m.Contains('first_equip') -and $mapType -ne 1){throw "First equipment outside main dungeon: $($m.ID)"}
+        if($mapType -notin @(1,4)){
             if(-not $fights.ContainsKey([string]$m.fightID)){$deferred[[string]$m.fightID]=$true}
             continue
         }
@@ -151,11 +171,13 @@ function Get-UnityWorldRewardData([string]$Root) {
         if($f.zhenfa.Count -ne 2 -or $f.zhenfa[0] -le 0 -or $f.zhenfa[1] -le 0){throw "Invalid main dungeon formation: $($f.id)"}
         $mainFights[[string]$f.id]=[ordered]@{id=$f.id;show=$f.show}
         $roster=@($f.index1,$f.index2,$f.index3,$f.index4,$f.index5|Where-Object{$_ -gt 0})
+        if($mapType -eq 4 -and ($roster.Count -ne 5 -or ($roster|Sort-Object -Unique).Count -ne 5 -or $f.index1 -ne $f.show)){throw "Biography roster needs a leader and four distinct guards: $($m.ID)"}
         if(-not $roster.Count -or $f.show -le 0){throw "Empty main dungeon enemy/show: $($f.id)"}
         foreach($id in @($roster)+@($f.show)){
             if(-not $monsters.ContainsKey([string]$id)){$missingMonsters[[string]$id]=$true;continue}
             $monster=$monsters[[string]$id]
             if($monster.level -le 0 -or $monster.qixue -le 0 -or $monster.pic -le 0 -or $monster.scale -le 0){throw "Invalid main dungeon monster: $id"}
+            if($mapType -eq 4 -and ($monster.attack -le 0 -or !$monster.skill_basic.Count -or ($id -eq $f.show -and $monster.name -ne $m.Name))){throw "Invalid biography fighter $id on $($m.ID)"}
             $mainMonsters[[string]$id]=[ordered]@{id=$monster.id;pic=$monster.pic;scale=$monster.scale}
         }
     }

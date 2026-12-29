@@ -15,6 +15,7 @@ namespace ProjectX.Data
         [JsonProperty("series_id")] public int Series;
         [JsonProperty("use_jingjie_id")] public int Level;
         [JsonProperty("learn_item_id")] public int LearnItem;
+        public string ManualDescription => $"达到{CultivationDisplay.Name(Level)}后，消耗1本永久学习此丹方。";
         [JsonProperty("cost_items")] public int[][] Costs;
         [JsonProperty("duration_seconds")] public int Seconds;
         [JsonProperty("batch_limit")] public int Limit;
@@ -115,6 +116,7 @@ namespace ProjectX.Data
     public sealed class AlchemyCatalog
     {
         public readonly Dictionary<int,AlchemyRecipe> Recipes;
+        public readonly Dictionary<int,AlchemyRecipe> Manuals;
         public readonly Dictionary<int,AlchemyEffect> Effects;
         public readonly Dictionary<int,AlchemyItem> Items;
         public readonly Dictionary<int,AlchemyShopItem> Shop;
@@ -122,6 +124,7 @@ namespace ProjectX.Data
         public AlchemyCatalog()
         {
             Recipes=Read<AlchemyRecipe>("dongfu_alchemy_recipe").Where(x=>x.Enabled==1).ToDictionary(x=>x.Id);
+            Manuals=Recipes.Values.ToDictionary(recipe=>recipe.LearnItem);
             Effects=Read<AlchemyEffect>("dongfu_effect").Where(x=>x.Enabled==1).ToDictionary(x=>x.Item);
             Items=Read<AlchemyItem>("item").ToDictionary(x=>x.Id);
             Shop=Read<AlchemyShopItem>("dongfu_material_shop").Where(x=>x.Enabled==1).ToDictionary(x=>x.Item);

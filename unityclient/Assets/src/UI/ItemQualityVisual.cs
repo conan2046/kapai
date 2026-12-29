@@ -5,6 +5,20 @@ namespace ProjectX.UI
 {
     public static class ItemQualityVisual
     {
+        public static Color NameColor(int quality)
+        {
+            switch (quality)
+            {
+                case 2: return new Color32(36, 155, 48, 255);
+                case 3: return new Color32(35, 98, 174, 255);
+                case 4: return new Color32(135, 32, 151, 255);
+                case 5: return new Color32(203, 91, 27, 255);
+                case 6: return new Color32(190, 35, 35, 255);
+                case 7: return new Color32(177, 117, 9, 255);
+                default: return new Color32(132, 83, 61, 255);
+            }
+        }
+
         public static Sprite LoadRewardIcon(IUiResourceProvider resources, ProjectX.Data.RewardRecord reward) =>
             !string.IsNullOrEmpty(reward.FaBaoPicture)
                 ? resources.LoadFaBaoIcon(reward.FaBaoPicture, out _)

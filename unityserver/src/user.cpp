@@ -5740,6 +5740,18 @@ CCallScript *CUser::NoLockUseItem(uint16 pos,int *pAddHp,int *pAddMp,uint8 val,u
 				return NULL;
 
 			pair<uint16, uint16>& tv = pItem->subVec[0];
+#ifdef PROJECTX_EMBEDDED
+			// Consume the old stack and credit its configured exchange in the same save transaction.
+			if ((pItem->id == 500 || pItem->id == 401) && (tv.first == HDAT_BANG_YB || tv.first == HDAT_YB))
+			{
+				CUnityCurrencyEventTransaction exchange(this);
+				if (!exchange.Ready() || !exchange.IncludeInventory() || !tv.second
+					|| !NoLockDelPackage(pos, num) || !AddTongBao(tv.second * num)
+					|| !exchange.Commit("legacy_item_exchange", 0, 0, 0))
+					SendSysInfo(this, MakeStringColor("兑换未完成，请重试", TIPS_FAILURE_COLOR).c_str());
+				return NULL;
+			}
+#endif
 			if (tv.first == HDAT_TiLi)
 			{
 				if (!m_userSpirit.AddSpirit(this, tv.second * num))
@@ -18053,12 +18065,12 @@ void CUser::AddEquip(uint16 id, uint8 star)
 
 void CUser::AddEquipMoney(int addNum)
 {
-	SetExtData32(466, GetExtData32(466) + addNum);
+	SetExtData32(ED32_XZMoney, GetPetEquipMoney() + addNum);
 }
 
 uint32 CUser::GetPetEquipMoney()
 {
-	return GetExtData32(466);
+	return GetExtData32(ED32_XZMoney);
 }
 
 uint8 CUser::GetMoBaiEggNum()
@@ -21636,11 +21648,12 @@ bool CUser::SubMaterial(uint32 type, uint32 value, bool showMsg/* = true*/)
 		return true;
 		
 	case HDAT_XingXiuJingHua:
-		curValue = GetExtData32(ED32_JingJiZuiGaoMing);
+		curValue = GetPetEquipMoney();
 		if (curValue < value)
 			break;
-		SetExtData32(HDAT_XingXiuJingHua, curValue - value);
-		SendUpdateMoney(type);
+		SetExtData32(ED32_XZMoney, curValue - value);
+		// Equipment edits notify the client only after the transaction commits.
+		if (showMsg) SendUpdateMoney(type);
 		return true;
 
 	case HDAT_ArenaCnt:

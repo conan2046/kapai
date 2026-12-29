@@ -51,7 +51,8 @@ namespace ProjectX.Data
         public HeroEquipmentRecord(uint uid, int templateId, int formationPosition, uint experience,
             IReadOnlyList<CultivationLevel> cultivation, int baseAttributeType, uint baseAttributeValue,
             int strengthAttributeType, uint strengthAttributeValue, EquipmentDefinition definition,
-            HeroEquipmentAffix affix)
+            HeroEquipmentAffix affix, HeroEquipmentAffix[] lines = null, int pendingSlot = 0,
+            HeroEquipmentAffix[] offers = null)
         {
             Uid = uid;
             TemplateId = templateId;
@@ -64,6 +65,9 @@ namespace ProjectX.Data
             StrengthAttributeValue = strengthAttributeValue;
             Definition = definition ?? EquipmentDefinition.Missing(templateId, HeroEquipmentKind.Equipment);
             Affix = affix;
+            Lines = lines ?? (affix.IsValid ? new[] { affix } : Array.Empty<HeroEquipmentAffix>());
+            PendingSlot = pendingSlot;
+            Offers = offers ?? Array.Empty<HeroEquipmentAffix>();
         }
 
         public uint Uid { get; }
@@ -78,11 +82,15 @@ namespace ProjectX.Data
         public uint StrengthAttributeValue { get; }
         public EquipmentDefinition Definition { get; }
         public HeroEquipmentAffix Affix { get; }
+        public HeroEquipmentAffix[] Lines { get; }
+        public int PendingSlot { get; }
+        public HeroEquipmentAffix[] Offers { get; }
+        public bool Protected => Affix.LockMask != 0 || PendingSlot != 0;
         public int GetLevel(int type) => Cultivation.FirstOrDefault(item => item.Type == type).Level;
 
         public HeroEquipmentRecord WithFormation(int formationPosition)
             => new HeroEquipmentRecord(Uid, TemplateId, formationPosition, Experience, Cultivation,
-                BaseAttributeType, BaseAttributeValue, StrengthAttributeType, StrengthAttributeValue, Definition, Affix);
+                BaseAttributeType, BaseAttributeValue, StrengthAttributeType, StrengthAttributeValue, Definition, Affix, Lines, PendingSlot, Offers);
     }
 
     public readonly struct FaBaoRecord
@@ -108,12 +116,15 @@ namespace ProjectX.Data
         public EquipmentDefinition Definition { get; }
         public int GetLevel(int type) => Cultivation.FirstOrDefault(item => item.Type == type).Level;
 
+        public bool CanEquip => Definition != null && Definition.CanEquip != 0;
+
         public FaBaoRecord WithFormation(int formationPosition, int slot)
             => new FaBaoRecord(Uid, TemplateId, formationPosition, slot, Experience, Cultivation, Definition);
     }
 
     public sealed class HeroEquipmentStore
     {
+        public int LootFilter { get; set; }
         public bool HasAuthoritativeState { get; private set; }
         private readonly Dictionary<uint, HeroEquipmentRecord> records = new Dictionary<uint, HeroEquipmentRecord>();
         public event Action Changed;
@@ -148,7 +159,7 @@ namespace ProjectX.Data
         }
 
         public bool TryGet(uint uid, out HeroEquipmentRecord value) => records.TryGetValue(uid, out value);
-        public void Clear() { HasAuthoritativeState = false; records.Clear(); Changed?.Invoke(); }
+        public void Clear() { LootFilter = 0; HasAuthoritativeState = false; records.Clear(); Changed?.Invoke(); }
     }
 
     public sealed class FaBaoStore

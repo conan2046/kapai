@@ -74,6 +74,7 @@ namespace ProjectX.UI
             goldText = RequireText(view, "Layer/Main_UI/ButtonGroup6/Icon_jinbi/NumBg/Num", "gold");
             premiumText = RequireText(view, "Layer/Main_UI/ButtonGroup6/Icon_yuanbao/GoldNumBg/Num", "premium currency");
             staminaText = RequireText(view, "Layer/Main_UI/ButtonGroup6/Icon_tili/NumBg/Num", "stamina");
+            view.FindNode("Layer/Main_UI/ButtonGroup6/Icon_tili")?.SetActive(false);
             portrait = RequireNode(view, "Layer/Main_UI/Head/Icon", "portrait").GetComponent<Image>();
             experienceBar = RequireNode(view, "Layer/Main_UI/Head/EXPBar", "experience bar").GetComponent<Image>();
             powerWan = RequireNode(view, "Layer/Main_UI/Head/bg_CombatEffetiveness/Value/Wan", "power unit");

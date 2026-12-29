@@ -50,7 +50,7 @@ namespace ProjectX.UI
             RedDotVisual.Set(ComposeButton?.transform, store.CanCompose(current, bag, playerLevel), template);
             RedDotVisual.Set(ComposeAllButton?.transform, searches.Any(x => store.CanCompose(x, bag, playerLevel)), template);
             for (int i = 0; i < treasureCards.Count && i < searches.Count; i++)
-                RedDotVisual.Set(treasureCards[i].transform, store.CanSearch(searches[i], catalog, bag)
+                RedDotVisual.Set(treasureCards[i].transform.Find("Big/bg"), store.CanSearch(searches[i], catalog, bag)
                     || store.CanCompose(searches[i], bag, playerLevel), template);
             foreach (string quality in new[] { "Red", "Orange", "Purple", "Blue" })
                 for (int i = 1; i <= 8; i++)
@@ -200,7 +200,7 @@ namespace ProjectX.UI
             SetText(view.GameObject.transform, "Panel/DescBg/Bg/jinglianshuxing/Atrribute_1/Value", FormatAttributes(definition.RefineAttributes));
             SetText(view.GameObject.transform, "Panel/DescBg/Bg/zhuangbeimiaoshu/Content", definition.Description ?? string.Empty);
             if (runtimeDescription != null)
-                runtimeDescription.text = $"基础属性\n{FormatAttribute(definition.BaseAttribute)}\n\n每级强化\n{FormatAttribute(definition.GetPrimaryStrengthAttribute())}\n\n每级精炼\n{FormatAttributes(definition.RefineAttributes)}\n\n装备描述\n{definition.Description ?? string.Empty}";
+                runtimeDescription.text = $"基础属性\n{FormatAttribute(definition.BaseAttribute)}\n\n每级强化\n{FormatAttribute(definition.GetPrimaryStrengthAttribute())}\n\n每级精炼\n{FormatAttributes(definition.RefineAttributes)}" + (string.IsNullOrWhiteSpace(definition.Description) ? string.Empty : $"\n\n法宝描述\n{definition.Description}");
             RenderFragmentCounts();
             Button composeAllButton = GetButton("Xunbao/Btn_3");
             if (composeAllButton != null)
@@ -282,15 +282,20 @@ namespace ProjectX.UI
             BindAction(root, "Xunbao/Btn_1", () =>
             {
                 if (animationPlayer.IsPlaying) return;
-                var selected = CurrentSearch();
-                if (selected != null && selected.FragmentIds.All(id => bag.GetTotalQuantityByItemId(id) > 0))
+                int unlock = FunctionUnlockCatalog.Resolve(1181).OpenLevel;
+                if (redDotPlayerLevel < unlock)
+                {
+                    notify($"{CultivationDisplay.Name(unlock)}开启一键寻宝，请点击加号搜索碎片");
+                    return;
+                }
+                if (CanComposeSelected())
                 {
                     notify("碎片已集齐，请直接合成法宝");
                     return;
                 }
                 if (store.Remaining == 0)
                 {
-                    store.SetOperationResult(false, "搜索次数不足，请使用搜宝令补充");
+                    store.SetOperationResult(false, "搜索次数不足，请使用寻宝令补充");
                     addTimes();
                     return;
                 }
@@ -326,7 +331,7 @@ namespace ProjectX.UI
             BindAction(root, "Panel/XunbaoBg/TimesBg/AddBtn", addTimes);
             BindAction(root, "Panel/XunbaoBg/Btn_1", taskEntry);
             BindAction(root, "Panel/Title/TitleName/btn_help", help);
-            BindAction(root, "Panel/GoldCheck/GoldIcon1/AddBtn", staminaAdd);
+            SetVisible(root.Find("Panel/GoldCheck/GoldIcon1"), false);
             BindAction(root, "Panel/GoldCheck/GoldIcon3/AddBtn", goldAdd);
             // The source UI keeps the premium-currency add button hidden/disabled. Preserve that boundary.
             Button premiumButton = root.Find("Panel/GoldCheck/GoldIcon4/AddBtn")?.GetComponent<Button>();
@@ -345,7 +350,7 @@ namespace ProjectX.UI
                     if (animationPlayer.IsPlaying) return;
                     if (store.Remaining == 0)
                     {
-                        store.SetOperationResult(false, "搜索次数不足，请使用搜宝令补充");
+                        store.SetOperationResult(false, "搜索次数不足，请使用寻宝令补充");
                         addTimes();
                         return;
                     }
@@ -488,7 +493,7 @@ namespace ProjectX.UI
             hostRect.SetParent(list, false); hostRect.anchorMin = new Vector2(0f, .5f); hostRect.anchorMax = new Vector2(0f, .5f);
             hostRect.pivot = new Vector2(0f, .5f); hostRect.anchoredPosition = Vector2.zero;
             HorizontalLayoutGroup layout = host.GetComponent<HorizontalLayoutGroup>();
-            layout.spacing = 18f; layout.childAlignment = TextAnchor.MiddleLeft; layout.childControlWidth = false; layout.childControlHeight = false;
+            layout.spacing = 7.5f; layout.childAlignment = TextAnchor.MiddleLeft; layout.childControlWidth = false; layout.childControlHeight = false;
             layout.childForceExpandWidth = false; layout.childForceExpandHeight = false;
             host.GetComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
             for (int i = 0; i < searches.Count; i++)
@@ -498,6 +503,9 @@ namespace ProjectX.UI
                 GameObject card = UnityEngine.Object.Instantiate(template.gameObject, hostRect, false);
                 card.name = $"Treasure_{i + 1}"; card.SetActive(true);
                 treasureCards.Add(card);
+                Image frame = card.transform.Find("Big/bg")?.GetComponent<Image>();
+                if (frame != null)
+                    frame.sprite = resources.LoadFirst($"Art/Hero/common_quality_{Mathf.Clamp(definition.Quality, 1, 7):00}");
                 Image icon = card.transform.Find("Big/Icon")?.GetComponent<Image>();
                 if (icon != null) { icon.sprite = resources.LoadFaBaoIcon(definition.Picture, out _); icon.preserveAspect = true; icon.color = Color.white; }
                 SetText(card.transform, "Big/Name", definition.Name ?? $"法宝 #{definition.Id}");
@@ -518,6 +526,37 @@ namespace ProjectX.UI
                     PlayOpenFeedback();
                 });
             }
+            ScrollRect scroll = list.GetComponent<ScrollRect>();
+            if (scroll != null)
+            {
+                scroll.content = hostRect;
+                scroll.horizontal = true;
+                scroll.vertical = false;
+                scroll.movementType = ScrollRect.MovementType.Clamped;
+                LayoutRebuilder.ForceRebuildLayoutImmediate(hostRect);
+                scroll.horizontalNormalizedPosition = 0f;
+                BindPage(root, scroll, "Button_L", -1);
+                BindPage(root, scroll, "Button_R", 1);
+            }
+        }
+
+        private static void BindPage(Transform root, ScrollRect scroll, string name, int direction)
+        {
+            var button = root.Find("Xunbao/Panel/" + name)?.GetComponent<Button>();
+            if (button == null) return;
+            button.GetComponent<Graphic>().raycastTarget = true;
+            button.onClick.RemoveAllListeners();
+            button.onClick.AddListener(() =>
+            {
+                scroll.StopMovement();
+                float width = ((RectTransform)scroll.transform).rect.width;
+                float range = scroll.content.rect.width - width;
+                if (range > 0f)
+                    scroll.horizontalNormalizedPosition = Mathf.Clamp01(scroll.horizontalNormalizedPosition + direction * width / range);
+            });
+            scroll.onValueChanged.AddListener(position =>
+                button.interactable = direction < 0 ? position.x > 0.001f : position.x < 0.999f);
+            button.interactable = direction > 0;
         }
 
         private Text BuildDescription(Transform root)

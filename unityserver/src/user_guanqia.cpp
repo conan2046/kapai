@@ -3,6 +3,7 @@
 #include "global_event.h"
 #include "unity_currency_event_transaction.h"
 #include "chapter_reward_rules.h"
+#include "loot_filter.h"
 #include "library_unity.h"
 #include "user.h"
 #include "scene_manager.h"
@@ -18,6 +19,23 @@ extern const char *gConfigFile;
 
 namespace
 {
+    // Star-box IDs are positive signed config IDs. Reserve the upper half of the
+    // serialized per-chapter receipt map for equipment, independently of ownership.
+    uint32 EquipmentReceipt(uint32 node) { return 0x80000000u | node; }
+
+    bool NeedsFirstEquipment(const SingleGuanQiaScore& score, const MapNodeCfg& node)
+    {
+        return node.firstEquip && !score.fixState.count(EquipmentReceipt(node.nodeId));
+    }
+
+    bool GrantFirstEquipment(CUser* user, SingleGuanQiaScore& score, const MapNodeCfg& node)
+    {
+        if (!NeedsFirstEquipment(score, node) || score.fixState.size() >= 255) return false;
+        if (!user->GetPetEquipMgr().AddEquip(user, node.firstEquip)) return false;
+        score.fixState[EquipmentReceipt(node.nodeId)] = 2;
+        return true;
+    }
+
 	bool ApplyWorldAwards(CUser* user,const MultiAward& awards)
 	{
 		for(const auto& award:awards){
@@ -160,6 +178,21 @@ bool CGuanQiaCfgMgr::LoadMapNodeCfg()
         node.nodeId = data["ID"].GetInt(); node.mapId = data["mapid"].GetInt();
         node.fightId = data["fightID"].GetInt(); node.levelLimit = data["Levellimit"].GetInt();
         node.nextNodeId = data["UnlockID"].GetInt(); node.rewardId = data["rewardID"].GetInt();
+        if (data.HasMember("first_equip")) {
+            const auto& id = data["first_equip"];
+            if (!id.IsUint() || !id.GetUint() || id.GetUint() > 65535) return false;
+            node.firstEquip = static_cast<uint16>(id.GetUint());
+        }
+        if (data.HasMember("loot_equip")) {
+            for (auto key : {"loot_equip","loot_piece","loot_num","loot_chance","loot_bonus"})
+                if (!data.HasMember(key) || !data[key].IsUint() || data[key].GetUint() > 65535) return false;
+            node.lootEquip = data["loot_equip"].GetUint();
+            node.lootPiece = data["loot_piece"].GetUint();
+            node.lootNum = data["loot_num"].GetUint();
+            node.lootChance = data["loot_chance"].GetUint();
+            node.lootBonus = data["loot_bonus"].GetUint();
+            if (!node.lootEquip || node.lootChance > 100 || (!node.lootNum != !node.lootPiece)) return false;
+        }
         node.name = data["Name"].GetString();
         if (!ReadMultiAward(data["show_reward"], node.showAward)) return false;
         m_allNodeIds[node.nodeId] = node.mapId;
@@ -652,6 +685,34 @@ void CUserGuanQia::ResetGuanQia()
 	m_lzGuanQia.cnt = CGuanQiaCfgMgr::g_LieZhuanCnt;
 }
 
+void CUserGuanQia::DeliverPendingFirstEquipment(CUser* user)
+{
+    std::vector<MapNodeCfg*> pending;
+    for (const auto& pair : m_guanQiaZhuScore.guanQiaScores) {
+        const auto& score = pair.second;
+        for (const auto& star : score.nodeStars) {
+            if (!star.second) continue;
+            auto* node = sCGuanQiaCfgMgr.GetMapNodeCfg(pair.first, star.first);
+            if (node && NeedsFirstEquipment(score, *node)) pending.push_back(node);
+        }
+    }
+    if (pending.empty()) return;
+    CGetDbConnect probe;
+    CDatabaseSql* db = probe.GetDbConnect();
+    if (!db || !db->IsSqlite()) return;
+    CUnityCurrencyEventTransaction tx(user);
+    if (!tx.Ready() || !tx.IncludeBattle() || !tx.IncludeMissionEquip()) return;
+    bool delivered = false;
+    for (const auto* node : pending) {
+        if (user->GetPetEquipMgr().GetPetEquips().size() >= 1000) break;
+        auto* score = GetUserGuanQia(1, node->mapId);
+        if (!score || !GrantFirstEquipment(user, *score, *node)) return;
+        delivered = true;
+    }
+    if (delivered && !tx.Commit("chapter_equipment_backfill", 0, 0, 0))
+        cout << "[Chapter] equipment backfill will retry on next equipment request" << endl;
+}
+
 void CUserGuanQia::MakeUserGuanQiaMsg(uint8 type, CNetMessage &msg)
 {
 	UserGuanQia* guanQia = NULL;
@@ -736,8 +797,12 @@ void CUserGuanQia::MakeSinggleGuanQiaMsg(uint8 type, uint32 mapId, CNetMessage &
 		msg << curCnt << ncfg.spiritCost << (uint8)(maxReset - curReset) << cost << ncfg.nextNodeId << (uint32)0;
         msg << (uint8)0; // No separate money/first-win list in the unified reward schema.
         MultiAward preview = ncfg.showAward;
+        if (ncfg.firstEquip && !NeedsFirstEquipment(*gqScore, ncfg))
+            preview.erase(std::remove_if(preview.begin(), preview.end(), [&](const SAwardData& a) {
+                return a.type == HDAT_EQUIP && a.typeId == ncfg.firstEquip;
+            }), preview.end());
         uint32 packageId = ChapterRewardRules::BossPackage(FUBEN_MODE_LONGYA, ncfg.type, cfg->bossRewardId);
-        if (packageId != 0) {
+        if (packageId != 0 && (!gqScore->nodeStars.count(ncfg.nodeId) || !gqScore->nodeStars.at(ncfg.nodeId))) {
             MultiAward* package = sCGuanQiaCfgMgr.QueryFixAward(packageId);
             if (package != NULL) MergeAwardList(preview, *package);
         }
@@ -1061,7 +1126,7 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
     }
     MultiAward chapterBoxAwards;
     uint32 bossPackage = ChapterRewardRules::BossPackage(FUBEN_MODE_LONGYA, cfg->type, zcfg->bossRewardId);
-    if (bossPackage != 0) {
+    if (bossPackage != 0 && nit->second == 0) {
         MultiAward* package = sCGuanQiaCfgMgr.QueryFixAward(bossPackage);
         if (package == NULL || package->empty()) return false;
         chapterBoxAwards = *package;
@@ -1145,8 +1210,63 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
 	// 主角经验：按产品口径从副本产出中移除（改由后续「修炼系统」供给）
 	// 连战序号：chainIndex / chainTotal（0 表示非连战），chainNextNodeId = 下一关（0 = 本章已通关）
 	msg << star << chainIndex << chainTotal << chainNextNodeId;
-	MultiAward displayedAwards = awards;
+    // Full inventories leave a pending receipt. The next equipment list request
+    // retries after space becomes available without blocking world progression.
+    bool receivedEquipment = false;
+    if (tx && completedType == 1 && NeedsFirstEquipment(*userGuanqia, *cfg)
+        && pUser->GetPetEquipMgr().GetPetEquips().size() < 1000) {
+        if (!tx->IncludeMissionEquip() || !GrantFirstEquipment(pUser, *userGuanqia, *cfg)) return false;
+        receivedEquipment = true;
+    }
+    MultiAward dropped;
+    bool salvaged = false;
+    const bool onRoute = completedType == 1 && (completedNode % 10 == 1 || m_nextLootNode == completedNode);
+    if (tx && completedType == 1 && cfg->lootEquip) {
+        auto& bag = pUser->GetPetEquipMgr();
+        bool included = receivedEquipment;
+        const auto filter = MainLoot::ValidFilter(pUser->GetExtData8(MainLoot::SalvageQuality));
+        auto loot = [&](uint16 id, uint16 piece, bool whole) {
+            SAwardData item{};
+            if (whole && filter) {
+                auto* def = sCItemCfgManager.GetEquipCfg(id);
+                auto* recipe = sCItemCfgManager.GetComposeCfg(CPT_EQUIP_FJ, id);
+                if (def && (filter & MainLoot::QualityBit(def->quality)) && recipe && recipe->tar.type == HDAT_XingXiuJingHua &&
+                    recipe->tar.num > 0 && pUser->GetPetEquipMoney() <= UINT_MAX - recipe->tar.num) {
+                    for (const auto& owned : bag.GetPetEquips()) if (owned.second.id == id) {
+                        pUser->AddEquipMoney(recipe->tar.num);
+                        dropped.push_back(recipe->tar);
+                        salvaged = true;
+                        return true;
+                    }
+                }
+            }
+            if (whole && bag.GetPetEquips().size() < 1000) {
+                if (!included && !tx->IncludeMissionEquip()) return false;
+                included = true;
+                if (!bag.AddEquip(pUser, id)) return false;
+                item.type = HDAT_EQUIP; item.typeId = id; item.num = 1;
+                dropped.push_back(item);
+            } else if (piece || whole) {
+                item.type = piece ? piece : HDAT_MONEY;
+                item.num = piece ? cfg->lootNum * (whole ? 10 : 1) : 1000;
+                awards.push_back(item);
+            }
+            return true;
+        };
+        if (!loot(cfg->lootEquip, cfg->lootPiece, Random(1,100) <= cfg->lootChance)) return false;
+        if (onRoute && cfg->lootBonus) {
+            const int offset = Random(0,3);
+            if (!loot(cfg->lootBonus + offset, cfg->lootPiece ? cfg->lootPiece - 3 + offset : 0, true)) return false;
+        }
+    }
+    MultiAward displayedAwards = awards;
+    displayedAwards.insert(displayedAwards.end(), dropped.begin(), dropped.end());
 	MergeAwardList(displayedAwards, chapterBoxAwards);
+    if (receivedEquipment) {
+        SAwardData equip;
+        equip.type = HDAT_EQUIP; equip.typeId = cfg->firstEquip; equip.num = 1;
+        displayedAwards.push_back(equip);
+    }
 	MakeMultiAwardMsg(displayedAwards, msg);
 	if(!tx)LogLocalTestMessageFingerprint("guanqia-result", msg);
 	m_curNodeId = 0;
@@ -1164,6 +1284,8 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
 			&&tx->Commit("chapter_win_batch",0,0,0);}
 		catch(const std::exception& e){cout<<"[Chapter] win: "<<e.what()<<endl;}
 		if(!ok)return false;
+        if (salvaged) pUser->SendUpdateMoney(HDAT_XingXiuJingHua);
+        m_nextLootNode = onRoute && cfg->type != 3 ? completedNode + 1 : 0;
 		if(addStar>0){
 			if(completedType==1){SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhu,pUser->GetRoleId(),m_guanQiaZhuScore.allStar);SendCJHotPointStatus(pUser);}
 			else if(completedType==2)SingletonCRankMgr::instance().UpdateData(CRankMgr::ERT_GuanKa_Zhi,pUser->GetRoleId(),m_guanQiaZhiScore.allStar);
@@ -1365,7 +1487,8 @@ void CUserGuanQia::TiaoZhanLieZhuan(CUser* pUser, CNetMessage &msg)
 	ShareUserPtr ptrUser = SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId());
 	pFight->AddUserGroupToFight(ptrUser);
 	pFight->AddMonsterWithFightId(cfg->fightId);
-	
+	if (!cfg->name.empty()) pFight->SetGroupShowName(CFight::EGT_GROUP2, cfg->name.c_str());
+
 	SFastFightResult result;
 	pFight->BeginFastFight(result, true, pUser->GetSock());
 	// op=25 is a request/ack pair.  The battle result and chapter reward are

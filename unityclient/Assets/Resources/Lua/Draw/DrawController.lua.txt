@@ -33,6 +33,14 @@ end
 
 function M.draw(kind, drawType)
     if M.pendingKind ~= nil then return end
+    if kind == 4 then
+        local req = Protocol.newMessage(Protocol.PET_RANDOM_DRAW)
+        req:WriteByte(4)
+        req:WriteByte(drawType)
+        Bridge:Send(req)
+        return
+    end
+    if kind ~= 2 then return end
     M.pendingKind = kind
     Bridge:SetDrawPending(kind)
     local message = Protocol.newMessage(Protocol.PET_RANDOM_DRAW)
@@ -63,11 +71,18 @@ local function readReward(message)
     return reward
 end
 
+local ranks = {}
+function M.getTier(q) return (table.unpack or unpack)(ranks[q]) end
+
 local function readInfo(message)
     local count = message:ReadByte()
     Bridge:BeginDrawPoolUpdate(count)
     for _ = 1, count do
         Bridge:AddDrawPool(message:ReadByte(), message:ReadUInt(), message:ReadUInt(), message:ReadByte())
+    end
+    local chapter = message:ReadByte()
+    for quality=4,7 do
+        ranks[quality]={chapter, message:ReadByte(), message:ReadByte(), message:ReadUShort(), message:ReadByte()}
     end
     if message.Remaining ~= 0 then Bridge:Fail("Draw /224 op=1 unread bytes: " .. tostring(message.Remaining)); return end
     Bridge:EndDrawPoolUpdate(M.validation)
@@ -102,12 +117,14 @@ local function readResult(message)
     end
     if message.Remaining ~= 0 then Bridge:Fail("Draw /224 op=2 unread bytes: " .. tostring(message.Remaining)); return end
     Bridge:EndDrawResult(M.validation)
+    requestInfo() -- Refresh pity once per completed draw, never on a snapshot.
 end
 
 function M.onPacket(command, message)
     if command ~= Protocol.PET_RANDOM_DRAW then return false end
     local op = message:ReadByte()
-    if op == 1 then readInfo(message); return true end
+    if op == 4 then message:ReadByte() end -- echoed request hero id before the snapshot
+    if op == 1 or op == 4 then readInfo(message); return true end
     if op == 2 then readResult(message); return true end
     if op == 3 then
         if message.Remaining >= 4 then message:ReadInt() end

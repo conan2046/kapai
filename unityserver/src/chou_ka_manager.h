@@ -95,13 +95,22 @@ public:
 	void InitChouKa();
 	void ResetChouKa();
 	// 获取当前属性
-	bool GetChouKaMsg(CNetMessage& msg);
+	bool GetChouKaMsg(CUser* user, CNetMessage& msg);
+	bool SetWish(CUser* user, CNetMessage& msg);
+	bool StoryRecruit(CUser* user, uint16 id);
+	uint8 Cleared(CUser* user) const;
 	// 抽卡
 	bool ChouKa(CUser* user, CNetMessage& msg);
 
 	ChouKaJiLu* GetChouKaJiLu(uint8 type);
 private:
 	ChouKaJiLuMap m_chouKa;
+	uint16 wishes[4] = {};
+	uint8 misses[4] = {};
+	uint8 pity[3] = {};
+	uint8 starter = 0;
+	uint8 legacyRemainder = 0;
+	bool Roll(CUser*, uint8, SAwardData&);
 };
 
 #endif

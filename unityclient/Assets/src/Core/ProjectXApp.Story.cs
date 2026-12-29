@@ -311,6 +311,37 @@ namespace ProjectX.Core
             if(storyPlacementErrors.Add(error))Debug.LogError("[Story placement] "+error);
             return false;
         }
+        // A returning player may already have given the tutorial weapon to another hero.
+        // Point to its actual wearer first. Only the normal equipment event completes the step.
+        int StoryEquipmentPosition(JObject step, out bool removeFirst)
+        {
+            int target=services.Formation.GetDisplayPosition(step.Value<int>("param1"));
+            uint uid=storyState.Value<uint>("equip_uid");
+            removeFirst=false;
+            if(uid!=0 && services.HeroEquipment.TryGet(uid,out var weapon)
+               && weapon.FormationPosition>0 && weapon.FormationPosition!=target)
+            {
+                removeFirst=true;
+                return weapon.FormationPosition;
+            }
+            return target;
+        }
+
+        bool storyWaitingForCultivation;
+        int storySelectionTarget;
+        bool storyRemovingWeapon;
+
+        bool BlockWrongTutorialSlot(int formationPosition, int slot)
+        {
+            if(storySteps==null || !storySteps.TryGetValue(CurrentStoryStep,out var step)
+                || step.Value<int>("action_type")!=6 || slot!=step.Value<int>("param2"))return false;
+            int expected=StoryEquipmentPosition(step,out bool removeFirst);
+            if(expected<=0 || formationPosition==expected)return false;
+            int row=services.Formation.GetCombatPositionForDisplaySlot(expected);
+            if(row<=0)return false;
+            ShowToast(removeFirst?$"请先卸下第{row}位神将的教学武器":$"请先为第{row}位神将穿戴教学武器");
+            return true;
+        }
         void ShowStoryGuide(JObject step)
         {
             if(IsErrorVisible){storyGuide?.SetVisible(false);return;}
@@ -318,11 +349,27 @@ namespace ProjectX.Core
             GameObject required=forced?FindStoryRequiredTarget(step.Value<string>("target_node")):null;
             if(forced && (required==null || !required.activeInHierarchy))
             {ClearStoryRequiredButton();storyGuide?.SetVisible(false);return;}
-            if(forced && !BindStoryRequiredButton(required,step.Value<int>("id")))
+            int selectionTarget=0;
+            bool removeFirst=false;
+            if(forced && step.Value<int>("action_type")==6 && heroPresenter!=null)
+            {
+                if(IsHeroEquipmentSurfaceVisible){storyGuide?.SetVisible(false);return;}
+                int position=services.Formation.GetCombatPositionForDisplaySlot(StoryEquipmentPosition(step,out removeFirst));
+                if(position>0 && heroPresenter.SelectedPosition!=position)
+                {
+                    var row=heroPresenter.FormationButton(position);
+                    if(row==null || !row.gameObject.activeInHierarchy){storyGuide?.SetVisible(false);return;}
+                    required=row.gameObject;
+                    selectionTarget=position;
+                }
+            }
+            if(selectionTarget!=0 || removeFirst)ClearStoryRequiredButton();
+            else if(forced && !BindStoryRequiredButton(required,step.Value<int>("id")))
             {storyGuide?.SetVisible(false);return;}
             if(step.Value<int>("action_type")==8){storyGuide?.SetVisible(false);return;}
             if(step.Value<int>("action_type")==2 &&
-               (worldView?.GameObject.activeInHierarchy==true || worldStageView?.GameObject.activeInHierarchy==true ||
+               (services.UiStack.Current!=mainView || shopHubOpen ||
+                worldView?.GameObject.activeInHierarchy==true || worldStageView?.GameObject.activeInHierarchy==true ||
                 worldMapView?.GameObject.activeInHierarchy==true))
             {storyGuide?.SetVisible(false);return;}
             if(worldBattleInFlight||worldBattlePlaybackCoroutine!=null||worldBattleRuntime.PendingResult){storyGuide?.SetVisible(false);return;}
@@ -355,13 +402,21 @@ namespace ProjectX.Core
                 // The effect's pivot is not its visual centre; align centres in world space.
                 AlignStoryGuideCenter(effectRect,targetRect);
             }
-            if(!configurationChanged)return;
-            bg.GetComponent<RectTransform>().anchoredPosition=hintPosition;
-            effect.SetActive(visible==1 && aimWorld);
+            // The first breakthrough can become available without changing story step or page.
+            bool waiting=forced && step.Value<int>("action_type")==10 && !storyRequiredButton.interactable;
+            if(!configurationChanged && waiting==storyWaitingForCultivation && selectionTarget==storySelectionTarget && removeFirst==storyRemovingWeapon)return;
+            storySelectionTarget=selectionTarget;
+            storyRemovingWeapon=removeFirst;
+            storyWaitingForCultivation=waiting;
+            if(configurationChanged)bg.GetComponent<RectTransform>().anchoredPosition=hintPosition;
+            effect.SetActive(!waiting && visible==1 && aimWorld);
             bg.SetActive(true);
             leftImage.SetActive(side==1);leftText.SetActive(side==1);
             rightImage.SetActive(side==2);rightText.SetActive(side==2);
-            string hint=step.Value<string>("hint");
+            string hint=waiting?"修为自动积累，满后即可升级。":step.Value<string>("hint");
+            if(selectionTarget!=0)
+                hint=removeFirst?$"先选第{selectionTarget}位，卸下教学武器。":$"请选择第{selectionTarget}位神将，再穿戴武器。";
+            else if(removeFirst)hint="点击武器栏，先卸下教学武器。";
             leftText.GetComponent<Text>().text=hint;rightText.GetComponent<Text>().text=hint;
             var button=bg.GetComponent<Button>();
             button.onClick.RemoveAllListeners();

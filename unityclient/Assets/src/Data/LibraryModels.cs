@@ -61,6 +61,14 @@ namespace ProjectX.Data
         public bool Activated(int book) => Books.Contains(book);
         public int Quantity(int book) => Owned.FirstOrDefault(p => p.Length == 2 && p[0] == book)?[1] ?? 0;
     }
+    public sealed class LibraryDropSource
+    {
+        [JsonProperty("event_kind")] public string Kind;
+        [JsonProperty("enabled")] public int Enabled;
+        [JsonProperty("chance_bp")] public int Chance;
+        [JsonProperty("quantity")] public int Quantity;
+    }
+
     public sealed class LibraryCatalogData
     {
         public IReadOnlyList<LibraryRealmDefinition> Realms { get; }
@@ -78,6 +86,12 @@ namespace ProjectX.Data
                     || !Realms.Any(r => r.Id == set.Realm) || set.Books.Any(id => !Books.ContainsKey(id) || Books[id].Set != set.Id))
                     throw new InvalidOperationException("藏书套装配置错误");
         }
+        public static LibraryDropSource ReadDropSource(string kind) =>
+            Read<LibraryDropSource>("dongfu_library_source").SingleOrDefault(x => x.Enabled == 1 && x.Kind == kind);
+
+        public static int ReadBookIconItem() =>
+            Read<LibraryBookDefinition>("dongfu_book").First(x => x.Enabled == 1).Item;
+
         private static T[] Read<T>(string name)
         {
             var asset = Resources.Load<TextAsset>("ProjectXData/Configs/" + name);

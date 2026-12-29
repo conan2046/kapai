@@ -101,6 +101,13 @@ bool ShopCfgManager::InitShopItemCfg()
 		{
 			cfg.percent.push_back(_arr1[ai].GetInt());
 		}
+		if (data.HasMember("first_price"))
+		{
+			if (type != 1 || cfg.cost.size() != 1 || cfg.buyNum.value || cfg.percent.size() != 1
+				|| cfg.percent[0] != 100 || !data["first_price"].IsUint()) return false;
+			cfg.firstPrice = data["first_price"].GetUint();
+			if (!cfg.firstPrice || cfg.firstPrice >= cfg.cost[0].costValue) return false;
+		}
 		ReadMultiTypeValue(data[titleArrs[8]], cfg.buyCond);
 		ReadMultiTypeValue(data[titleArrs[9]], cfg.showCond);
 		ShopGridWeightCfgMap* sg = GetShopWeightCfg(type);
@@ -258,6 +265,17 @@ void UserShopManager::LoadData(CUser* pUser, const char * str)
 		}
 		else
 		{
+			// Retire only missing offers. Keep valid purchases and refresh counters on both shelves.
+			if (it->first == 1 || it->first == 2)
+			{
+				for (auto cur = tmp->items.begin(); cur != tmp->items.end(); )
+				{
+					if (!sShopCfgManager.GetShopItemCfg(cur->first)) cur = tmp->items.erase(cur);
+					else ++cur;
+				}
+				tmp->FillMissingGrids(it->first, pUser);
+				continue;
+			}
 			bool hasInvalidItem = false;
 			for (UserShopGridMapIt gridIt = tmp->items.begin(); gridIt != tmp->items.end(); ++gridIt)
 			{
@@ -344,7 +362,21 @@ void UserShopManager::CheckShopFreeCnt(CUser* pUser)
 
 void UserShopGrids::RefreshGrids(uint8 type, CUser* pUser)
 {
-	items.clear();
+	// A first-price SKU owns a per-save purchase bit, not a daily limit.
+	UserShopGridMap retained;
+	if (type == 1)
+	{
+		for (const auto& entry : items)
+		{
+			ShopItemCfg* cfg = sShopCfgManager.GetShopItemCfg(entry.first);
+			if (cfg && cfg->firstPrice && entry.second.cnt)
+			{
+				retained[entry.first] = entry.second;
+				retained[entry.first].cnt = 1;
+			}
+		}
+	}
+	items.swap(retained);
 	FillMissingGrids(type, pUser);
 }
 
@@ -441,7 +473,10 @@ void UserShopManager::GetShopMsg(CUser* pUser, CNetMessage & msg)
 		return;
 	CheckShopFreeCnt(pUser);
 	msg << PRO_SUCCESS;
-	if (shop->items.empty())
+	// Fixed shop entries can unlock during this session. Preserve existing purchase counts.
+	if (type == 1)
+		shop->FillMissingGrids(type, pUser);
+	else if (shop->items.empty())
 		shop->RefreshGrids(type, pUser);
 	shop->MakeMsg(msg);
 }
@@ -467,7 +502,8 @@ void UserShopManager::BuyShopItem(CUser* pUser, CNetMessage& msg)
 	if (gcfg == NULL)
 		return;
 
-	if (num == 0 || num > 65535 - cnt || gcfg->percent.empty() || gcfg->cost.empty()
+	if ((gcfg->firstPrice && (type != 1 || grid == NULL)) ||
+		num == 0 || num > 65535 - cnt || gcfg->percent.empty() || gcfg->cost.empty()
 		|| (gcfg->buyNum.value > 0 && cnt + num > gcfg->buyNum.value))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0198, TIPS_FAILURE_COLOR);
@@ -492,7 +528,15 @@ void UserShopManager::BuyShopItem(CUser* pUser, CNetMessage& msg)
 	MultiCost cost = gcfg->cost;
 	for (size_t i = 0; i < cost.size(); i++)
 	{
-		cost[i].costValue *= sumPer;
+		if (gcfg->firstPrice)
+		{
+			// The first bundle only. Keep the remaining bundles at full price.
+			int64 total = static_cast<int64>(cost[i].costValue) * (cnt ? num : num - 1)
+				+ (cnt ? 0 : gcfg->firstPrice);
+			if (total > INT_MAX) { msg << PRO_ERROR << MakeStringColor(LANGUAGE_ZQX_0198, TIPS_FAILURE_COLOR); return; }
+			cost[i].costValue = static_cast<int>(total);
+		}
+		else cost[i].costValue *= sumPer;
 	}
 	// Keep a local item purchase, including any overflow mail, in one transaction.
 	std::unique_ptr<CUnityCurrencyEventTransaction> purchase;

@@ -124,6 +124,9 @@ namespace ProjectX.UI
         public event Action<int> SelectionChanged;
         private int notifiedSelection = -1;
         public int SelectedPosition => selectedPosition;
+        private readonly Button[] formationButtons = new Button[5];
+        public Button FormationButton(int position) => position >= 1 && position <= formationButtons.Length
+            ? formationButtons[position - 1] : null;
         public bool HasVisibleSkillIcon => skillIcon != null && skillIcon.enabled && skillIcon.sprite != null;
         public string VisibleSkillName => skillName != null ? skillName.text : string.Empty;
         public int VisibleEquipmentSlotCount => CountVisibleSlotIcons(1, 4);
@@ -233,6 +236,7 @@ namespace ProjectX.UI
             if (add != null) add.gameObject.SetActive(!occupied && !isLocked);
             if (locked != null) locked.gameObject.SetActive(isLocked);
             Button rowButton = row.GetComponent<Button>() ?? row.gameObject.AddComponent<Button>();
+            formationButtons[slot.Position - 1] = rowButton;
             Image hitArea = row.GetComponent<Image>() ?? row.gameObject.AddComponent<Image>();
             hitArea.enabled = true;
             hitArea.color = new Color(1f, 1f, 1f, 0.001f);
@@ -354,7 +358,8 @@ namespace ProjectX.UI
             });
             Bind("Layer/EquipUI/Bg/bg/Image_bg/Button1", () =>
             {
-                if (selectedId > 0) openEnhanceMaster(selectedPosition);
+                int position = formation.GetDisplayPosition(selectedId);
+                if (position > 0) openEnhanceMaster(position);
             });
             Bind("Layer/EquipUI/Bg/bg/Image_bg/Button2", () =>
             {
@@ -369,7 +374,8 @@ namespace ProjectX.UI
                 int captured = slot;
                 Bind($"Layer/EquipUI/Bg/bg/EquipIcon{slot}", () =>
                 {
-                    if (selectedId > 0) openEquipmentSlot(selectedPosition, captured);
+                    int position = formation.GetDisplayPosition(selectedId);
+                    if (position > 0) openEquipmentSlot(position, captured);
                 });
             }
         }
@@ -398,6 +404,7 @@ namespace ProjectX.UI
         {
             int authorityPosition = selectedId > 0 ? formation.GetCombatPosition(selectedId) : 0;
             if (authorityPosition > 0) selectedPosition = authorityPosition;
+            int equipmentPosition = formation.GetDisplayPosition(selectedId);
             for (int slot = 1; slot <= 6; slot++)
             {
                 GameObject iconHost = detailView.FindNode($"Layer/EquipUI/Bg/bg/EquipIcon{slot}/IconBase");
@@ -409,7 +416,7 @@ namespace ProjectX.UI
                 if (slot <= 4)
                 {
                     HeroEquipmentRecord item = equipment.Items.FirstOrDefault(value =>
-                        value.FormationPosition == selectedPosition && value.Slot == slot);
+                        equipmentPosition > 0 && value.FormationPosition == equipmentPosition && value.Slot == slot);
                     if (item.Uid > 0)
                     {
                         sprite = resources.LoadEquipmentIcon(item.Definition.Picture);
@@ -420,7 +427,7 @@ namespace ProjectX.UI
                 else
                 {
                     FaBaoRecord item = faBao.Items.FirstOrDefault(value =>
-                        value.FormationPosition == selectedPosition
+                        equipmentPosition > 0 && value.FormationPosition == equipmentPosition
                         && (value.Slot == slot || value.Slot + 4 == slot));
                     if (item.Uid > 0)
                     {

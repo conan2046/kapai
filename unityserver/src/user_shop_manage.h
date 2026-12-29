@@ -28,6 +28,7 @@ struct ShopItemCfg
 	ShopItemCfg()
 		: id(0)
 		, weight(0)
+		, firstPrice(0)
 	{
 		cost.clear();
 		percent.clear();
@@ -39,6 +40,7 @@ struct ShopItemCfg
 	uint16 id;
 	SAwardData item;
 	uint16 weight;
+	uint32 firstPrice;
 	MultiCost cost;
 	vector<uint16> percent;
 	TypeValue buyNum;

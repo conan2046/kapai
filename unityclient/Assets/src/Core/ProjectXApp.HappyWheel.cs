@@ -161,8 +161,8 @@ namespace ProjectX.Core
             services.ShopCatalog.TryGetServerItemPresentation(reward.Type,
                 out string description, out string source);
             var lines = new List<string> { reward.Name, $"数量：{reward.Amount}" };
-            if (!string.IsNullOrWhiteSpace(description)) lines.Add(description);
-            if (!string.IsNullOrWhiteSpace(source)) lines.Add(source);
+            if (!string.IsNullOrWhiteSpace(description) && !lines.Contains(description.Trim())) lines.Add(description.Trim());
+            if (!string.IsNullOrWhiteSpace(source) && !lines.Contains(source.Trim())) lines.Add(source.Trim());
             EnsureErrorPresenter();
             errorPresenter.Show("道具详情", string.Join("\n", lines));
         }

@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Read-UnityVisualExcel.ps1')
 . (Join-Path $PSScriptRoot 'ItemStackRules.ps1')
 . (Join-Path $PSScriptRoot 'UnityFunctionData.ps1')
+$shopOnly=$Group -eq 'Shop'
 $worldOnly=$Group -eq 'WorldRewards'
 $eventOnly=$Group -eq 'GlobalEvents'
 $storyOnly=$Group -eq 'Story'
@@ -28,7 +29,7 @@ $worldRegistered=@($manifest.groups | Where-Object group -eq 'WorldRewards').Cou
 $includeWorld=$worldOnly -or ($worldRegistered -and $Group -eq 'All')
 if($includeWorld){. (Join-Path $PSScriptRoot 'UnityWorldRewardData.ps1')}
 $groups=@($manifest.groups | Where-Object { -not $itemOnly -and $_.group -notin @('WorldRewards','GlobalEvents','Story') -and ($Group -eq 'All' -or $_.group -eq $Group -or ($Group -eq 'DongFu' -and $_.group -eq 'LibraryRealm')) })
-if(-not $groups.Count -and -not $itemOnly -and -not $worldOnly -and -not $eventOnly -and -not $storyOnly -and -not $uiRegistryOnly){throw "Unknown Unity data group: $Group"}
+if(-not $shopOnly -and -not $groups.Count -and -not $itemOnly -and -not $worldOnly -and -not $eventOnly -and -not $storyOnly -and -not $uiRegistryOnly){throw "Unknown Unity data group: $Group"}
 $writes = [Collections.Generic.List[object]]::new()
 $deletes = [Collections.Generic.List[string]]::new()
 $schemaPath = Join-Path $Root 'unityserver/sql/sqlite/001_initial_schema.sql'
@@ -42,6 +43,27 @@ function Add-Write([string]$Relative, [string]$Content, [string]$Reference) {
     $writes.Add(@{ path=(Join-Path $Root $Relative); content=$Content; bytes=$bytes })
 }
 $itemRows=$null
+if($shopOnly -or $Group -eq 'All'){
+    # One authoritative catalog for both the displayed and the charged price.
+    $catalog=[IO.File]::ReadAllText((Join-Path $Root 'unitydata/export/server/authoritative/json/shop.json'))
+    $goods=ConvertFrom-Json -InputObject $catalog -AsHashtable
+    $ids=@{}
+    foreach($row in $goods){
+        if($ids.ContainsKey($row.id)){throw "Duplicate shop item $($row.id)"}
+        $ids[$row.id]=$true
+        if($row.Contains('first_price') -and ($row.type -ne 1 -or $row.first_price -isnot [long] -or
+           $row.first_price -le 0 -or $row.price.Count -ne 1 -or $row.first_price -ge $row.price[0][2] -or
+           $row.price_real.Count -ne 1 -or $row.price_real[0] -ne 100 -or $row.count.Count)){throw "Invalid shop first_price $($row.id)"}
+    }
+    if($Mode -ne 'Client'){
+        Add-Write 'unitydata/export/server/generated/json_server/shop.json' $catalog $null
+        if($ApplyRuntime){Add-Write 'unityserver/config/json/shop.json' $catalog $null}
+    }
+    if($Mode -ne 'Server'){
+        Add-Write 'unitydata/export/client/source/Configs/shop.json' $catalog $null
+        if($ApplyRuntime){Add-Write 'unityclient/Assets/Resources/ProjectXData/Configs/shop.json' $catalog $null}
+    }
+}
 if($includeItems){$itemRows=Get-UnityItemRows $Root;Add-UnityItemWrites $itemRows}
 if($includeWorld){$worldData=Get-UnityWorldRewardData $Root;Add-UnityWorldRewardWrites $worldData}
 if($includeEvents){$eventData=Get-UnityGlobalEventData $Root;Add-UnityGlobalEventWrites $eventData}
@@ -261,6 +283,17 @@ foreach ($g in $groups) {
         $sourceWorkbook=if($s.workbook){$s.workbook}else{$g.workbook}
         $tables[$s.name]=Read-Rows $s (Join-Path $Root ('unitydata/excel/'+$sourceWorkbook))
     }
+    if($g.group -eq 'YouLiCost'){
+        foreach($row in $tables.Sheet1){
+            # The legacy server reserves name as a numeric placeholder and expects a list of cost triples.
+            $row.name=0
+            if($row.interval -lt 1 -or ($row.id -eq 1 -and $row.cost.Count)){throw "Invalid free travel row $($row.id)"}
+            if($row.id -ne 1){
+                if($row.cost.Count -ne 3 -or $row.cost[0] -ne 60001 -or $row.cost[1] -ne 0 -or $row.cost[2] -lt 1){throw "Invalid paid travel row $($row.id)"}
+                $row.cost=,@($row.cost)
+            }
+        }
+    }
     Check-Group $g.group $tables
     if ($g.group -eq 'Function' -and $Mode -in @('Both','Client')) { Add-UnityFunctionClientWrites $tables.function }
     foreach ($output in $g.retiredJsonOutputs) {
@@ -365,4 +398,4 @@ foreach ($w in $writes) {
     [IO.File]::WriteAllBytes($w.path,$bytes)
 }
 if (-not $ValidateOnly) { foreach ($path in $deletes) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path } } }
-Write-Output ('Unity data groups={0}; mode={1}; outputs={2}; validated={3}' -f $(if($itemOnly -or $worldOnly -or $eventOnly -or $storyOnly -or $uiRegistryOnly){$Group}else{(@($groups.group)+$(if($includeWorld){'WorldRewards'})+$(if($includeEvents){'GlobalEvents'})+$(if($includeUiRegistry){'UiRegistry'})) -join ','}),$Mode,$writes.Count,$ValidateOnly.IsPresent)
+Write-Output ('Unity data groups={0}; mode={1}; outputs={2}; validated={3}' -f $(if($shopOnly -or $itemOnly -or $worldOnly -or $eventOnly -or $storyOnly -or $uiRegistryOnly){$Group}else{(@($groups.group)+$(if($includeWorld){'WorldRewards'})+$(if($includeEvents){'GlobalEvents'})+$(if($includeUiRegistry){'UiRegistry'})) -join ','}),$Mode,$writes.Count,$ValidateOnly.IsPresent)

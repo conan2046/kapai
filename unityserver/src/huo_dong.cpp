@@ -7017,8 +7017,8 @@ bool CHuoDongAwardManager::AddZhaDanAward(CUser *pUser, uint32 count, uint8 type
 			const SZhaDanInfo& reward=(*info)[index];
 			if(reward.award<60000){if(!pUser->AddBangDingPackage(reward.award,reward.num,NULL,"转盘奖励：背包已满"))return false;}
 			else if(reward.award==HDAT_MONEY)pUser->AddMoney(reward.num);
-			else if(reward.award==HDAT_BANG_YB){if(!pUser->AddTongBao(reward.num,1))return false;}
-			else if(reward.award==HDAT_YB){if(!pUser->AddTongBao(reward.num))return false;}
+			// Single-player currency rewards use the same wallet as the shop.
+			else if(reward.award==HDAT_BANG_YB || reward.award==HDAT_YB){if(!pUser->AddTongBao(reward.num))return false;}
 			else return false;
 		}
 		else if (count == 50)
@@ -7056,7 +7056,8 @@ void CHuoDongAwardManager::GetHistory(CUser *pUser, SZhaDanInfo *info, vector<st
 	}
 	else if(info->award == HDAT_BANG_YB)
 	{
-		snprintf(goods,sizeof(goods),LANGUAGE_TRANSFORM_132,ITEM_NAME_COLOR,info->num);
+		const char *format = info->type == m_happyWheelConfig.rewardType ? LANGUAGE_TRANSFORM_133 : LANGUAGE_TRANSFORM_132;
+		snprintf(goods,sizeof(goods),format,ITEM_NAME_COLOR,info->num);
 	}
 	else if(info->award == HDAT_PET)
 	{

@@ -36,6 +36,13 @@ namespace ProjectX.Core
         public void EndBagUpdate()
         {
             services.Bag.Replace(pendingBagItems);
+            // Stay on the search screen if the requested token is absent from the fresh snapshot.
+            if (pendingBagSelectionItemId > 0 && services.Bag.GetTotalQuantityByItemId(pendingBagSelectionItemId) == 0)
+            {
+                pendingBagSelectionItemId = 0;
+                ShowToast("没有寻宝令，请等待寻宝次数恢复", 3f);
+                return;
+            }
             if (worldStaminaUsePending)
             {
                 ShowWorldStaminaItemFromSnapshot();
@@ -111,10 +118,10 @@ namespace ProjectX.Core
                 pendingBagSelectionItemId = 0;
                 if (!bagPresenter.SelectItem(itemId))
                 {
-                    ShowToast("背包中没有搜宝令（道具 402）", 3f);
+                    ShowToast("背包中没有寻宝令", 3f);
                     SetStatus("XunBao search token item 402 is not available in the authoritative bag.");
                 }
-                else ShowToast("已定位搜宝令，请点击使用补充搜索次数", 3f);
+                else ShowToast("已定位寻宝令，请点击使用补充搜索次数", 3f);
             }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             WriteBagGraphicCensusOnce();
@@ -241,11 +248,20 @@ namespace ProjectX.Core
             ref int picture, ref int quality, ref int useType, ref int useJump, ref int sortPriority,
             ref int itemType, ref string itemFrom)
         {
-            if (!string.IsNullOrEmpty(name)) return;
-            EquipmentMaterialDefinition item = services.EquipmentCatalog.GetItem(itemId);
-            if (item == null) return;
-            name=item.Name;description=item.Description;picture=item.Picture;quality=item.Quality;
-            useType=item.UseType;useJump=item.UseJump;sortPriority=item.SortPriority;itemType=item.Type;itemFrom=item.ItemFrom;
+            // The legacy Lua catalog lacks the maintained offline consumable descriptions.
+            if (itemId == 500 || itemId == 401 || ShopCatalog.UsesNativePresentation(itemId) || string.IsNullOrEmpty(name))
+            {
+                EquipmentMaterialDefinition item = services.EquipmentCatalog.GetItem(itemId);
+                if (item == null) return;
+                name=item.Name;description=item.Description;picture=item.Picture;quality=item.Quality;
+                useType=item.UseType;useJump=item.UseJump;sortPriority=item.SortPriority;itemType=item.Type;itemFrom=item.ItemFrom;
+            }
+            if (itemType == 11)
+            {
+                alchemyCatalog = alchemyCatalog ?? new AlchemyCatalog();
+                if (alchemyCatalog.Manuals.TryGetValue(itemId, out var manual))
+                    description = manual.ManualDescription;
+            }
         }
         public int GetBagCount() => services.Bag.Count;
         public int GetBagQuantity(int slot) => services.Bag.GetQuantity(slot);

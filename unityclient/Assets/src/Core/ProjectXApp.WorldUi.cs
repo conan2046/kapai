@@ -746,7 +746,7 @@ namespace ProjectX.Core
             worldOutcomePresenter = worldOutcomePresenter ?? new WorldOutcomePresenter(worldView,
                 worldBattleResultView, worldBattleStatisticsView, statisticsFrameTemplate,
                 services.Rewards, services.Resources, services.Player, services.Heroes,
-                ActiveBattleReplayStore,
+                services.EquipmentCatalog, ActiveBattleReplayStore,
                 OnWorldBattleResultContinue,
                 ReplayBattleOutcomeControl,
                 ShowWorldBattleStatisticsUnavailable, ShowWorldBattleReviveUnavailable,

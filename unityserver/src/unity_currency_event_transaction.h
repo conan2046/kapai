@@ -15,6 +15,7 @@ public:
     bool IncludeTravel();
     bool IncludeMissionEquip();
     bool IncludeBattle();
+    bool IncludeRecruit();
     bool ApplyAwards(const MultiAward& awards,const char* overflowMessage);
     bool Queue(const char* source,uint16 type,int value,int parameter);
     bool Commit(const char* source,uint16 type,int value,int parameter);
@@ -31,7 +32,7 @@ private:
     std::map<uint16,uint32> saved32;
     std::map<uint16,uint64> saved64;
     std::bitset<CUser::MAX_BITSET> savedBits;
-    std::string savedPackage;
+    std::string savedPackage, savedRecruit;
     SUnityLibraryState savedLibrary;
     std::list<std::string> savedDrawHistory;
     bool savedHistoryInit,includeInventory;

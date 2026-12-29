@@ -131,6 +131,18 @@ namespace ProjectX.Data
             Changed?.Invoke();
         }
 
+        // Equipment, artifacts and mastery use the display lineup even after a tactical swap.
+        public int GetDisplayPosition(int heroId) => heroId > 0 ? displayHeroes.IndexOf(heroId) + 1 : 0;
+
+        public int GetDisplayHeroAt(int position) =>
+            position > 0 && position <= displayHeroes.Count ? displayHeroes[position - 1] : 0;
+
+        public int GetCombatPositionForDisplaySlot(int position)
+        {
+            int heroId = GetDisplayHeroAt(position);
+            return heroId > 0 ? GetCombatPosition(heroId) : 0;
+        }
+
         public int GetCombatPosition(int heroId)
         {
             int index = combatHeroes.IndexOf(heroId);

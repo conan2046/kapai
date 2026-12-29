@@ -168,7 +168,7 @@
                 for(int part=1;part<=4;++part){auto* value=equipment.GetEqiup(worn.at(part));auto* cfg=value?sCItemCfgManager.GetEquipCfg(value->id):nullptr;
                     if(!cfg || cfg->part!=part || cfg->suit!=suit)return false;
                     if(part>1)loadoutRows+=",";
-                    loadoutRows+="["+std::to_string(part)+","+std::to_string(value->uid)+","+std::to_string(value->id)+","+std::to_string(value->specialAffixId)+","+std::to_string(value->specialAffixTier)+"]";
+                    loadoutRows+="["+std::to_string(part)+","+std::to_string(value->uid)+","+std::to_string(value->id)+","+std::to_string(value->affixIds[0])+","+std::to_string(value->tiers[0])+"]";
                 }
                 loadoutRows+="],\"artifacts\":["+std::to_string(firstArtifact)+","+std::to_string(secondArtifact)
                     +"],\"core_inputs\":["+std::to_string(basic.attackEx)+","+std::to_string(basic.attackRatio)+","+std::to_string(basic.maxHpEx)+","+std::to_string(basic.maxHpRatio)+"]}";

@@ -1,5 +1,6 @@
 #include "pet_equip_manage.h"
 #include "gameplay_path.h"
+#include "loot_filter.h"
 #include "global_event.h"
 #include "unity_currency_event_transaction.h"
 #include "init.h"
@@ -111,7 +112,7 @@ void WearEquipSuit::CalcAttr(CEquipManeger& mgr)
 				break;
 
 			AddToAttrList(sumAttr, equip->baseAttr);
-			MergeAttrList(sumAttr, equip->qhAttr);
+            MergeAttrList(sumAttr, equip->qhAttr);
 			MergeAttrList(sumAttr, equip->jlAttr);
 			MergeAttrList(sumAttr, equip->jxAttr);
 			MergeAttrList(sumAttr, equip->szAttr);
@@ -286,38 +287,6 @@ EquipAffixCfg* CItemCfgManager::GetEquipAffixCfg(uint16 id)
 	return it == m_equipAffixCfgs.end() ? NULL : &it->second;
 }
 
-static bool IsEquipAffixRuntimeEnabledV1(uint16 id)
-{
-	const auto* config = sCItemCfgManager.GetEquipAffixCfg(id);
-	return config != NULL && config->passiveSkillId > 0;
-}
-
-bool CItemCfgManager::RollEquipAffix(uint8 part, uint8 quality, uint32 seed, uint16& affixId, uint8& tier) const
-{
-	affixId = 0;
-	tier = 0;
-	if (quality < 1 || quality > 7 || part < 1 || part > 4)
-		return false;
-	vector<uint16> pool;
-	for (EquipAffixCfgMapCIt it = m_equipAffixCfgs.begin(); it != m_equipAffixCfgs.end(); ++it)
-	{
-		if (quality >= it->second.qualityMin && it->second.IsPartAllowed(part)
-			&& IsEquipAffixRuntimeEnabledV1(it->first))
-			pool.push_back(it->first);
-	}
-	if (pool.empty())
-		return false;
-	// 装备UID和模板生成的seed保证旧装备迁移与重登结果可复现。
-	uint32 mixed = seed ^ (seed >> 16) ^ 0x9e3779b9u;
-	affixId = pool[mixed % pool.size()];
-	uint32 tierRoll = (mixed / pool.size()) % 100;
-	if (quality >= 7)
-		tier = tierRoll < 30 ? 3 : 2;
-	else
-		tier = tierRoll < 20 ? 2 : 1;
-	return true;
-}
-
 // 基础信息
 bool CItemCfgManager::InitEquipCfg()
 {
@@ -412,7 +381,17 @@ bool CItemCfgManager::InitComposeCfg()
 	}
 
 	{
-		const string file = "fabao_looting.json";
+        // The legacy dismantling table ends at red. Supply the equivalent
+        // gold recipes for both sets until an explicit override is present.
+        auto* recipes = GetComposeCfgMap(CPT_EQUIP_FJ);
+        if (recipes) for (uint16 id : {1501,1502,1503,1504,1511,1512,1513,1514}) {
+            if (!GetEquipCfg(id) || recipes->count(id) || !recipes->count(id-100)) continue;
+            ComposeCfg gold = recipes->at(id-100);
+            gold.costs[0].typeId = id;
+            gold.tar.num = 100000;
+            (*recipes)[id] = gold;
+        }
+        const string file = "fabao_looting.json";
 		std::ifstream lootingFile(GameplayPath("./json/" + file));
 		if (!lootingFile.good()
 		&& gyu::util::CIniFile::GetValue("local_test", "server", gConfigFile) == "1")
@@ -703,7 +682,7 @@ bool CItemCfgManager::InitFaBaoCfg()
 		const string file = "fabao.json";
 		//                             0     1         2       3           4                5            6       7
 		const char* titleArrs[] = { "id", "name", "quality", "attr", "atrr_qianghua", "attr_jinglian", "exp", "equip" };
-		const int typeArrs[] = { 0, 1, 0, 2, 2, 2, 0 };  // 0-int 1-string 2-array
+		const int typeArrs[] = { 0, 1, 0, 2, 2, 2, 0, 0 };  // 0-int 1-string 2-array
 		rapidjson::Document d;
 		rapidjson::Value _para;
 		if (!LoadJosnValue(file, titleArrs, typeArrs, sizeof(typeArrs) / sizeof(int), d, _para))
@@ -865,8 +844,6 @@ CEquip::CEquip()
 	, curExp(0)
 	, strongCost(0)
 	, affixSeed(0)
-	, specialAffixId(0)
-	, specialAffixTier(0)
 	, affixLockMask(0)
 {
 	strongLevel.clear();
@@ -876,47 +853,123 @@ CEquip::CEquip()
 	szAttr.clear();
 }
 
+static bool IsEquipAffixRuntimeEnabledV1(uint16 id)
+{
+	const auto* config = sCItemCfgManager.GetEquipAffixCfg(id);
+	return config != NULL && config->passiveSkillId > 0;
+}
+
+bool CItemCfgManager::RollEquipAffix(uint8 part, uint8 quality, uint32 seed, uint16& affixId, uint8& tier) const
+{
+	affixId = 0;
+	tier = 0;
+	if (quality < 1 || quality > 7 || part < 1 || part > 4)
+		return false;
+	vector<uint16> pool;
+	for (EquipAffixCfgMapCIt it = m_equipAffixCfgs.begin(); it != m_equipAffixCfgs.end(); ++it)
+	{
+		if (quality >= it->second.qualityMin && it->second.IsPartAllowed(part)
+			&& IsEquipAffixRuntimeEnabledV1(it->first))
+			pool.push_back(it->first);
+	}
+	if (pool.empty())
+		return false;
+	// 装备UID和模板生成的seed保证旧装备迁移与重登结果可复现。
+	uint32 mixed = seed ^ (seed >> 16) ^ 0x9e3779b9u;
+	affixId = pool[mixed % pool.size()];
+	uint32 tierRoll = (mixed / pool.size()) % 100;
+	if (quality >= 7)
+		tier = tierRoll < 30 ? 3 : 2;
+    else if (quality == 6)
+        tier = tierRoll < 5 ? 3 : tierRoll < 55 ? 2 : 1;
+    else
+        tier = quality == 5 && tierRoll < 30 ? 2 : 1;
+	return true;
+}
+
+SSkillData CEquip::GetAffixSkill(int slot) const
+{
+    auto* line = slot >= 0 && slot < 3 ? sCItemCfgManager.GetEquipAffixCfg(affixIds[slot]) : nullptr;
+    return line && line->passiveSkillId && tiers[slot] ? SSkillData(line->passiveSkillId,tiers[slot]) : SSkillData();
+}
+
+namespace
+{
+    uint8 AffixCount(uint8 quality)
+    {
+        return quality >= 7 ? 3 : quality == 6 ? 2 : quality >= 4 ? 1 : 0;
+    }
+
+    uint8 TierCap(uint8 quality, int slot)
+    {
+        return slot == 0 ? (quality >= 6 ? 3 : quality == 5 ? 2 : 1) : slot == 1 ? 2 : 1;
+    }
+
+    bool AllowedAffix(const CEquipCfg& equip, uint16 id)
+    {
+        const auto* line = sCItemCfgManager.GetEquipAffixCfg(id);
+        return line && line->passiveSkillId && line->qualityMin <= equip.quality && line->IsPartAllowed(equip.part);
+    }
+
+    vector<uint16> AffixPool(const CEquipCfg& cfg, const CEquip& equip)
+    {
+        vector<uint16> ids;
+        for (const auto& entry : sCItemCfgManager.GetEquipAffixCfgs()) {
+            uint16 id = entry.first;
+            if (id != equip.affixIds[0] && id != equip.affixIds[1] && id != equip.affixIds[2] && AllowedAffix(cfg, id))
+                ids.push_back(id);
+        }
+        return ids;
+    }
+
+    uint32 AdvanceAffixSeed(uint32& seed)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        if (!seed) seed = 0x50415831u;
+        return seed ^ (seed >> 16) ^ 0x9e3779b9u;
+    }
+}
+
 void CEquip::InitSpecialAffix()
 {
-	CItemCfgManager& mgr = sCItemCfgManager;
-	CEquipCfg* equipCfg = mgr.GetEquipCfg(id);
-	if (equipCfg == NULL)
-		return;
-	if (specialAffixId != 0)
-	{
-		EquipAffixCfg* affixCfg = mgr.GetEquipAffixCfg(specialAffixId);
-		if (affixCfg != NULL && equipCfg->quality >= affixCfg->qualityMin
-			&& affixCfg->IsPartAllowed(equipCfg->part)
-			&& IsEquipAffixRuntimeEnabledV1(specialAffixId)
-			&& specialAffixTier >= 1 && specialAffixTier <= 3)
-			return;
-		specialAffixId = 0;
-		specialAffixTier = 0;
-	}
-	if (affixSeed == 0)
-		affixSeed = uid * 2654435761u ^ ((uint32)id * 2246822519u) ^ 0x50415831u;
-	mgr.RollEquipAffix(equipCfg->part, equipCfg->quality, affixSeed, specialAffixId, specialAffixTier);
+    const auto* cfg = sCItemCfgManager.GetEquipCfg(id);
+    if (!cfg) return;
+    if (!affixSeed) affixSeed = uid * 2654435761u ^ ((uint32)id * 2246822519u) ^ 0x50415831u;
+    const int count = AffixCount(cfg->quality);
+    std::set<uint16> kept;
+    for (int i = 0; i < 3; ++i) {
+        if (i >= count || !AllowedAffix(*cfg,affixIds[i]) || !tiers[i] ||
+            tiers[i] > TierCap(cfg->quality,i) || !kept.insert(affixIds[i]).second) {
+            affixIds[i] = 0;
+            tiers[i] = 0;
+        }
+    }
+    // Preserve legal old lines. Backfill from UID/template seed without advancing the paid roll stream.
+    uint32 state = affixSeed;
+    for (int i = 0; i < count; ++i) {
+        if (affixIds[i]) continue;
+        if (i == 0 && kept.empty()) {
+            sCItemCfgManager.RollEquipAffix(cfg->part,cfg->quality,state,affixIds[0],tiers[0]);
+            continue;
+        }
+        auto pool = AffixPool(*cfg,*this);
+        if (pool.empty()) break;
+        uint32 mixed = i ? AdvanceAffixSeed(state) : state ^ (state >> 16) ^ 0x9e3779b9u;
+        affixIds[i] = pool[mixed % pool.size()];
+        uint32 roll = (mixed / pool.size()) % 100;
+        uint8 tier = cfg->quality >= 7 ? (roll < 30 ? 3 : 2) :
+            cfg->quality == 6 ? (roll < 5 ? 3 : roll < 55 ? 2 : 1) :
+            (cfg->quality == 5 && roll < 30 ? 2 : 1);
+        tiers[i] = std::min(tier,TierCap(cfg->quality,i));
+    }
 }
 
 void CEquip::MakeAffixMsg(CNetMessage& msg) const
 {
-	msg << uid << affixSeed << specialAffixId << specialAffixTier << affixLockMask;
-	EquipAffixCfg* cfg = sCItemCfgManager.GetEquipAffixCfg(specialAffixId);
-	const auto descriptions=gEquipAffixTierDescriptions.find(specialAffixId);
-	if (cfg == NULL || specialAffixTier == 0 || specialAffixTier > 3 || descriptions==gEquipAffixTierDescriptions.end())
-	{
-		msg << string("") << string("") << string("") << (int)0 << (int)0;
-		return;
-	}
-	msg << cfg->key << cfg->name << descriptions->second[specialAffixTier-1] << cfg->GetValue1(specialAffixTier) << cfg->GetValue2(specialAffixTier);
-}
-
-SSkillData CEquip::GetAffixSkill() const
-{
-	EquipAffixCfg* cfg = sCItemCfgManager.GetEquipAffixCfg(specialAffixId);
-	if (cfg == NULL || cfg->passiveSkillId == 0 || specialAffixTier == 0)
-		return SSkillData();
-	return SSkillData(cfg->passiveSkillId, specialAffixTier);
+    msg << uid << affixSeed << affixLockMask;
+    for (int i = 0; i < 3; ++i) msg << affixIds[i] << tiers[i];
+    msg << pendingSlot << (uint8)offers.size();
+    for (uint16 candidate : offers) msg << candidate;
 }
 
 CEquip::~CEquip()
@@ -934,6 +987,18 @@ bool CEquip::InitAttr()
 
 	wpos = cfg->part;
 	baseAttr = cfg->baseAttr;
+    if (cfg->quality >= 3 && uid) {
+        // Base roll stays attached to the equipment UID.
+        auto mix = [](uint32 v) {
+            v ^= v >> 16; v *= 0x7feb352du;
+            v ^= v >> 15; v *= 0x846ca68bu;
+            return v ^ (v >> 16);
+        };
+        const uint32 roll = mix(uid ^ (uint32(id) << 16));
+        const int lo = cfg->quality == 3 ? 95 : 90;
+        const int hi = cfg->quality == 3 ? 105 : cfg->quality == 7 ? 120 : cfg->quality == 6 ? 115 : 110;
+        baseAttr.attrValue = (cfg->baseAttr.attrValue * (lo + int(roll % (hi-lo+1))) + 50) / 100;
+    }
 	// 计算属性
 	qhAttr.clear();
 	jlAttr.clear();
@@ -1586,7 +1651,7 @@ void CEquipManeger::SaveData(string& outStr)
 	// PXA1尾部扩展块：旧读取器完成旧主体后会忽略尾部，新读取器按magic/version读取。
 	const char affixMagic[4] = { 'P', 'X', 'A', '1' };
 	CopyDataToBuf((char *)hexData, (void*)affixMagic, sizeof(affixMagic), pos, maxLen);
-	hexData[pos++] = 1;
+	hexData[pos++] = 3;
 	uint16 affixCount = m_petEquips.size();
 	CopyDataToBuf((char *)hexData, &affixCount, sizeof(affixCount), pos, maxLen);
 	for (EquipMapIt pit = m_petEquips.begin(); pit != m_petEquips.end(); ++pit)
@@ -1594,9 +1659,19 @@ void CEquipManeger::SaveData(string& outStr)
 		CEquip& equip = pit->second;
 		CopyDataToBuf((char *)hexData, &equip.uid, sizeof(equip.uid), pos, maxLen);
 		CopyDataToBuf((char *)hexData, &equip.affixSeed, sizeof(equip.affixSeed), pos, maxLen);
-		CopyDataToBuf((char *)hexData, &equip.specialAffixId, sizeof(equip.specialAffixId), pos, maxLen);
-		hexData[pos++] = equip.specialAffixTier;
-		hexData[pos++] = equip.affixLockMask;
+        if (equip.offers.size() > 10 || pos + 12 + 2 * equip.offers.size() > maxLen) {
+            outStr.clear();
+            return;
+        }
+        for (int i = 0; i < 3; ++i) {
+            CopyDataToBuf((char*)hexData, &equip.affixIds[i], sizeof(uint16), pos, maxLen);
+            hexData[pos++] = equip.tiers[i];
+        }
+        hexData[pos++] = equip.affixLockMask;
+        hexData[pos++] = equip.pendingSlot;
+        hexData[pos++] = (uint8)equip.offers.size();
+        for (uint16 candidate : equip.offers)
+            CopyDataToBuf((char*)hexData, &candidate, sizeof(uint16), pos, maxLen);
 	}
 	if (!Compress(hexData, pos, outStr))
 		outStr.clear();
@@ -1651,8 +1726,13 @@ void CEquipManeger::LoadData(char* inStr)
 			uint8 lv = hexData[pos++];
 			fb.ycLv[type] = lv;
 		}
+		// Older saves could put an experience book in a combat slot. Keep the
+		// instance and its progression, dropping only the invalid assignment.
+		if (sCItemCfgManager.IsFaBaoMaterial(fb.id))
+			fb.fpos = fb.wpos = 0;
 		fb.InitAttr();
 		m_allFaBao[fb.uid] = fb;
+		if (fb.fpos == 0 || fb.wpos == 0) continue;
 
 		AllWearEquipSuitMapIt it = m_formationEquips.find(fb.fpos);
 		if (it != m_formationEquips.end())
@@ -1677,29 +1757,42 @@ void CEquipManeger::LoadData(char* inStr)
 		uint8 version = hexData[pos++];
 		uint16 affixCount = 0;
 		ReadDataFromBuf((char *)hexData, &affixCount, sizeof(affixCount), pos, maxLen);
-		const uint32 recordSize = sizeof(uint32) + sizeof(uint32) + sizeof(uint16) + sizeof(uint8) + sizeof(uint8);
-		if (version == 1 && pos + recordSize * affixCount <= maxLen)
-		{
-			for (uint16 i = 0; i < affixCount; ++i)
-			{
-				uint32 uid = 0;
-				uint32 seed = 0;
-				uint16 affixId = 0;
-				ReadDataFromBuf((char *)hexData, &uid, sizeof(uid), pos, maxLen);
-				ReadDataFromBuf((char *)hexData, &seed, sizeof(seed), pos, maxLen);
-				ReadDataFromBuf((char *)hexData, &affixId, sizeof(affixId), pos, maxLen);
-				uint8 tier = hexData[pos++];
-				uint8 lockMask = hexData[pos++];
-				CEquip* equip = GetEqiup(uid);
-				if (equip == NULL)
-					continue;
-				equip->affixSeed = seed;
-				equip->specialAffixId = affixId;
-				equip->specialAffixTier = tier;
-				equip->affixLockMask = lockMask;
-				equip->InitSpecialAffix();
-			}
-		}
+        // PXA1 v1: one line; v2: one line followed by six retired polish bytes.
+        // v3: three (id,tier) pairs, lock, paid slot and its immutable candidates.
+        const uint32 recordSize = version == 1 ? 12 : version == 2 ? 18 : 20;
+        if (version >= 1 && version <= 3 && pos + recordSize * affixCount <= maxLen) {
+            for (uint16 i = 0; i < affixCount; ++i) {
+                if (pos + recordSize > maxLen) break;
+                uint32 uid = 0, seed = 0;
+                uint16 ids[3] = {};
+                uint8 ranks[3] = {};
+                ReadDataFromBuf((char*)hexData, &uid, sizeof(uid), pos, maxLen);
+                ReadDataFromBuf((char*)hexData, &seed, sizeof(seed), pos, maxLen);
+                for (int j = 0; j < (version == 3 ? 3 : 1); ++j) {
+                    ReadDataFromBuf((char*)hexData, &ids[j], sizeof(uint16), pos, maxLen);
+                    ranks[j] = hexData[pos++];
+                }
+                uint8 lock = hexData[pos++];
+                if (version == 2) pos += 6;
+                uint8 slot = version == 3 ? hexData[pos++] : 0;
+                uint8 count = version == 3 ? hexData[pos++] : 0;
+                if (pos + 2u * count > maxLen) break;
+                CEquip* equip = GetEqiup(uid);
+                if (equip) {
+                    equip->affixSeed = seed;
+                    memcpy(equip->affixIds,ids,sizeof(ids));
+                    memcpy(equip->tiers,ranks,sizeof(ranks));
+                    equip->affixLockMask = lock;
+                    if (slot >= 1 && slot <= 3 && (count == 1 || count == 10)) {
+                        equip->pendingSlot = slot;
+                        equip->offers.resize(count);
+                        memcpy(equip->offers.data(),hexData+pos,2*count);
+                    }
+                    equip->InitAttr();
+                }
+                pos += 2*count;
+            }
+        }
 	}
 	// 旧存档、缺失记录和失效词条均按UID+模板确定性补齐，不消耗道具且重登结果稳定。
 	for (EquipMapIt it = m_petEquips.begin(); it != m_petEquips.end(); ++it)
@@ -1723,13 +1816,13 @@ void CEquipManeger::GetSuitSkills(uint8 fpos, vector<SSkillData> &skillList)
 			CEquip* equip = GetEqiup(eit->second);
 			if (equip == NULL)
 				continue;
-			SSkillData affixSkill = equip->GetAffixSkill();
-			if (affixSkill.id != 0)
-			{
-				map<uint16, uint16>::iterator found = affixSkills.find(affixSkill.id);
-				if (found == affixSkills.end() || found->second < affixSkill.level)
-					affixSkills[affixSkill.id] = affixSkill.level;
-			}
+            for (int slot = 0; slot < 3; ++slot) {
+                const auto skill = equip->GetAffixSkill(slot);
+                if (skill.id) {
+                    auto& best = affixSkills[skill.id];
+                    if (best < skill.level) best = skill.level;
+                }
+            }
 
 			uint16 szLv = equip->GetYangChengLevel(EST_SHENZHU);
 			ShenZhuCfg* cfg = imgr.GetShenZhuCfg(szLv);
@@ -1815,6 +1908,7 @@ bool CEquipManeger::AddEquip(CUser* user, uint16 equipId)
 		return false;
 	}
 	equip.uid = MakeUniqueId(user, EIT_PET);
+    equip.InitAttr();
 	equip.InitSpecialAffix();
 	m_petEquips.insert(make_pair(equip.uid, equip));
 
@@ -2583,10 +2677,11 @@ void CEquipManeger::SendPetEquipAffixList(CUser* user)
 {
 	if (user == NULL)
 		return;
+	const uint8 salvage = MainLoot::ValidFilter(user->GetExtData8(MainLoot::SalvageQuality));
 	vector<CEquip*> affixed;
 	for (EquipMapIt it = m_petEquips.begin(); it != m_petEquips.end(); ++it)
 	{
-		if (it->second.specialAffixId != 0 && it->second.specialAffixTier != 0)
+		if (it->second.affixLockMask || it->second.affixIds[0])
 			affixed.push_back(&it->second);
 	}
 	CSocketServer& sock = SingletonSocket::instance();
@@ -2594,7 +2689,7 @@ void CEquipManeger::SendPetEquipAffixList(CUser* user)
 	{
 		CNetMessage empty;
 		empty.SetType(PET_EQUIP_OPERATE);
-		empty << (uint8)40 << (uint16)0;
+		empty << (uint8)40 << salvage << (uint16)0;
 		sock.SendMsg(user->GetSock(), empty);
 		return;
 	}
@@ -2607,7 +2702,7 @@ void CEquipManeger::SendPetEquipAffixList(CUser* user)
 		uint8 itemCount = (uint8)(remain > sendMax ? sendMax : remain);
 		CNetMessage out;
 		out.SetType(PET_EQUIP_OPERATE);
-		out << (uint8)40 << (uint16)affixed.size() << packetCount << packet << itemCount;
+		out << (uint8)40 << salvage << (uint16)affixed.size() << packetCount << packet << itemCount;
 		for (uint8 i = 0; i < itemCount; ++i)
 			affixed[begin + i]->MakeAffixMsg(out);
 		sock.SendMsg(user->GetSock(), out);
@@ -2624,11 +2719,11 @@ namespace
 		if (equip == NULL)
 			return 0;
 		CEquipCfg* cfg = sCItemCfgManager.GetEquipCfg(equip->id);
-		const auto* affix = sCItemCfgManager.GetEquipAffixCfg(equip->specialAffixId);
+		const auto* affix = sCItemCfgManager.GetEquipAffixCfg(equip->affixIds[0]);
 		if (cfg == NULL || affix == NULL || cfg->quality < affix->qualityMin || !affix->IsPartAllowed(cfg->part))
 			return 0;
 		uint32 cost = cfg->quality >= 7 ? EQUIP_AFFIX_REROLL_GOLD_COST : EQUIP_AFFIX_REROLL_RED_COST;
-		return (equip->affixLockMask & 0x01) != 0 ? cost * 2 : cost;
+		return cost;
 	}
 
 	void MakeEquipAffixOperateResult(CNetMessage& msg, uint8 op, uint8 result,
@@ -2658,6 +2753,117 @@ namespace
 	}
 }
 
+bool CEquipManeger::EditEquipLine(CUser* user, CNetMessage& msg, uint8 op)
+{
+    auto fail = [&](const char* reason) {
+        MakeEquipAffixOperateResult(msg,op,PRO_ERROR,reason,0,NULL);
+        return false;
+    };
+    if (op == 60) return fail("普通词条洗练已取消");
+    if (!user || msg.GetDataLenExceptHead() != (op == 62 ? 9u : 13u))
+        return fail("装备操作参数无效");
+    uint32 uid = 0, param = 0, choice = 0;
+    msg >> uid >> param;
+    if (op != 62) msg >> choice;
+    CUnityCurrencyEventTransaction tx(user);
+    if (!tx.Ready()) return fail("装备数据同步失败");
+    if (op == 62) {
+        // Role setting: toggle just this quality under the transaction lock. No gear is consumed.
+        const uint8 bit = MainLoot::QualityBit(param);
+        if (uid || !bit) return fail("无效的分解设置");
+        const uint8 mask = MainLoot::ValidFilter(user->GetExtData8(MainLoot::SalvageQuality)) ^ bit;
+        user->SetExtData8(MainLoot::SalvageQuality,mask);
+        if (!tx.Commit("equip.loot_filter",0,0,0)) return fail("分解设置未保存");
+        // Reply's value field carries the saved selection instead of a roll price.
+        MakeEquipAffixOperateResult(msg,op,PRO_SUCCESS,"",mask,nullptr);
+        return true;
+    }
+    if (!tx.IncludeInventory() || !tx.IncludeMissionEquip()) return fail("装备数据同步失败");
+    auto* item = GetEqiup(uid);
+    if (!item) return fail("装备已不存在");
+    auto* cfg = sCItemCfgManager.GetEquipCfg(item->id);
+    if (!cfg || !item->affixIds[0]) return fail("当前装备没有特殊词条");
+    if (item->affixLockMask) return fail("请先解锁目标装备");
+    if (item->pendingSlot && op != 63) return fail("请先选择重铸结果");
+    uint32 gold = 0, essence = 0;
+    const char* result = "";
+    if (op == 42) {
+        if (param < 1 || param > AffixCount(cfg->quality) || !item->affixIds[param-1] ||
+            (choice != 1 && choice != 10)) return fail("重铸位置或次数无效");
+        gold = GetEquipAffixRerollCost(item)*choice;
+        if (!gold || user->GetMoney() < (int)gold) return fail("金币不足");
+        auto pool = AffixPool(*cfg,*item);
+        if (pool.size() < choice) return fail("可选词条不足，本次不扣费");
+        item->pendingSlot = (uint8)param;
+        for (uint32 i=0; i<choice; ++i) {
+            size_t pick = AdvanceAffixSeed(item->affixSeed) % pool.size();
+            item->offers.push_back(pool[pick]);
+            pool[pick] = pool.back();
+            pool.pop_back();
+        }
+    } else if (op == 63) {
+        if (!item->pendingSlot || item->pendingSlot > 3 || param != item->affixSeed)
+            return fail("重铸结果已更新，请重新查看");
+        if (choice) {
+            if (choice > item->offers.size()) return fail("请选择本次重铸结果");
+            uint16 id = item->offers[choice-1];
+            if (!AllowedAffix(*cfg,id)) return fail("词条已失效，可以保留原词条");
+            for (auto current : item->affixIds)
+                if (current == id) return fail("同一装备不能出现重复词条");
+            item->affixIds[item->pendingSlot-1] = id;
+        }
+        item->pendingSlot = 0;
+        item->offers.clear();
+        result = choice ? "已替换选中的特殊词条" : "已保留原词条";
+    } else if (op == 61) {
+        auto* donor = GetEqiup(param);
+        if (!donor || donor == item || donor->affixLockMask || donor->pendingSlot ||
+            donor->fpos || donor->curExp || donor->wpos != item->wpos)
+            return fail("请选择未穿戴、未锁定且没有待选结果的同部位装备");
+        for (const auto& level : donor->strongLevel)
+            if (level.second) return fail("请先重生材料装备");
+        // Two bits per source slot: 0 skips, 1..3 specify the destination.
+        if (!choice || choice > 63) return fail("请选择传承词条");
+        std::set<int> used;
+        CEquip after = *item;
+        for (int i = 0; i < 3; ++i) {
+            int target = int((choice >> (2*i)) & 3u) - 1;
+            if (target < 0) continue;
+            if (target >= AffixCount(cfg->quality) || !after.affixIds[target] || !used.insert(target).second)
+                return fail("替换位置无效或重复");
+            uint16 id = donor->affixIds[i];
+            uint8 tier = donor->tiers[i];
+            if (!AllowedAffix(*cfg,id) || !tier || tier > TierCap(cfg->quality,target))
+                return fail("所选词条不符合目标品质或位置阶数上限");
+            if (item->affixIds[target] == id && tier <= item->tiers[target])
+                return fail("相同词条没有提升，未消耗装备");
+            after.affixIds[target] = id;
+            after.tiers[target] = tier;
+        }
+        std::set<uint16> unique;
+        for (uint16 id : after.affixIds)
+            if (id && !unique.insert(id).second) return fail("同一装备不能出现重复词条");
+        gold = 50000 * (uint32)used.size();
+        essence = 10000 * (uint32)used.size();
+        if (user->GetMoney() < (int)gold || user->GetMaterial(HDAT_XingXiuJingHua) < essence)
+            return fail("金币或星宿精华不足");
+        if (!user->SubMaterial(HDAT_XingXiuJingHua,essence,false)) return fail("星宿精华不足");
+        *item = after;
+        m_petEquips.erase(param);
+        result = "已消耗材料装备并传承所选词条";
+    } else return fail("无效的装备操作");
+    user->m_money -= gold;
+    if (!tx.Commit("equip.edit_line",0,0,0)) return fail("操作失败，消耗已退回");
+    if (gold) user->SendUpdateInfo(EUUT_Money);
+    if (op == 61) {
+        DelEquip(user,param);
+        user->SendUpdateMoney(HDAT_XingXiuJingHua);
+    }
+    if (item->fpos && op != 42) user->UpdateZhenFaPetInfo(item->fpos);
+    MakeEquipAffixOperateResult(msg,op,PRO_SUCCESS,result,GetEquipAffixRerollCost(item),item);
+    return true;
+}
+
 bool CEquipManeger::ToggleEquipAffixLock(CUser* user, CNetMessage& msg)
 {
 	uint32 uid = 0;
@@ -2665,17 +2871,21 @@ bool CEquipManeger::ToggleEquipAffixLock(CUser* user, CNetMessage& msg)
 	if(user==NULL){MakeEquipAffixOperateResult(msg,41,PRO_ERROR,"装备没有可锁定的特殊词条",0,NULL);return false;}
 	boost::recursive_mutex::scoped_lock saveLock(user->m_mutex);
 	CEquip* equip = GetEqiup(uid);
-	if (user == NULL || equip == NULL || equip->specialAffixId == 0 || equip->specialAffixTier == 0)
+	if (!equip)
 	{
 		MakeEquipAffixOperateResult(msg, 41, PRO_ERROR, "装备没有可锁定的特殊词条", 0, NULL);
 		return false;
 	}
 	CEquipCfg* cfg = sCItemCfgManager.GetEquipCfg(equip->id);
-	if (cfg == NULL || GetEquipAffixRerollCost(equip) == 0)
+	if (cfg == NULL)
 	{
 		MakeEquipAffixOperateResult(msg, 41, PRO_ERROR, "当前装备不满足词条品质或部位条件", 0, NULL);
 		return false;
 	}
+    if (equip->pendingSlot) {
+        MakeEquipAffixOperateResult(msg,41,PRO_ERROR,"请先选择重铸结果",0,NULL);
+        return false;
+    }
 	const uint8 previousLock=equip->affixLockMask;
 	equip->affixLockMask ^= 0x01;
 	if(!SaveEquipAffixChange(user,*this,false)) {
@@ -2685,80 +2895,8 @@ bool CEquipManeger::ToggleEquipAffixLock(CUser* user, CNetMessage& msg)
 	}
 	const bool locked = (equip->affixLockMask & 0x01) != 0;
 	MakeEquipAffixOperateResult(msg, 41, PRO_SUCCESS,
-		locked ? "特殊词条已锁定：重铸时保留词条类型" : "特殊词条已解锁：重铸时重新随机词条",
+		locked ? "装备已锁定，禁止重铸、传承和分解" : "装备已解锁",
 		GetEquipAffixRerollCost(equip), equip);
-	return true;
-}
-
-bool CEquipManeger::RerollEquipAffix(CUser* user, CNetMessage& msg)
-{
-	uint32 uid = 0;
-	msg >> uid;
-	if(user==NULL){MakeEquipAffixOperateResult(msg,42,PRO_ERROR,"装备没有可重铸的特殊词条",0,NULL);return false;}
-	boost::recursive_mutex::scoped_lock saveLock(user->m_mutex);
-	CEquip* equip = GetEqiup(uid);
-	if (user == NULL || equip == NULL || equip->specialAffixId == 0 || equip->specialAffixTier == 0)
-	{
-		MakeEquipAffixOperateResult(msg, 42, PRO_ERROR, "装备没有可重铸的特殊词条", 0, NULL);
-		return false;
-	}
-	CEquipCfg* cfg = sCItemCfgManager.GetEquipCfg(equip->id);
-	uint32 cost = GetEquipAffixRerollCost(equip);
-	if (cfg == NULL || cost == 0)
-	{
-		MakeEquipAffixOperateResult(msg, 42, PRO_ERROR, "当前装备不满足词条品质或部位条件", 0, NULL);
-		return false;
-	}
-	if (user->GetMoney() < cost)
-	{
-		MakeEquipAffixOperateResult(msg, 42, PRO_ERROR, "金币不足，无法重铸特殊词条", cost, NULL);
-		return false;
-	}
-
-	const uint16 oldId = equip->specialAffixId;
-	const uint8 oldTier = equip->specialAffixTier;
-	const uint32 oldSeed = equip->affixSeed;
-	const int oldMoney = user->GetMoney();
-	const bool locked = (equip->affixLockMask & 0x01) != 0;
-	uint16 rolledId = oldId;
-	uint8 rolledTier = oldTier;
-	uint32 seed = equip->affixSeed == 0 ? uid ^ 0x53463731u : equip->affixSeed;
-	for (uint8 attempt = 0; attempt < 12; ++attempt)
-	{
-		seed = seed * 1664525u + 1013904223u;
-		if (seed == 0)
-			seed = 0x53463731u;
-		uint16 candidateId = 0;
-		uint8 candidateTier = 0;
-		if (!sCItemCfgManager.RollEquipAffix(cfg->part, cfg->quality, seed, candidateId, candidateTier))
-			continue;
-		rolledId = locked ? oldId : candidateId;
-		rolledTier = candidateTier;
-		if ((locked && rolledTier != oldTier) || (!locked && (rolledId != oldId || rolledTier != oldTier)))
-			break;
-	}
-	if (locked && rolledTier == oldTier)
-		rolledTier = cfg->quality >= 7 ? (oldTier == 3 ? 2 : 3) : (oldTier == 2 ? 1 : 2);
-
-	user->m_money -= static_cast<int>(cost);
-	equip->affixSeed = seed;
-	equip->specialAffixId = rolledId;
-	equip->specialAffixTier = rolledTier;
-	if(!SaveEquipAffixChange(user,*this,true)) {
-		user->m_money=oldMoney;
-		equip->affixSeed=oldSeed;
-		equip->specialAffixId=oldId;
-		equip->specialAffixTier=oldTier;
-		MakeEquipAffixOperateResult(msg,42,PRO_ERROR,"特殊词条保存失败，金币和词条未改变",GetEquipAffixRerollCost(equip),NULL);
-		return false;
-	}
-	user->SendUpdateInfo(EUUT_Money);
-	if (equip->fpos > 0)
-		user->UpdateZhenFaPetInfo(equip->fpos);
-	char resultText[160];
-	snprintf(resultText, sizeof(resultText), locked
-		? "重铸成功，已消耗%u金币并保留词条类型" : "重铸成功，已消耗%u金币并生成新词条", cost);
-	MakeEquipAffixOperateResult(msg, 42, PRO_SUCCESS, resultText, GetEquipAffixRerollCost(equip), equip);
 	return true;
 }
 
@@ -3019,7 +3157,7 @@ void CEquipManeger::WearFaBao(CUser * user, CNetMessage & msg)
 	uint8 wpos;
 	msg >> id >> fpos >> wpos;
 	FaBao* fabao = GetFaBao(id);
-	if (fabao == NULL)
+	if (fabao == NULL || sCItemCfgManager.IsFaBaoMaterial(fabao->id))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
 		return;
@@ -3116,7 +3254,7 @@ void CEquipManeger::StrongFaBao(CUser * user, CNetMessage & msg)
 	msg >> id >> itemSize;
 
 	FaBao* fabao = GetFaBao(id);
-	if (fabao == NULL)
+	if (fabao == NULL || sCItemCfgManager.IsFaBaoMaterial(fabao->id))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
 		return;
@@ -3223,7 +3361,7 @@ void CEquipManeger::JingLianFaBao(CUser * user, CNetMessage & msg)
 	uint8 level;
 	msg >> id >> level;
 	FaBao* fabao = GetFaBao(id);
-	if (fabao == NULL)
+	if (fabao == NULL || sCItemCfgManager.IsFaBaoMaterial(fabao->id))
 	{
 		msg << PRO_ERROR << MakeStringColor(LANGUAGE_TRANSFORM_1318, TIPS_FAILURE_COLOR);
 		return;
@@ -3618,7 +3756,7 @@ void CEquipManeger::FaBaoAutoSouSuo(CUser* pUser, CNetMessage& msg)
 	uint16 useCnt = 0;
 	uint16 pos = msg.GetDataLen();
 	msg << cnt;
-	for (size_t i = 0; i < ids->size() && m_faBaoCnt > 0; i++)
+	for (size_t i = 0; i < ids->size(); i++)
 	{
 		uint16 sid = (*ids)[i];
 		if (pUser->GetItemNum(sid))
@@ -3626,6 +3764,15 @@ void CEquipManeger::FaBaoAutoSouSuo(CUser* pUser, CNetMessage& msg)
 
 		while (true)
 		{
+			// Refill only for a missing fragment immediately before its next roll.
+			if (m_faBaoCnt == 0)
+			{
+				if (use != 1 || itemCnt == 0 || addCnt == 0)
+					break;
+				++useCnt;
+				--itemCnt;
+				m_faBaoCnt = addCnt;
+			}
 			MultiAward tmp;
 			uint16 ratio = mgr.GetFaBaoSouSuo(sid);
 			--m_faBaoCnt;
@@ -3644,22 +3791,6 @@ void CEquipManeger::FaBaoAutoSouSuo(CUser* pUser, CNetMessage& msg)
 			}
 			MakeMultiAwardMsg(tmp, msg);
 			MergeAwardList(awards, tmp);
-			if (use == 1 && m_faBaoCnt <= 0 && itemCnt > 0)
-			{
-				useCnt++;
-				itemCnt--;
-				m_faBaoCnt += addCnt;
-
-			}
-			if (m_faBaoCnt <= 0)
-				break;
-		}
-		if (use == 1 && m_faBaoCnt <= 0 && itemCnt > 0)
-		{
-			useCnt++;
-			itemCnt--;
-			m_faBaoCnt += addCnt;
-
 		}
 	}
 	uint32 now = GetSysTime();
@@ -3670,7 +3801,7 @@ void CEquipManeger::FaBaoAutoSouSuo(CUser* pUser, CNetMessage& msg)
 		? m_lastCntTime + CItemCfgManager::CfgFBAddSec - now : 0;
 	msg.WriteData(pos, &cnt, sizeof(cnt));
 	msg << m_faBaoCnt << sec << useCnt;
-	pUser->DelPackageById(stoneId, useCnt);
+	if (useCnt > 0) pUser->DelPackageById(stoneId, useCnt);
 	pUser->AddMultiAward(awards);
 	pUser->AddExtData16(ED16_71, cnt);
 	sCMissionManager.UpdateQuestState(pUser, EMQCT_14, cnt);
@@ -3787,7 +3918,7 @@ namespace {
 			msg >> uid;
 			CEquip* equip = mgr.GetEqiup(uid);
 			if (!equip || !ids.insert(uid).second) return reply(1);
-			if (equip->fpos || equip->affixLockMask) return reply(2);
+			if (equip->fpos || equip->affixLockMask || equip->pendingSlot) return reply(2);
 			auto* cfg = sCItemCfgManager.GetComposeCfg(CPT_EQUIP_FJ, equip->id);
 			if (!cfg || cfg->tar.type != HDAT_XingXiuJingHua || cfg->tar.num <= 0) return reply(3);
 			MultiCost single;

@@ -249,16 +249,7 @@ namespace ProjectX.Data
 
         public static IEnumerable<int> GetDrawPreviewHeroes(byte poolKind)
         {
-            // Synchronized from unityserver/config/json/draw_config.json. Cocos groups
-            // normal=type 1/2, high=3/4 and friend=5/6 in its reward preview.
-            // Actual rewards remain exclusively server-authoritative /224 results.
-            switch (poolKind)
-            {
-                case 1: return new[] { 35, 23, 20, 34, 22, 24, 25, 26, 33, 42, 47, 60, 62, 63, 49, 64, 65, 36, 48, 57 };
-                case 2: return new[] { 16, 17, 18, 20, 22, 23, 24, 25, 26, 33, 34, 35, 36, 42, 47, 48, 49, 57, 60, 62, 63, 64, 65 };
-                case 3: return new[] { 36, 37, 38, 40, 41, 43, 44, 45, 46, 48, 57, 64, 65 };
-                default: return System.Array.Empty<int>();
-            }
+            return poolKind == 2 ? GetBookDefinitions().Select(entry => entry.Key) : Enumerable.Empty<int>();
         }
     }
 }

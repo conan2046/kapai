@@ -65,7 +65,7 @@ namespace ProjectX.UI
             SetActive("Layer/Panel_12/Bg/Btn_ListView/Panel_10/Button1", standard);
             SetActive("Layer/Panel_12/SubBtnList", false);
             SetActive("Layer/GoldCheck", standard || dongFu);
-            SetActive("Layer/GoldCheck/GoldIcon1", standard || dongFu);
+            SetActive("Layer/GoldCheck/GoldIcon1", false);
             SetActive("Layer/GoldCheck/GoldIcon3", standard || dongFu);
             SetActive("Layer/GoldCheck/GoldIcon4", standard || dongFu);
         }

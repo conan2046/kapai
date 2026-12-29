@@ -66,8 +66,8 @@ namespace ProjectX.Data
 
         public bool BeginShake(byte type)
         {
-            if (PendingShakeType != 0 || !records.TryGetValue(type, out MoneyTreeRecord record)
-                || record.RemainingCount <= 0)
+            if (type != 1 || PendingShakeType != 0 || !HasFreeShake
+                || !records.TryGetValue(type, out MoneyTreeRecord record))
                 return false;
             PendingShakeType = type;
             // The shake response contains the next tier's record. Preserve the

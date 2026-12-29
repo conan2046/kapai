@@ -53,6 +53,7 @@ namespace ProjectX.UI
         private Animator tenResultAnimator;
         private bool singleResultAnimationPlaying;
         private bool tenResultAnimationPlaying;
+        private float tenResultDeadline;
         private readonly GameObject furnaceEffect;
         private readonly Action<byte, byte> requestDraw;
         private ScrollRect previewScroll;
@@ -74,6 +75,9 @@ namespace ProjectX.UI
         private Image transformedResultIcon;
         private Text transformedResultAmount;
         private byte previewPoolKind;
+        private DrawResultRecord displayedResult;
+        private string previewWishKey;
+        private byte lastPendingKind;
 
         public DrawPresenter(UnityUiView view, UnityUiView singleResultView, UnityUiView tenResultView,
             UnityUiView previewView, UnityUiView previewFrameView, UnityUiView heroPreviewTemplate,
@@ -175,17 +179,22 @@ namespace ProjectX.UI
                 singleResultAnimationPlaying = false;
                 HandleSingleResultAnimationCompleted();
             }
-            if (tenResultAnimationPlaying && IsAnimationComplete(tenResultAnimator))
+            if (tenResultAnimationPlaying && (IsAnimationComplete(tenResultAnimator) || Time.unscaledTime >= tenResultDeadline))
+            {
+                if (!IsAnimationComplete(tenResultAnimator)) PlayResultAnimation(tenResultAnimator, "DrawTenResult", 1f);
                 tenResultAnimationPlaying = false;
-            if (view.GameObject.activeInHierarchy && !IsResultVisible) RenderPools();
+            }
+            if (view.GameObject.activeInHierarchy && !IsResultVisible && lastPendingKind != store.PendingKind) RenderPools();
         }
 
         public void Render()
         {
-            singleResultAnimationPlaying = false;
-            tenResultAnimationPlaying = false;
             RenderPools();
             DrawResultRecord result = store.LastResult;
+            if (result != null && ReferenceEquals(displayedResult, result) && IsResultVisible) return;
+            displayedResult = result;
+            singleResultAnimationPlaying = false;
+            tenResultAnimationPlaying = false;
             if (result == null)
             {
                 SetMainDrawContentVisible(true);
@@ -226,6 +235,7 @@ namespace ProjectX.UI
                     RenderSingleRewardVisual(reward);
                     RenderResultHeroMetadata(reward);
                 }
+                if (single) RenderSingleResultControls();
                 PlayResultAnimation(singleResultAnimator, "DrawSingleResult", showDuplicateConversion ? 1f : 0f);
                 singleResultAnimationPlaying = !showDuplicateConversion;
                 if (showDuplicateConversion) RenderDuplicateConversion(reward);
@@ -235,6 +245,7 @@ namespace ProjectX.UI
             {
                 RenderTenResult(result);
                 tenResultAnimationPlaying = PlayResultAnimation(tenResultAnimator, "DrawTenResult", 0f);
+                tenResultDeadline = Time.unscaledTime + Mathf.Max(2f, tenResultAnimator.GetCurrentAnimatorStateInfo(0).length + .25f);
             }
         }
 
@@ -249,7 +260,7 @@ namespace ProjectX.UI
 
         private void BindDrawButtons()
         {
-            for (byte kind = 1; kind <= 3; kind++)
+            foreach (byte kind in new byte[] { 2 })
             {
                 Transform popup = FindNamed(view.GameObject.transform, "Popup" + kind);
                 if (popup == null) continue;
@@ -287,34 +298,51 @@ namespace ProjectX.UI
             for (int index = 0; index < 10; index++)
             {
                 DrawRewardRecord reward = index < all.Length ? all[index] : null;
-                Transform item = FindNamed(tenResultView.GameObject.transform, "Item_" + (index + 1));
-                Transform hero = FindNamed(tenResultView.GameObject.transform, "shenjiang_" + (index + 1));
+                // The clip keys the slot roots (including Item_1.active). Toggle their contents independently.
+                Transform item = FindNamed(tenResultView.GameObject.transform, "Item_" + (index + 1))?.Find("QualityFrame");
+                Transform hero = FindNamed(tenResultView.GameObject.transform, "shenjiang_" + (index + 1))?.Find("QualityFrame");
                 bool showHero = reward != null && reward.Type == 60002 && reward.TransformItemId == 0;
                 if (item != null) item.gameObject.SetActive(reward != null && !showHero);
                 if (hero != null) hero.gameObject.SetActive(showHero);
                 if (reward == null) continue;
                 Transform slot = showHero ? hero : item;
                 if (slot == null) continue;
-                Image icon = FindNamed(slot, "Image")?.GetComponent<Image>();
-                bool placeholder = true;
-                Sprite sprite = LoadRewardSprite(reward, out placeholder);
-                if (icon != null) { icon.sprite = sprite; icon.enabled = sprite != null; icon.preserveAspect = true; }
-                SetNamedText(slot, "Name", RewardName(reward));
-                SetNamedText(slot, "Num", "×" + (reward.TransformItemId > 0 ? reward.TransformAmount : reward.Amount));
-                SetNamedVisible(slot, "auto", !showHero);
-                SetNamedText(slot, "auto", reward.TransformItemId > 0 ? "自动转化为碎片" : string.Empty);
-                if (showHero && HeroCatalog.TryGet((int)reward.Id, out HeroDefinition definition))
+                Image icon = slot.Find("Image").GetComponent<Image>();
+                Image frame = slot.GetComponent<Image>();
+                if (showHero)
                 {
+                    if (!HeroCatalog.TryGet((int)reward.Id, out HeroDefinition definition))
+                    {
+                        slot.gameObject.SetActive(false);
+                        continue;
+                    }
+                    ItemQualityVisual.ApplyFrame(frame, definition.Quality, resources);
+                    icon.sprite = resources.LoadHeroPortrait(definition.Picture, out _);
+                    SetNamedText(slot, "Name", ToVerticalText(definition.Name));
                     Image grade = slot.Find("bg_Level/Level")?.GetComponent<Image>();
                     string score = definition.Quality <= 4 ? "A" : definition.Quality == 5 ? "S"
                         : definition.Quality == 6 ? "SS" : definition.Quality == 7 ? "SSS" : "SSSS";
                     if (grade != null) grade.sprite = resources.LoadFirst("Art/Hero/quality_score_" + score);
                 }
+                else
+                {
+                    bool converted = reward.TransformItemId > 0;
+                    int itemId = converted ? reward.TransformItemId : reward.Type;
+                    uint amount = converted ? reward.TransformAmount : reward.Amount;
+                    RewardRecord displayed = itemCatalog.DescribeServerReward(itemId, 0, amount);
+                    ItemQualityVisual.ApplyFrame(frame, displayed.Quality, resources);
+                    icon.sprite = ItemQualityVisual.LoadRewardIcon(resources, displayed);
+                    SetNamedText(slot, "Name", ToVerticalText(displayed.Name));
+                    SetNamedText(slot, "Num", "×" + amount);
+                    SetNamedVisible(slot, "auto", converted);
+                    SetNamedText(slot, "auto", converted ? "自动转化为碎片" : string.Empty);
+                }
+                icon.enabled = icon.sprite != null;
             }
             Transform continuation = FindNamed(tenResultView.GameObject.transform, "btn_Continue");
             SetTicketIcon(continuation, result.Kind);
-            int ticketId = result.Kind == 1 ? 1000 : result.Kind == 2 ? 1001 : 1002;
-            int requiredTickets = result.Kind == 3 ? 100 : 10;
+            int ticketId = 1001;
+            int requiredTickets = TicketCost(result.Kind) * 10;
             SetNamedText(continuation, "Value", $"{bag.GetTotalQuantityByItemId(ticketId)}/{requiredTickets}");
             Transform congratulations = FindNamed(tenResultView.GameObject.transform, "Congratulations");
             SetNamedVisible(congratulations, "shenhun", result.GuaranteedRewards.Count > 0);
@@ -651,7 +679,7 @@ namespace ProjectX.UI
                         icon.enabled = icon.sprite != null;
                     }
                     SetNamedText(panel, "Value",
-                        $"{bag.GetTotalQuantityByItemId(result.Kind == 1 ? 1000 : result.Kind == 2 ? 1001 : 1002)}/1");
+                        $"{bag.GetTotalQuantityByItemId(1001)}/{TicketCost(result.Kind)}");
                     SetNamedText(panel, "Text", "继续召唤");
                     SetNamedVisible(panel, "Text", true);
                 }
@@ -662,12 +690,13 @@ namespace ProjectX.UI
             {
                 teaserObject.SetActive(true);
                 DrawPoolRecord pool = store.Pools.FirstOrDefault(value => value.Kind == result.Kind);
-                teaser.text = pool == null ? string.Empty : $"再购买{RemainingGuarantee(pool)}次必送橙将";
+                teaser.text = pool == null ? string.Empty : GuaranteeText(pool);
             }
         }
 
         private void RenderPools()
         {
+            lastPendingKind = store.PendingKind;
             foreach (DrawPoolRecord pool in store.Pools)
             {
                 Transform popup = FindNamed(view.GameObject.transform, "Popup" + pool.Kind);
@@ -677,12 +706,20 @@ namespace ProjectX.UI
                 Transform ten = FindNamed(popup, "Btn_Recruit_1");
                 bool isFree = pool.FreeTimes > 0 && cd == 0;
                 RenderPoolButton(pool, single, ten, isFree, cd);
-                SetNamedText(popup, "Description1", $"购买送{GiftSoul(pool.Kind)}将魂");
-                SetNamedText(popup, "Description2", $"再购买{RemainingGuarantee(pool)}次送橙将碎片");
+                SetNamedText(popup, "Description1", $"招募送{GiftSoul(pool.Kind)}{SoulName}");
+                SetNamedText(popup, "Description2", GuaranteeText(pool));
+                string next = pool.Chapter < 2 ? "" : pool.Chapter < 5 ? "通关第5章开启心愿" : pool.Chapter < 15 ? "通关第15章解锁红将" :
+                    pool.Chapter < 37 ? "通关第37章解锁金将" : pool.Chapter < 73 ? "通关第73章提升金将概率" : pool.Chapter < 100 ? "通关第100章提升金将概率" : "全部神将已开放";
+                string quality = string.Join("  ", Enumerable.Range(4,4).Where(q => pool.Weight[q] > 0)
+                    .Select(q => $"{"紫橙红金"[q-4]}{pool.Weight[q]}%"));
+                SetNamedText(popup, "RecruitRates", $"整将20% · 其余为碎片\n{quality}\n{next}");
+                if (previewFrame.activeSelf && previewPoolKind == 2 && pool.Chapter >= 5 &&
+                    previewWishKey != string.Join(",", pool.Wish))
+                    SelectPreviewPool(2);
             }
             RenderHeaderResources();
             if (statusText != null)
-                statusText.text = store.Count == 0 ? "等待 /224 op=1 招募信息" : string.Empty;
+                statusText.text = store.Count == 0 ? "正在加载招募信息…" : string.Empty;
         }
 
         private void RenderPoolButton(DrawPoolRecord pool, Transform single, Transform ten, bool isFree, uint cooldown)
@@ -718,8 +755,8 @@ namespace ProjectX.UI
         {
             Transform header = FindNamed(view.GameObject.transform, "GoldCheck");
             if (header == null) return;
-            int[] itemIds = { 1000, 1001, 1002 };
-            for (int index = 0; index < itemIds.Length; index++)
+            int[] itemIds = { 0, 1001 };
+            for (int index = 1; index < itemIds.Length; index++)
             {
                 Transform icon = FindNamed(header, "GoldIcon" + (index + 1));
                 SetNamedText(icon, "Num", bag.GetTotalQuantityByItemId(itemIds[index]).ToString());
@@ -740,14 +777,16 @@ namespace ProjectX.UI
             icon.preserveAspect = true;
         }
 
-        private static int TicketPicture(byte kind) => kind == 1 ? 2103 : kind == 2 ? 3028 : 2104;
-        private static int FreeLimit(byte kind) => kind == 1 ? 3 : kind == 2 ? 1 : 0;
-        private static int GiftSoul(byte kind) => kind == 1 ? 10 : kind == 2 ? 100 : 50;
-        private static uint RemainingGuarantee(DrawPoolRecord pool)
+        private static int TicketPicture(byte kind) => 3028;
+        private static int FreeLimit(byte kind) => 1;
+        private static int GiftSoul(byte kind) => 100;
+        private string SoulName => itemCatalog.DescribeServerReward(CurrencyIds.Soul, 0, 1).Name;
+        private static int TicketCost(byte kind) => 1;
+        private static string GuaranteeText(DrawPoolRecord pool)
         {
-            uint period = pool.Kind == 3 ? 6u : 10u;
-            uint remainder = pool.TotalDraws % period;
-            return remainder == 0 ? period : period - remainder;
+            if (pool.Chapter < 2) return "通关第2章解锁橙将";
+            return "保底  " + string.Join("  ", Enumerable.Range(5, 3).Where(q => pool.Weight[q] > 0)
+                .Select(q => $"{"紫橙红金"[q-4]}{pool.Remaining[q]}抽"));
         }
 
         private void HideResult()
@@ -779,7 +818,7 @@ namespace ProjectX.UI
             Transform root = view.GameObject.transform;
             foreach (string path in new[]
             {
-                "Layer/GoldCheck", "Layer/Popup1", "Layer/Popup2", "Layer/Popup3",
+                "Layer/GoldCheck", "Layer/Popup2",
                 "Layer/Shop", "Layer/RewardPreview", "Layer/Title"
             })
                 SetVisibleAtPath(root, path, visible);
@@ -820,26 +859,7 @@ namespace ProjectX.UI
             return effect;
         }
 
-        private static string KindName(byte kind) => kind == 1 ? "基础" : kind == 2 ? "高级" : "友情";
-        private Sprite LoadRewardSprite(DrawRewardRecord reward, out bool usedPlaceholder)
-        {
-            if (reward.TransformItemId > 0)
-                return LoadConfiguredItemSprite(reward.TransformItemId, out usedPlaceholder);
-            // /224 encodes a recruited hero as award type 60002 plus its hero id.
-            // The item record for 60002 is only the generic "神将" wrapper, while the
-            // native result cell uses the actual hero portrait.
-            if (reward.Type == 60002 && HeroCatalog.TryGet((int)reward.Id, out HeroDefinition hero))
-            {
-                return resources.LoadHeroPortrait(hero.Picture, out usedPlaceholder);
-            }
-            // /224 item identities resolve through the formal item table's picture.
-            if (reward.Type > 0 && reward.Type < 60000)
-                return LoadConfiguredItemSprite(reward.Type, out usedPlaceholder);
-            if (reward.Picture > 0) return resources.LoadItemIcon(reward.Picture, out usedPlaceholder);
-            usedPlaceholder = true;
-            return null;
-        }
-
+        private static string KindName(byte kind) => "封神台";
         private Sprite LoadConfiguredItemSprite(int itemId, out bool usedPlaceholder)
         {
             RewardRecord item = itemCatalog.DescribeServerReward(itemId, 0, 1);
@@ -860,7 +880,7 @@ namespace ProjectX.UI
                 return itemCatalog.DescribeServerReward(reward.Type, 0, reward.Amount).Name;
             if (!string.IsNullOrEmpty(reward.Name)) return reward.Name;
             if (reward.Type == 60002) return reward.TransformItemId == 0 ? $"神将#{reward.Id}" : $"神将碎片#{reward.TransformItemId}";
-            if (reward.Type == 60014) return "将魂";
+            if (reward.Type == CurrencyIds.Soul) return SoulName;
             return reward.Id == 0 ? $"奖励#{reward.Type}" : $"奖励#{reward.Type}/{reward.Id}";
         }
 
@@ -927,7 +947,7 @@ namespace ProjectX.UI
         {
             Transform header = FindNamed(frame, "GoldCheck");
             if (header == null) return;
-            SetNamedText(FindNamed(header, "GoldIcon1"), "Num", $"{currencies.Stamina}/100");
+            SetNamedVisible(header, "GoldIcon1", false);
             SetNamedText(FindNamed(header, "GoldIcon3"), "Num", FormatCompact(currencies.Gold));
             SetNamedText(FindNamed(header, "GoldIcon4"), "Num", currencies.Premium.ToString());
         }
@@ -945,11 +965,11 @@ namespace ProjectX.UI
                 if (child != button && child.name.StartsWith("RuntimeDrawPreviewTab", StringComparison.Ordinal))
                     UnityEngine.Object.Destroy(child.gameObject);
             }
-            string[] labels = { "普通\n招募", "高级\n招募", "友情\n招募" };
+            string[] labels = { "神将\n预览", "招募\n心愿" };
             RectTransform sourceRect = button.GetComponent<RectTransform>();
             Vector2 sourcePosition = sourceRect == null ? Vector2.zero : sourceRect.anchoredPosition;
             float spacing = sourceRect == null ? 100f : sourceRect.sizeDelta.y;
-            for (byte kind = 1; kind <= 3; kind++)
+            for (byte kind = 1; kind <= 2; kind++)
             {
                 Transform tab = kind == 1 ? button
                     : UnityEngine.Object.Instantiate(button.gameObject, parent).transform;
@@ -958,6 +978,7 @@ namespace ProjectX.UI
                 if (rect != null)
                     rect.anchoredPosition = sourcePosition + new Vector2(0f, -(kind - 1) * spacing);
                 SetNamedText(tab, "BtnName", labels[kind - 1]);
+                SetNamedText(tab.Find("ChooseBg"), "BtnName", labels[kind - 1]);
                 Transform prompt = tab.Find("Prompt");
                 if (prompt != null) prompt.gameObject.SetActive(false);
                 byte captured = kind;
@@ -1005,8 +1026,8 @@ namespace ProjectX.UI
             foreach (Graphic graphic in previewView.GameObject.GetComponentsInChildren<Graphic>(true))
                 graphic.raycastTarget = false;
             RectTransform tabs = CreatePanel(parent, "FirstClassBg", new Vector2(0.20f, 0.81f), new Vector2(0.80f, 0.90f), new Color(0.05f, 0.10f, 0.22f, 0.72f));
-            string[] labels = { "基础招募", "高级招募", "友情招募" };
-            for (byte kind = 1; kind <= 3; kind++)
+            string[] labels = { "神将预览", "招募心愿" };
+            for (byte kind = 1; kind <= 2; kind++)
             {
                 byte captured = kind;
                 RectTransform tab = CreatePanel(tabs, "Tab" + kind, new Vector2((kind - 1) / 3f, 0f), new Vector2(kind / 3f, 1f), new Color(0.16f, 0.31f, 0.56f, 0.96f));
@@ -1090,14 +1111,27 @@ namespace ProjectX.UI
             previewNativeScroll.content = previewNativeContent;
         }
 
+        private void PreviewChoice(int id)
+        {
+            var pool = store.Pools.FirstOrDefault();
+            if (previewPoolKind != 2) { ShowPreviewHeroDetail(id); return; }
+            if (pool == null || pool.Chapter < 5) { SetNamedText(previewFrame.transform, "TitleName", "第5章后可许愿"); return; }
+            draw(4, checked((byte)id));
+        }
+
         private void SelectPreviewPool(byte kind)
         {
             previewPoolKind = kind;
             UpdatePreviewTabSelection(kind);
             if (previewContent == null) return;
             foreach (Transform child in previewContent) UnityEngine.Object.Destroy(child.gameObject);
-            IEnumerable<int> heroIds = HeroCatalog.GetDrawPreviewHeroes(kind)
-                .Where(id => HeroCatalog.TryGet(id, out _))
+            var pool = store.Pools.FirstOrDefault();
+            if (pool == null) return;
+            previewWishKey = string.Join(",", pool.Wish);
+            SetNamedText(previewFrame.transform, "TitleName", kind == 1 ? "可招募神将" :
+                pool.Chapter < 5 ? "第5章后可许愿" : "点击选择心愿");
+            IEnumerable<int> heroIds = HeroCatalog.GetDrawPreviewHeroes(2)
+                .Where(id => HeroCatalog.TryGet(id, out var h) && h.Quality >= 4 && h.Quality <= 7 && pool.Weight[h.Quality] > 0)
                 .OrderByDescending(id => { HeroCatalog.TryGet(id, out HeroDefinition definition); return definition.Quality; });
             foreach (int heroId in heroIds)
             {
@@ -1111,7 +1145,7 @@ namespace ProjectX.UI
                 Text rowText = CreateText(row, "Name", new Vector2(0.12f, 0f), new Vector2(0.98f, 1f), 21, TextAnchor.MiddleLeft);
                 rowText.text = title; rowText.color = Color.clear;
                 int captured = heroId;
-                Bind(row, () => ShowPreviewHeroDetail(captured));
+                Bind(row, () => PreviewChoice(captured));
             }
             RenderNativePreview(heroIds.ToArray());
             if (previewScroll != null) previewScroll.verticalNormalizedPosition = 1f;
@@ -1119,7 +1153,7 @@ namespace ProjectX.UI
 
         private void UpdatePreviewTabSelection(byte selectedKind)
         {
-            for (byte kind = 1; kind <= 3; kind++)
+            for (byte kind = 1; kind <= 2; kind++)
             {
                 Transform tab = FindNamed(previewFrame.transform,
                     kind == 1 ? "Button1" : "RuntimeDrawPreviewTab" + kind);
@@ -1193,11 +1227,13 @@ namespace ProjectX.UI
                         Image frame = card.Find("Bg")?.GetComponent<Image>();
                         if (frame != null)
                             frame.sprite = resources.LoadFirst($"Art/Hero/common_quality_{Mathf.Clamp(definition.Quality, 1, 7):00}");
-                        SetNamedText(card, "Name", definition.Name);
+                        var pool = store.Pools.FirstOrDefault();
+                        bool wanted = pool != null && pool.Wish[definition.Quality] == heroId;
+                        SetNamedText(card, "Name", (wanted ? "★" : "") + definition.Name);
                         Text name = card.Find("Bg/Name")?.GetComponent<Text>();
                         if (name != null) name.color = QualityColor(definition.Quality);
                         int captured = heroId;
-                        Bind(card, () => ShowPreviewHeroDetail(captured));
+                        Bind(card, () => PreviewChoice(captured));
                     }
                     rowIndex++;
                 }

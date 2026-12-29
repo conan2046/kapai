@@ -62,8 +62,7 @@ namespace ProjectX.Core
                 bool ready = id == 1
                     ? services.YouLi.Items.Any(x => services.YouLi.CanClaim(x, services.Player.Level, services.ServerTime.UnixSeconds))
                     : id == 23 ? services.MoneyTree.HasFreeShake
-                    : id == 3 ? services.Currencies.Has(ProjectX.Data.CurrencyIds.Stamina)
-                        && services.FengShenStory.CanChallenge(services.Player.Level, services.Currencies.Stamina)
+                    : id == 3 ? services.FengShenStory.CanChallenge(services.Player.Level)
                     : services.Gameplay.Items.Any(x => x.Definition.Id == id && x.HasHotPoint);
                 redDots.SetEnabled("gameplay." + id, open);
                 if (id == 9)

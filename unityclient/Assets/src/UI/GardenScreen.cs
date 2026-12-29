@@ -140,7 +140,7 @@ namespace ProjectX.UI
             if(selected>0 && states.TryGetValue(selected,out GardenPlotSnapshot state))
             {
                 actionTitle.text=state.CropId>0 && config.Crops.TryGetValue(state.CropId,out GardenCropDefinition crop)?crop.Name:"空地";
-                actionStatus.text=state.Stage==3?"已成熟，可收获":"预计剩余 "+Math.Ceiling(long.Parse(state.RemainingMs)/1000d)+"秒";
+                actionStatus.text=state.Stage==3?"已成熟，可收获":"预计剩余 "+TimeSpan.FromSeconds(Math.Ceiling(long.Parse(state.RemainingMs)/1000d)).ToString(@"hh\:mm\:ss");
                 water.interactable=!pending&&state.Water&&state.Stage!=3;
                 bugs.interactable=!pending&&state.Bugs&&state.Stage!=3;
                 remove.interactable=!pending&&state.CropId>0;

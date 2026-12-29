@@ -36,7 +36,7 @@ namespace ProjectX.Data
         public static bool FaBao(FaBaoRecord item, int mode, int playerLevel, EquipmentCatalog catalog,
             FaBaoStore store, BagStore bag, CurrencyStore currencies, bool authoritative, bool pending)
         {
-            if (!authoritative || pending || item.Uid == 0 || mode < 0 || mode > 1
+            if (!authoritative || pending || !item.CanEquip || item.Uid == 0 || mode < 0 || mode > 1
                 || playerLevel < FunctionUnlockCatalog.Resolve(1120 + mode * 10).OpenLevel) return false;
             int level = item.GetLevel(5 + mode);
             if (mode == 0) return level < catalog.MaxFaBaoStrengthLevel

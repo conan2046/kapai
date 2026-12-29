@@ -81,7 +81,7 @@ namespace ProjectX.Core
             moneyTreePresenter = new MoneyTreePresenter(moneyTreeView, services.MoneyTree,
                 RequestMoneyTreeShake,
                 () => ShowToast(services.MoneyTree.TryGet(1, out MoneyTreeRecord record)
-                    ? $"今日剩余 {record.RemainingCount} 次，其中免费 {record.RemainingFreeCount} 次"
+                    ? (record.RemainingFreeCount > 0 ? $"今日还可免费领取 {record.RemainingFreeCount} 次" : "今日已领取")
                     : "正在同步今日次数", 3f),
                 ShowMoneyTreeReward);
             RefreshGameplayRedDots();

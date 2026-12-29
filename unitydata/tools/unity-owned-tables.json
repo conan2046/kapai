@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
   "groups": [
+    {"group":"SingleRecruit","workbook":"draw_basic.xlsx","additionalWorkbooks":["draw_config.xlsx"],"sheets":[{"name":"draw_basic","sourceSheet":"Sheet1","workbook":"draw_basic.xlsx","sheetIndex":1,"kind":"json","columns":{"id":"number","name":"string","open_level":"number","type":"number","must_be":"number","must_get":"json","need_item_id":"number","need_item_num":"number","must_be_out_times":"number","free_times":"number","free_interval":"number"},"integerColumns":["id","open_level","type","must_be","need_item_id","need_item_num","must_be_out_times","free_times","free_interval"],"jsonKinds":{"must_get":["array"]},"client":false,"output":"draw_basic.json"},{"name":"draw_config","sourceSheet":"Sheet1","workbook":"draw_config.xlsx","sheetIndex":1,"kind":"json","columns":{"id":"number","type":"number","award":"json","quanzhong":"number"},"integerColumns":["id","type","quanzhong"],"jsonKinds":{"award":["array"]},"client":false,"output":"draw_config.json"},{"name":"draw_progress","sourceSheet":"draw_progress","workbook":"draw_basic.xlsx","sheetIndex":2,"kind":"json","columns":{"id":"number","chapter":"number","quality_weight":"json","hero_rate":"number","wish_rate":"number","pity":"json"},"integerColumns":["id","chapter","hero_rate","wish_rate"],"jsonKinds":{"quality_weight":["array"],"pity":["array"]},"client":false,"output":"draw_progress.json"}]},
+    {"group":"YouLiCost","workbook":"sanjie_cost.xlsx","sheets":[
+      {"name":"Sheet1","sheetIndex":1,"kind":"json","columns":{"id":"number","name":"string","interval":"number","cost":"json"},"integerColumns":["id","interval"],"jsonKinds":{"cost":["array"]},"client":false,"output":"sanjie_cost.json"}
+    ]},
     {"group":"Story","workbook":"story_config.xlsx","customExporter":"UnityStoryData.ps1","sheets":[]},
     {
       "group": "GlobalEvents",

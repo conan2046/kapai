@@ -52,6 +52,17 @@ namespace ProjectX.Core
 
         public void EndDrawPoolUpdate(bool validation)
         {
+            using (var read = services.Lua.GetFunction("ReadRecruitTier"))
+                foreach (var pool in pendingDrawPools)
+                    for (int q = 4; q <= 7; q++)
+                    {
+                        var data = read.Call(q);
+                        pool.Chapter = System.Convert.ToInt32(data[0]);
+                        pool.Weight[q] = System.Convert.ToInt32(data[1]);
+                        pool.Remaining[q] = System.Convert.ToInt32(data[2]);
+                        pool.Wish[q] = System.Convert.ToInt32(data[3]);
+                        pool.Misses[q] = System.Convert.ToInt32(data[4]);
+                    }
             services.Draw.ReplacePools(pendingDrawPools, services.ServerTime.UnixSeconds);
             if (IsDrawOpen) EnsureDrawPresenter();
             // ShowDraw owns navigation when the request is sent. A delayed /224

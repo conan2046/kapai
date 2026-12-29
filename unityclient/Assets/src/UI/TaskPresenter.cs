@@ -150,7 +150,16 @@ namespace ProjectX.UI
             {
                 bar.type = Image.Type.Filled;
                 bar.fillMethod = Image.FillMethod.Horizontal;
-                bar.fillAmount = Mathf.Clamp01(activity / 200f);
+                // The prefab places chests at equal intervals, while point thresholds vary.
+                int reached = 0;
+                while (reached < boxes.Count && activity >= boxes[reached].Target) reached++;
+                float progress = reached;
+                if (reached < boxes.Count)
+                {
+                    int previous = reached == 0 ? 0 : boxes[reached - 1].Target;
+                    progress += Mathf.InverseLerp(previous, boxes[reached].Target, activity);
+                }
+                bar.fillAmount = boxes.Count == 0 ? 0f : progress / boxes.Count;
             }
             for (int index = 0; index < 4; index++)
             {

@@ -803,7 +803,10 @@ namespace ProjectX.UI
                 SetText(level, root + "/Value_3", gain.ToString());
             }
             SetText(level, "Layer/shenjiangInfoUI/Info/cailiao/Level/Value", hero.Level.ToString());
-            SetText(level, "Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/Value", capped ? "已满级" : $"{hero.Experience}/{maximum}");
+            string experienceLabel = capped ? "已满级" : hero.Experience < maximum
+                ? $"{hero.Experience}/{maximum}"
+                : hero.Level >= player.Level ? $"已达主角等级，已存经验 {hero.Experience}" : "经验充足，下次获得经验时升级";
+            SetText(level, "Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/Value", experienceLabel);
             FitText(level, "Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/Value", 14);
             Image experience = level.FindNode("Layer/shenjiangInfoUI/Info/cailiao/bg_Bar/ExpBar")?.GetComponent<Image>();
             if (experience != null)
@@ -891,12 +894,21 @@ namespace ProjectX.UI
             for (int i = 0; i < current.Length; i++)
             {
                 uint added = checked(growth[i] * (uint)Math.Max(0, next.AttributeMultiplier));
+                if (hasNext) added = checked(added + config.NextBreakFlatBonus(hero, i));
                 string root = $"Layer/shenjiangInfoUI/Info/jichu/Attribute_{i + 1}";
                 SetText(breakUp, root + "/Value_1", current[i].ToString());
                 SetText(breakUp, root + "/Value_2", checked(current[i] + added).ToString());
                 SetText(breakUp, root + "/Value_3", added.ToString());
             }
-            SetText(breakUp, "Layer/shenjiangInfoUI/Info/jichu/text_tianfu", hasNext ? "突破后解锁新的神将天赋" : "突破已满级");
+            string bonus = "突破已满级";
+            if (hasNext)
+            {
+                HeroCatalog.TryGet(hero.Id, out HeroDefinition definition);
+                string talentPreview = config.GetBreakTalentDescriptions(hero.Id, definition)
+                    .ElementAtOrDefault(hero.BreakLevel);
+                bonus = $"{talentPreview}\n上方含固定数值，百分比及全队加成另计";
+            }
+            SetText(breakUp, "Layer/shenjiangInfoUI/Info/jichu/text_tianfu", bonus);
             SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/Name", "突破丹");
             SetText(breakUp, "Layer/shenjiangInfoUI/Info/tupo/Value", hasNext ? $"{ItemQuantity(851)}/{next.Cost(851)}" : "已满级");
             SetMaterialIcon(breakUp, "Layer/shenjiangInfoUI/Info/tupo/Item",
@@ -1340,7 +1352,7 @@ namespace ProjectX.UI
                     detailRect.anchoredPosition = new Vector2(90f, 4f);
                     detailRect.sizeDelta = new Vector2(430f, 58f);
                 }
-                Color color = index + 1 == activeLevel ? new Color(0.18f, 0.65f, 0.12f) : new Color(0.36f, 0.20f, 0.14f);
+                Color color = index < activeLevel ? new Color(0.18f, 0.65f, 0.12f) : new Color(0.36f, 0.20f, 0.14f);
                 if (openText != null) openText.color = color;
                 if (detailText != null) detailText.color = color;
                 row.SetActive(true);
@@ -1989,6 +2001,16 @@ namespace ProjectX.UI
 
             public int GetItemExperience(int itemId) =>
                 itemExperiences.TryGetValue(itemId, out int value) ? value : 0;
+
+            public uint NextBreakFlatBonus(HeroRecord hero, int row)
+            {
+                if (!breakTalents.TryGetValue(hero.Id, out var values) || hero.BreakLevel < 0 ||
+                    hero.BreakLevel >= values.Count) return 0;
+                BreakTalent talent = values[hero.BreakLevel];
+                // The preview uses attack, health, physical defense, magic defense.
+                int attribute = row == 0 ? 1 : row == 1 ? 4 : row;
+                return talent.Kind == 1 && talent.Type == attribute ? (uint)talent.Value : 0;
+            }
 
             public IReadOnlyList<string> GetBreakTalentDescriptions(int heroId, HeroDefinition definition)
             {

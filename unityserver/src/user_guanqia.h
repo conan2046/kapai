@@ -19,6 +19,8 @@ struct MapNodeCfg
 	uint16 levelLimit;
 	uint32 nextNodeId;
 	uint32 rewardId;
+	uint16 firstEquip;
+    uint16 lootEquip, lootPiece, lootNum, lootChance, lootBonus;
 	uint32 fightId;
 	int allUserAwardId;	// 帮派副本通关奖励
 	string name;
@@ -210,6 +212,7 @@ public:
 	void InitGuanQia();
 	// 数据清理
 	void ResetGuanQia();
+	void DeliverPendingFirstEquipment(CUser* user);
 	void MakeUserGuanQiaMsg(uint8 type, CNetMessage &msg);
 	void MakeSinggleGuanQiaMsg(uint8 type, uint32 mapId, CNetMessage &msg);
 	int8_t GetNodeStar(uint8 type, uint32 mapId, uint32 nodeId);
@@ -272,6 +275,7 @@ private:
 	uint8 m_curType;
 	uint32 m_curMapId;
 	uint32 m_curNodeId;
+    uint32 m_nextLootNode = 0; // Consecutive victories in this session only.
 	uint8 m_achId;
 	uint8 m_achState;
 };

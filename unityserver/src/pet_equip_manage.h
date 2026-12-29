@@ -322,6 +322,7 @@ public:
 	ShenZhuCfg* GetShenZhuCfg(uint16 level);
 	// 法宝配置
 	FaBaoCfg* GetFaBaoCfg(uint16 tid);
+	bool IsFaBaoMaterial(uint16 tid) const { return m_faBaoJY.count(tid) != 0; }
 
 	string GetEquipColorName(uint16);
 	string GetFaBaoColorName(uint16);
@@ -337,8 +338,9 @@ public:
 	QiangHuaDaShiCfg* GetQHDSCfg(uint8 type, uint8 lv);
 	QiangHuaDaShiCfg* GetQhdsCfg(QHDSCfgMap* qmap, uint8 lv);
 	EquipAffixCfg* GetEquipAffixCfg(uint16 id);
+    bool RollEquipAffix(uint8 part, uint8 quality, uint32 seed, uint16& affixId, uint8& tier) const;
 	const EquipAffixCfgMap& GetEquipAffixCfgs() const { return m_equipAffixCfgs; }
-	bool RollEquipAffix(uint8 part, uint8 quality, uint32 seed, uint16& affixId, uint8& tier) const;
+
 	uint8 MaxFaBaoQhLevel() { return m_fbqhMax; }
 	uint8 MaxFaBaoJlLevel() { return m_fbjlMax; }
 	U16tU32Map& GetFaBaoJY() { return m_faBaoJY; }
@@ -396,8 +398,8 @@ public:
 	int LoadData(uint8 *intBuf, uint32& pos, uint32 maxLen);
 	void MakeMsg(CNetMessage &msg);
 	void InitSpecialAffix();
+    SSkillData GetAffixSkill(int slot = 0) const;
 	void MakeAffixMsg(CNetMessage &msg) const;
-	SSkillData GetAffixSkill() const;
 
 	uint16 GetYangChengLevel(uint8 type);
 	void GetChongSheng(MultiCost& costs, uint8 sp);
@@ -415,8 +417,10 @@ public:
 	MultiAttr jxAttr;
 	MultiAttr szAttr;
 	uint32 affixSeed;
-	uint16 specialAffixId;
-	uint8 specialAffixTier;
+    uint16 affixIds[3] = {};
+    uint8 tiers[3] = {};
+    uint8 pendingSlot = 0;  // One-based slot. Zero means no outstanding paid roll.
+    vector<uint16> offers;
 	uint8 affixLockMask;
 };
 typedef map<uint32, CEquip> EquipMap;
@@ -539,7 +543,7 @@ public:
 	void SendPetEquipList(CUser* pUser, CNetMessage& msg);
 	void SendPetEquipAffixList(CUser* pUser);
 	bool ToggleEquipAffixLock(CUser* pUser, CNetMessage& msg);
-	bool RerollEquipAffix(CUser* pUser, CNetMessage& msg);
+    bool EditEquipLine(CUser* user, CNetMessage& msg, uint8 op);
 	void WearPetEquip(CUser* pUser, CNetMessage& msg);
 	void TakeOffPetEquip(CUser* pUser, CNetMessage& msg);
 	void CFenJiePetEquip(CUser* pUser, CNetMessage& msg);

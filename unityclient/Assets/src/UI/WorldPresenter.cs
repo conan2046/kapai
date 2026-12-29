@@ -300,7 +300,7 @@ namespace ProjectX.UI
             // 龙崖副本模式：`bg/Button_1` = 挑战，`bg/CheckBox_1` = 自动挑战（C2）
             BindChainControls();
             if (goldAdd != null) Bind(mapView, "Layer/GoldCheck/GoldIcon1/AddBtn", goldAdd);
-            if (staminaAdd != null) Bind(mapView, "Layer/GoldCheck/GoldIcon4/AddBtn", staminaAdd);
+            SetActive(mapView, "Layer/GoldCheck/GoldIcon4", false);
             for (int index = 1; index <= 5; index++)
             {
                 int slot = index - 1;
@@ -775,7 +775,7 @@ namespace ProjectX.UI
         {
             SetText(mapView, "Layer/GoldCheck/GoldIcon1/GoldNumBg/Num", FormatCompact(currencies.Gold));
             SetText(mapView, "Layer/GoldCheck/GoldIcon3/GoldNumBg/Num", currencies.Premium.ToString());
-            SetText(mapView, "Layer/GoldCheck/GoldIcon4/GoldNumBg/Num", $"{currencies.Stamina}/100");
+            SetActive(mapView, "Layer/GoldCheck/GoldIcon4", false);
         }
 
         private static string FormatCompact(long value)

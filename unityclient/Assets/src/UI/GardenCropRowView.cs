@@ -22,7 +22,11 @@ namespace ProjectX.UI
         {
             icon.sprite=sprite;cropName.text=crop.Name;
             baseDurationMs=(long)crop.GrowSeconds*1000;
-            seedPrice=crop.SeedPriceGold;price.text=seedPrice>0?"单价："+seedPrice:"不可购种";
+            seedPrice=crop.SeedPriceGold;
+            price.text=seedPrice>0?"单价："+seedPrice:"不可购种";
+            if(seedPrice>0 && crop.Outputs?.Length==1 && crop.Outputs[0]?.Length==2
+                && crop.Outputs[0][0]==CurrencyIds.Gold)
+                price.text=$"种{seedPrice} 收{crop.Outputs[0][1]}金";
             this.select=select;this.purchase=purchase;
             plant.onClick.AddListener(()=>{if(quantity>0)this.select();else if(seedPrice>0)this.purchase();});
             SetStock(0);

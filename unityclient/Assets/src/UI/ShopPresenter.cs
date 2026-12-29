@@ -286,13 +286,19 @@ namespace ProjectX.UI
             cell.gameObject.SetActive(item != null);
             if (item == null) return;
             SetText(cell, "Name", item.Name);
+            Text amount = cell.Find("bg_icon/Amount")?.GetComponent<Text>();
+            if (amount != null)
+            {
+                amount.text = item.RewardAmount.ToString();
+                amount.gameObject.SetActive(item.RewardAmount > 1);
+            }
             SetText(cell, "bg_Price/Value", item.UnitCost.ToString());
-            SetText(cell, "Discount/Value", item.DiscountPercent >= 100
+            SetText(cell, "Discount/Value", item.FirstOffer ? "首购" : item.DiscountPercent >= 100
                 ? string.Empty
                 : $"{item.DiscountPercent / 10f:0.#}折");
-            SetText(cell, "CostPrice", item.DiscountPercent >= 100 ? string.Empty : $"原价 {item.BaseCost}");
-            SetVisible(cell, "Discount", item.DiscountPercent < 100);
-            SetVisible(cell, "CostPrice", item.DiscountPercent < 100);
+            SetText(cell, "CostPrice", !item.FirstOffer && item.DiscountPercent >= 100 ? string.Empty : $"原价 {item.BaseCost}");
+            SetVisible(cell, "Discount", item.FirstOffer || item.DiscountPercent < 100);
+            SetVisible(cell, "CostPrice", item.FirstOffer || item.DiscountPercent < 100);
             SetVisible(cell, "Tag", item.IsSoldOut);
             SetVisible(cell, "Choose", item.Id == selectedId);
             ItemQualityVisual.ApplyFrame(cell.Find("bg_icon")?.GetComponent<Image>(), item.Quality, resources);
@@ -331,7 +337,10 @@ namespace ProjectX.UI
             detailDescription.text = item.Description;
             selectedQuantity = Mathf.Clamp(selectedQuantity, 1, MaximumQuantity(item));
             quantity.text = selectedQuantity.ToString();
-            limitLabel.text = item.Limit < 0 ? $"已购{item.BuyCount}次" : $"限购{item.Limit}次";
+            limitLabel.text = item.FirstPrice > 0 ? (item.FirstOffer ? "首份特惠，仅限一次" : "首购优惠已使用")
+                : item.InventoryCount.HasValue
+                ? $"背包持有 {item.InventoryCount.Value}"
+                : item.Limit < 0 ? $"已购{item.BuyCount}次" : $"限购{item.Limit}次";
             limitValue.text = string.Empty;
             owned.text = currencies.Get(item.CostType).ToString();
             long totalCost = item.TotalCost(selectedQuantity);

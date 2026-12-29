@@ -47,7 +47,7 @@ function M.onOperation(op,message)
   local remaining=message:ReadWord();local count=message:ReadWord();local seconds=message:ReadUInt()
   Bridge:BeginXunBaoRewardUpdate();for _=1,count do Bridge:BeginXunBaoRewardBatch();readRewardBatch(message);Bridge:EndXunBaoRewardBatch() end
   if message.Remaining>0 then skipRewardBatch(message) end
-  if count==0 then Bridge:SetXunBaoOperationResult(false,"搜索次数不足，请使用搜宝令补充",remaining,seconds)
+  if count==0 then Bridge:SetXunBaoOperationResult(false,"搜索次数不足，请使用寻宝令补充",remaining,seconds)
   else Bridge:SetXunBaoOperationResult(true,"搜索成功：法宝"..tostring(faBaoId).."碎片"..tostring(suiId),remaining,seconds) end
   Bridge:EndXunBaoRewardUpdate(count,0,faBaoId,suiId);if count==0 then Bridge:OpenXunBaoSearchTokenBag() end;return true
  end
@@ -56,11 +56,11 @@ function M.onOperation(op,message)
   if ok==0 then local detail=message.Remaining>0 and message:ReadString() or "";Bridge:SetXunBaoOperationResult(false,"一键搜索失败"..detail,-1,-1);return true end
    local count=message:ReadWord();Bridge:BeginXunBaoRewardUpdate();for _=1,count do Bridge:BeginXunBaoRewardBatch();readRewardBatch(message);Bridge:EndXunBaoRewardBatch() end
    -- Server FaBaoAutoSouSuo writes remaining as Word, recovery seconds as UInt32,
-   -- then the搜宝令 consumption count as UInt16. The legacy Cocos reader used
+   -- then the token consumption count as UInt16. The legacy Cocos reader used
    -- ReadWord for seconds and became byte-shifted whenever op=29 returned.
    local remaining=message:ReadWord();local seconds=message:ReadUInt();local useItemCount=message:ReadWord()
-   if count==0 then Bridge:SetXunBaoOperationResult(false,"搜索次数不足，请使用搜宝令补充",remaining,seconds)
-   else Bridge:SetXunBaoOperationResult(true,"一键搜索成功（消耗搜宝令"..tostring(useItemCount).."个）",remaining,seconds) end
+   if count==0 then Bridge:SetXunBaoOperationResult(false,"搜索次数不足，请使用寻宝令补充",remaining,seconds)
+   else Bridge:SetXunBaoOperationResult(true,useItemCount>0 and ("本次消耗寻宝令"..tostring(useItemCount).."枚") or "",remaining,seconds) end
   Bridge:EndXunBaoRewardUpdate(count,1,faBaoId,0);if count==0 then Bridge:OpenXunBaoSearchTokenBag() end;return true
  end
  if op==30 then

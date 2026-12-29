@@ -49,6 +49,13 @@ namespace ProjectX.Data
     [Serializable]
     public sealed class EquipmentAffixDescription
     {
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("parts")] public int[] Parts { get; set; }
+        [JsonProperty("quality_min")] public int Minimum { get; set; }
+        [JsonProperty("passive_skill_id")] public int Skill { get; set; }
+        [JsonProperty("value1")] public int[] Values { get; set; }
+        [JsonProperty("value2")] public int[] Secondary { get; set; }
+        public bool Allows(EquipmentDefinition item) => Skill > 0 && Minimum <= item.Quality && Array.IndexOf(Parts, item.Part) >= 0;
         [JsonProperty("id")] public int Id { get; set; }
         [JsonProperty("key")] public string Key { get; set; }
         [JsonProperty("combat_descriptions")] public string[] CombatDescriptions { get; set; }
@@ -226,6 +233,101 @@ namespace ProjectX.Data
             => equipment.TryGetValue(id, out EquipmentDefinition value)
                 ? value : EquipmentDefinition.Missing(id, HeroEquipmentKind.Equipment);
 
+        public int AffixQuality(int id) => affixDescriptions.TryGetValue(id, out var line) ? line.Minimum : 1;
+
+        public bool CanReceive(EquipmentDefinition item, int id)
+            => affixDescriptions.TryGetValue(id, out var def) && def.Allows(item);
+
+        public int RemainingAffixes(HeroEquipmentRecord item) =>
+            affixDescriptions.Values.Count(a => a.Allows(item.Definition) && !item.Lines.Any(x => x.Id == a.Id));
+
+        public HeroEquipmentAffix ResolveLine(int id, int tier, uint seed, int mask)
+        {
+            if (!affixDescriptions.TryGetValue(id, out var line) || tier < 1 || tier > 3)
+                return new HeroEquipmentAffix(seed, id, tier, mask, "", "失效词条", "", 0, 0);
+            return new HeroEquipmentAffix(seed, id, tier, mask, line.Key, line.Name,
+                line.CombatDescriptions[tier-1], line.Values[tier-1], line.Secondary[tier-1]);
+        }
+
+        public string GetAffixSummary(HeroEquipmentAffix line)
+        {
+            // One-line summaries for the ten-roll grid. Values come from the same tier as the comparison.
+            string p = (line.Value1 / 100m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            string q = (line.Value2 / 100m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            switch (line.Key)
+            {
+                case "SHIELD-01": return $"自施护盾消失，按吸收量的{p}%伤害敌方全体。";
+                case "SHIELD-02": return $"自施护盾的{p}%分享给低血量友军。";
+                case "SHIELD-03": return $"护盾吸收伤害后消失，自身回血{p}%。";
+                case "SHIELD-04": return $"行动结束仍有护盾，获得{line.Value1}战意。";
+                case "HEAL-01": return $"将溢出治疗的{p}%转为护盾。";
+                case "HEAL-02": return $"对生命低于{q}%的目标主动治疗量+{p}%。";
+                case "HEAL-03": return $"净化友方减益后，目标获得{p}%免伤。";
+                case "HEAL-04": return $"主动复活成功后，目标获得{p}%免伤。";
+                case "GUARD-01": return $"援护后反击，造成自身攻击{p}%的伤害。";
+                case "GUARD-02": return $"成功嘲讽后，恢复自身生命上限的{p}%。";
+                case "GUARD-03": return $"分担伤害时额外减伤{p}%。";
+                case "GUARD-04": return $"开战前两回合，全队减伤+{p}%。";
+                case "COUNTER-01": return $"反击造成生命损失后，回复该值的{p}%。";
+                case "COUNTER-02": return $"反震后将伤害的{p}%转为护盾。";
+                case "COUNTER-03": return $"反击后有{p}%概率缩短常规技能冷却。";
+                case "COUNTER-04": return $"受到重创后，反震概率和伤害提高{p}%。";
+                case "CRIT-01": return "攻击残血目标时，暴击率和暴击伤害提高。";
+                case "CRIT-02": return $"命中未暴击可叠加暴击率，最多{line.Value2}层。";
+                case "CRIT-03": return $"非反击击杀时，溢出伤害的{p}%溅射。";
+                case "CRIT-04": return $"击杀后有{p}%概率缩短主动技能冷却。";
+                case "COMBO-01": return $"每段追加攻击增伤{p}%，最多{line.Value2}层。";
+                case "COMBO-02": return "追加攻击提高命中率和伤害，反击除外。";
+                case "COMBO-03": return $"非反击击杀后，下次追加攻击增伤{p}%。";
+                case "COMBO-04": return $"打出多段攻击后，获得{line.Value1}战意。";
+                case "BREAK-01": return $"攻击持盾目标时，伤害提高{p}%。";
+                case "BREAK-02": return $"破盾后使目标受到的伤害提高{p}%。";
+                case "BREAK-03": return $"法术攻击法防降低的目标，忽略{p}%防御。";
+                case "BREAK-04": return $"破盾或驱散敌方增益后，获得{line.Value1}战意。";
+                case "CONTROL-01": return $"开战前两回合，速度提高{p}%。";
+                case "CONTROL-02": return $"硬控成功后，有{p}%概率延长控制。";
+                case "CONTROL-03": return $"控制被抵抗时，有{p}%概率获得{line.Value2}战意。";
+                case "CONTROL-04": return "攻击被硬控的目标时，提高命中率和伤害。";
+                case "DOT-01": return $"敌方中毒达到{line.Value2}层，有{p}%概率传毒。";
+                case "DOT-02": return $"灼烧移除时结算剩余伤害的{p}%。";
+                case "DOT-03": return $"攻击中毒、灼烧或流血目标时增伤{p}%。";
+                case "DOT-04": return $"持续伤害造成生命损失时，回复该值的{p}%。";
+                case "DEBUFF-01": return $"禁疗目标受到主动治疗后，减速{p}%。";
+                case "DEBUFF-02": return $"成功施加易伤后，目标双防降低{p}%。";
+                case "DEBUFF-03": return $"目标每有一类负面状态，伤害提高{p}%。";
+                case "DEBUFF-04": return $"驱散敌方增益后，自身攻击提高{p}%。";
+                case "DEATH-01": return $"阵亡后，其他存活队友获得{p}%免伤。";
+                case "DEATH-02": return $"每有非召唤单位阵亡，自身攻击提高{p}%。";
+                case "DEATH-03": return $"召唤物攻击提高{p}%，生命提高{q}%。";
+                case "DEATH-04": return $"直接攻击时有{p}%概率延长禁复活。";
+                case "TACTIC-01": return $"开战时，同队最高阶携带者获得{line.Value1}战意。";
+                case "TACTIC-02": return $"使用常规技后，获得{line.Value1}战意。";
+                case "TACTIC-03": return $"战法消耗降低{line.Value1}战意，同队取最高。";
+                case "TACTIC-04": return $"战意至少{line.Value2}且未释放战法时减伤{p}%。";
+                case "HEAL-05": return $"治疗生命低于{q}%的友军，获得{line.Value1}战意。";
+                case "CLEANSE-01": return $"净化负面状态后，自身增伤提高{p}%。";
+                case "BREAK-05": return "驱散增益后，为生命最低的友军提供护盾。";
+                case "GUARD-05": return $"分担伤害后存活，获得生命上限{p}%的护盾。";
+                case "COUNTER-05": return $"反震造成生命损失且存活，获得{line.Value1}战意。";
+                case "COUNTER-06": return "反震造成生命损失后，治疗生命最低的友军。";
+                case "DOT-05": return $"主攻击命中流血目标后，获得{line.Value1}战意。";
+                case "TACTIC-05": return $"主攻击击杀目标后，额外获得{line.Value1}战意。";
+                case "TACTIC-06": return $"敌方反击或二次攻击时，获得{line.Value1}战意。";
+                case "DEBUFF-05": return $"施加易伤后，使目标减速{p}%。";
+                case "GUARD-06": return $"成功降低敌方攻击后，全队减伤提高{p}%。";
+                case "HEAL-06": return $"有效治疗后，目标物防提高{p}%。";
+                case "BREAK-06": return "主攻击命中持盾目标时可能缩短常规技冷却。";
+                case "BREAK-07": return "主攻击破盾后，向另一名敌人溅射伤害。";
+                case "HEAL-07": return $"有效治疗后有{p}%概率缩短复活技能冷却。";
+                case "DOT-06": return $"保留灼烧，额外结算剩余伤害的{p}%。";
+                case "DOT-07": return $"消耗灼烧，额外结算剩余伤害的{p}%。";
+                case "GUARD-07": return "受到主攻击后存活，叠加鼓舞提高全队攻击。";
+                case "BREAK-08": return $"主攻击命中持盾目标后，攻击提高{p}%。";
+                case "DEBUFF-06": return "施加指定减益后，提高本次行动的后续伤害。";
+                default: return "选中后查看详细效果。";
+            }
+        }
+
         public string GetAffixDescription(HeroEquipmentAffix affix)
         {
             if (!affixDescriptions.TryGetValue(affix.Id, out EquipmentAffixDescription definition)
@@ -233,7 +335,8 @@ namespace ProjectX.Data
                 || definition.CombatDescriptions == null || affix.Tier > definition.CombatDescriptions.Length)
                 return "词条说明暂不可用。";
             string description = definition.CombatDescriptions[affix.Tier - 1];
-            return string.IsNullOrWhiteSpace(description) ? "词条说明暂不可用。" : description;
+            return string.IsNullOrWhiteSpace(description) ? "词条说明暂不可用。" :
+                description.Replace("\r", "").Replace("\n", "");
         }
 
         private void LoadArtifactMechanisms()

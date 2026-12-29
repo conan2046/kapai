@@ -21,10 +21,13 @@ namespace ProjectX.Core
         }
         public void SetXunBaoState(int remaining,double recoverySeconds){services.XunBao.Replace(checked((ushort)remaining),checked((uint)recoverySeconds),services.ServerTime.UnixSeconds);}
         public bool BeginXunBaoOperation(int operation,int faBaoId) => services.XunBao.BeginOperation(operation,faBaoId);
+        private string pendingXunBaoUsageNotice;
         public void SetXunBaoOperationResult(bool succeeded,string message,double remaining,double recoverySeconds)
         {
+            bool searchReward = succeeded && (services.XunBao.PendingOperation == 28 || services.XunBao.PendingOperation == 29);
+            pendingXunBaoUsageNotice = succeeded && services.XunBao.PendingOperation == 29 ? message : null;
             services.XunBao.SetOperationResult(succeeded,message,remaining>=0?(ushort?)checked((ushort)remaining):null,recoverySeconds>=0?(uint?)checked((uint)recoverySeconds):null,services.ServerTime.UnixSeconds);
-            if (!string.IsNullOrWhiteSpace(message)) ShowToast(message, succeeded ? 2f : 3f);
+            if (!searchReward && !string.IsNullOrWhiteSpace(message)) ShowToast(message, succeeded ? 2f : 3f);
         }
         public void PlayXunBaoComposeFeedback()
         {
@@ -91,7 +94,11 @@ namespace ProjectX.Core
             else
             {
                 EnsureXunBaoResultPresenter();
-                xunBaoResultPresenter.Show(pendingXunBaoRewardBatches.ToArray(), false, null);
+                // Keep the first result visible. Report actual token use after closing the list.
+                string notice = resultMode == 1 ? pendingXunBaoUsageNotice : null;
+                pendingXunBaoUsageNotice = null;
+                bool showUsage = !string.IsNullOrWhiteSpace(notice);
+                xunBaoResultPresenter.Show(pendingXunBaoRewardBatches.ToArray(), showUsage, () => ShowToast(notice, 2f));
             }
             int rewardCount = pendingXunBaoRewardBatches.Sum(value => value.Count);
             pendingXunBaoRewards.Clear();
@@ -582,7 +589,7 @@ namespace ProjectX.Core
                 () =>
                 {
                     EnsureErrorPresenter();
-                    errorPresenter.ShowHelp("1、法宝搜索消耗搜索次数获得碎片；\n2、收集齐所需碎片后可合成法宝；\n3、次数不足时可使用搜宝令补充。");
+                    errorPresenter.ShowHelp("1、法宝搜索消耗搜索次数获得碎片；\n2、收集齐所需碎片后可合成法宝；\n3、次数不足时可使用寻宝令补充。");
                 },
                 () =>
                 {
@@ -654,7 +661,7 @@ namespace ProjectX.Core
 
         public void OpenXunBaoSearchTokenBag()
         {
-            services.XunBao.SetOperationResult(false, "搜索次数不足，请在背包使用搜宝令");
+            services.XunBao.SetOperationResult(false, "搜索次数不足，请在背包使用寻宝令");
             EnsureBagPresenter();
             pendingBagSelectionItemId = 402;
             InvokeLuaOrFail(onXunBaoSearchTokenBagRequested, "XunBao.SearchTokenPackageSnapshot");

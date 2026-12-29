@@ -270,7 +270,9 @@ namespace ProjectX.UI
                 return;
             }
             string[] entries = store.PersonalHistory.Reverse().Take(store.HistoryLimit)
-                .Select(StripMarkup).Where(value => !string.IsNullOrWhiteSpace(value)).ToArray();
+                // Older saves contain formatted history strings with the legacy wallet name.
+                .Select(value => StripMarkup(value).Replace("获得绑元*", "获得元宝*"))
+                .Where(value => !string.IsNullOrWhiteSpace(value)).ToArray();
             if (entries.Length == 0) entries = new[] { "暂无抽奖记录" };
             string signature = string.Join("\u001f", entries);
             if (signature == renderedHistorySignature) return;

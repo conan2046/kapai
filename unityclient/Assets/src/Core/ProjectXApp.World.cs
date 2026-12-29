@@ -29,6 +29,7 @@ namespace ProjectX.Core
         private bool worldBattleInFlight;
         // Capture the immutable list before another city screen replaces the shared reward store.
         private IReadOnlyList<RewardRecord> worldResultRewards;
+        private readonly List<RewardRecord> chainLoot = new List<RewardRecord>();
         private bool worldResultWaitingInCity;
         // 龙崖连战：本场战斗出发时主角所在关卡（走位起点）。/320 op=8 会先把
         // WorldStore.CurrentStageId 推到新关，必须在它被改写之前抓下来。
@@ -311,8 +312,23 @@ namespace ProjectX.Core
             uint foughtStage = foughtStageId > 0 ? checked((uint)foughtStageId) : 0u;
             uint walkFromStageId = foughtStage != 0 ? foughtStage : services.World.CurrentStageId;
             RecordWorldChapterUnlockNotice(checked((uint)unlockedChapterId));
+            // Only the final fight opens a summary. Carry equipment and fragments
+            // across consecutive fights without treating preview items as grants.
+            if (chainIndex <= 1 || foughtStage != worldChainNextStageId) chainLoot.Clear();
+            if (chainNextStageId > 0)
+                chainLoot.AddRange(pendingRewards.Where(r => r.Type == 60005 || r.Type == 60025 || (r.Type >= 4605 && r.Type <= 4644)));
+            uint receivedId = 0;
+            if (WorldVisualCatalog.TryGetStage(foughtStage, out var visual) && visual.FirstEquipmentId > 0)
+            {
+                foreach (var reward in pendingRewards)
+                {
+                    if (reward.Type != 60005 || reward.Id != visual.FirstEquipmentId || reward.Amount == 0) continue;
+                    receivedId = reward.Id;
+                    break;
+                }
+            }
             services.World.ApplyBattleResult(checked((byte)foughtCount), checked((uint)foughtStageId),
-                checked((uint)unlockedChapterId), checked((uint)unlockedStageId), checked((byte)stars));
+                checked((uint)unlockedChapterId), checked((uint)unlockedStageId), checked((byte)stars), receivedId);
             // 龙崖连战：序号 / 总场次 / 下一关（0 = 本章已通关）
             worldChainIndex = chainIndex;
             worldChainNextStageId = chainNextStageId > 0 ? checked((uint)chainNextStageId) : 0u;
@@ -333,6 +349,7 @@ namespace ProjectX.Core
         // 以阻止「自动挑战下一章」把失败误判为 Boss 胜利。
         public void ApplyWorldChainLose(double nextStageId)
         {
+            chainLoot.Clear();
             worldChainNextStageId = nextStageId > 0 ? checked((uint)nextStageId) : 0u;
             DesktopDefeat();
         }
@@ -443,6 +460,7 @@ namespace ProjectX.Core
 
         public void CancelWorldChain()
         {
+            chainLoot.Clear();
             if (worldChainContinueCoroutine != null)
             {
                 worldChainContinueToken++;
@@ -457,7 +475,9 @@ namespace ProjectX.Core
         public void ShowWorldBattleResult(int stars)
         {
             battlePlaybackContext = BattlePlaybackContext.World;
-            services.Rewards.Replace("关卡结算", pendingRewards);
+            services.Rewards.Replace("关卡结算", chainLoot.Count == 0
+                ? pendingRewards : chainLoot.Concat(pendingRewards).ToList());
+            chainLoot.Clear();
             worldResultRewards = services.Rewards.Items;
             worldBattleRuntime.PendingStars = stars;
             if (worldBattlePlaybackCoroutine != null || worldBattleWorldPresenter?.IsVisible == true)

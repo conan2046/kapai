@@ -15752,175 +15752,67 @@ void CPackageDeal::HuoDongTmpOption(CNetMessage *pMsg,int sock)
 		{
 			// CHECK_SYSTEM_OPEN(SOT_MoneyTree)
 			CYaoQianShuMgr &mgr = SingletonCYaoQianShuMgr::instance();
-			uint8 op1=0;
-			msg>>op1;
-
-			if(op1 == 1)	// 获取摇钱树信息
+			// The offline route only exposes the configured free coin rewards.
+			const uint8 type = 1;
+			const uint8 maxNum = static_cast<uint8>(std::min<uint16>(mgr.GetMaxDefaultTimes(), mgr.GetTypeTimes(type)));
+			const uint8 freeNum = maxNum;
+			uint8 joinNum = pUser->GetExtData8(377);
+			SYaoQianShuData data;
+			auto readNext = [&]() {
+				data.Clear();
+				if (joinNum >= maxNum) return true;
+				return mgr.GetCfg(type, joinNum + 1, data) && data.cost_value == 0 && data.get_type == HDAT_MONEY;
+			};
+			uint8 op1 = 0;
+			msg >> op1;
+			if (op1 == 1)
 			{
-				const uint8 num = 2;
-				msg << PRO_SUCCESS << num;
-				for (uint8 i = 0; i < num; i++)
+				if (!readNext())
 				{
-					uint8 type = i+1;
-					uint8 joinNum = pUser->GetExtData8(type == 1 ? 377 : 378);
-					uint8 freeNum = G_VipConfig[pUser->GetVipLevel()].yaoqianshuNum[i];
-					uint8 maxNum = mgr.GetTypeTimes(type);
-					SYaoQianShuData data;
-					if (joinNum < maxNum) // 还能进入的时候查配置
-					{
-						if (!mgr.GetCfg(type, joinNum + 1, data))
-						{
-							msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0416, TIPS_FAILURE_COLOR);
-							m_socketServer.SendMsg(sock, msg);
-							return;
-						}
-					}
-					if (joinNum < freeNum)
-					{
-						data.cost_value = 0;
-					}
-					msg<<type<<joinNum<<freeNum<<maxNum<<data.cost_type<<data.cost_value<<data.get_type<<data.get_value;
+					msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0416, TIPS_FAILURE_COLOR);
+					m_socketServer.SendMsg(sock, msg);
+					return;
 				}
-				m_socketServer.SendMsg(sock,msg);
+				msg << PRO_SUCCESS << static_cast<uint8>(1);
+				msg << type << joinNum << freeNum << maxNum << data.cost_type << data.cost_value << data.get_type << data.get_value;
+				m_socketServer.SendMsg(sock, msg);
 			}
-			else if(op1 == 2)	// 摇钱
+			else if (op1 == 2)
 			{
-				uint8 type = 0;
-				msg>>type;
-				if(type == 0 || type > 2)
+				uint8 requested = 0;
+				msg >> requested;
+				if (requested != type || joinNum >= maxNum)
+				{
+					msg << PRO_ERROR << "今日已领取";
+					m_socketServer.SendMsg(sock, msg);
 					return;
+				}
+				if (!readNext())
+				{
+					msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0416, TIPS_FAILURE_COLOR);
+					m_socketServer.SendMsg(sock, msg);
+					return;
+				}
+				const uint32 rewardAmount = data.get_value;
+				const char* rewardLog = LANGUAGE_LLD_0106;
+				++joinNum;
+				if (!readNext())
+				{
+					msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0416, TIPS_FAILURE_COLOR);
+					m_socketServer.SendMsg(sock, msg);
+					return;
+				}
 				CUnityCurrencyEventTransaction currencyTransaction(pUser);
-				if(!currencyTransaction.Ready())
+				if (!currencyTransaction.Ready())
 				{
-					msg<<PRO_ERROR<<"摇钱树数据同步失败，请重试";
-					m_socketServer.SendMsg(sock,msg);
+					msg << PRO_ERROR << "摇钱树数据同步失败，请重试";
+					m_socketServer.SendMsg(sock, msg);
 					return;
 				}
-
-				uint8 joinNum = pUser->GetExtData8(type == 1 ? 377 : 378);
-				uint8 freeNum = G_VipConfig[pUser->GetVipLevel()].yaoqianshuNum[type == 1 ? 0 : 1];
-				uint8 maxNum = mgr.GetTypeTimes(type);
-				SYaoQianShuData data;
-				if (joinNum >= maxNum)
-				{
-					data.get_value = 0;
-				}
-				else
-				{
-					if (!mgr.GetCfg(type, joinNum + 1, data))
-					{
-						msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0416, TIPS_FAILURE_COLOR);
-						m_socketServer.SendMsg(sock, msg);
-						return;
-					}
-				}
-
-				if(!mgr.GetCfg(type,joinNum+1,data))
-				{
-					msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0416,TIPS_FAILURE_COLOR);
-					m_socketServer.SendMsg(sock,msg);
-					return;
-				}
-				if (joinNum < freeNum)
-				{
-					data.cost_value = 0;
-				}
-				if(joinNum >= maxNum)
-				{
-					msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0417,TIPS_FAILURE_COLOR);
-					m_socketServer.SendMsg(sock,msg);
-					return;
-				}
-				if(data.cost_type == HDAT_MONEY)
-				{
-					if(pUser->GetMoney() < (int)data.cost_value)
-					{
-						msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0418,TIPS_FAILURE_COLOR);
-						m_socketServer.SendMsg(sock,msg);
-						return;
-					}
-					pUser->AddMoney(-data.cost_value);
-				}
-				else if(data.cost_type == HDAT_BANG_YB)
-				{
-					if(pUser->GetTongBao(1) < (int)data.cost_value)
-					{
-						msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0419,TIPS_FAILURE_COLOR);
-						m_socketServer.SendMsg(sock,msg);
-						return;
-					}
-					if(!pUser->AddTongBao(-data.cost_value,1)) {msg<<PRO_ERROR<<"摇钱树扣费失败";m_socketServer.SendMsg(sock,msg);return;}
-				}
-				else if(data.cost_type == HDAT_YB)
-				{
-					if(pUser->GetTongBao() < (int)data.cost_value)
-					{
-						msg<<PRO_ERROR<<MakeStringColor(LANGUAGE_SSJ_0420,TIPS_FAILURE_COLOR);
-						m_socketServer.SendMsg(sock,msg);
-						return;
-					}
-					if(!pUser->AddTongBao(-data.cost_value)) {msg<<PRO_ERROR<<"摇钱树扣费失败";m_socketServer.SendMsg(sock,msg);return;}
-				}
-				else
-				{
-					return;
-				}
-
-				char buf[256];
-				const char* rewardLog=NULL;
-				const uint32 rewardAmount=data.get_value;
-				if(data.get_type == HDAT_MONEY)
-				{
-					pUser->AddMoney(data.get_value);
-					snprintf(buf,sizeof(buf),"%s%u",LANGUAGE_SSJ_0421,data.get_value);
-					rewardLog=LANGUAGE_LLD_0106;
-				}
-				else if(data.get_type == HDAT_BANG_YB)
-				{
-					if(!pUser->AddTongBao(data.get_value,1)) {msg<<PRO_ERROR<<"摇钱树奖励保存失败";m_socketServer.SendMsg(sock,msg);return;}
-					snprintf(buf,sizeof(buf),"%s%u",LANGUAGE_SSJ_0422,data.get_value);
-					rewardLog=LANGUAGE_LLD_0107;
-				}
-				else if(data.get_type == HDAT_YB)
-				{
-					if(!pUser->AddTongBao(data.get_value)) {msg<<PRO_ERROR<<"摇钱树奖励保存失败";m_socketServer.SendMsg(sock,msg);return;}
-					snprintf(buf,sizeof(buf),"%s%u",LANGUAGE_SSJ_0423,data.get_value);
-					rewardLog=LANGUAGE_LLD_0108;
-				}
-				else
-					return;
-
-				if(type == 1)
-					pUser->SetExtData8(377,pUser->GetExtData8(377)+1);
-				else if(type == 2)
-					pUser->SetExtData8(378,pUser->GetExtData8(378)+1);
-
+				pUser->AddMoney(rewardAmount);
+				pUser->SetExtData8(377, joinNum);
 				pUser->SetExtData8(576,pUser->GetExtData8(576) + 1);
 				pUser->SetBitSet(508);
-
-				joinNum++;
-				if (joinNum < freeNum)
-				{
-					data.cost_value = 0;
-				}
-				if (joinNum >= maxNum)
-				{
-					data.Clear();
-				}
-				else
-				{
-					if (!mgr.GetCfg(type, joinNum + 1, data))
-					{
-						msg << PRO_ERROR << MakeStringColor(LANGUAGE_SSJ_0416, TIPS_FAILURE_COLOR);
-						m_socketServer.SendMsg(sock, msg);
-						return;
-					}
-
-					if (joinNum+1 <= freeNum)
-					{
-						data.cost_value = 0;
-					}
-				}
 				if(!currencyTransaction.Commit("money_tree",MoneyTreeShake,1,type))
 				{
 					msg<<PRO_ERROR<<"摇钱树保存失败，请重试";
@@ -23467,9 +23359,12 @@ void CPackageDeal::PetDraw(CNetMessage *pMsg,int sock)
 		return;
 	if(op == 1)	// 获取抽神将基础信息
 	{
-		if(chouKa->GetChouKaMsg(msg))
+		if(chouKa->GetChouKaMsg(pUser,msg))
 			m_socketServer.SendMsg(pUser->GetSock(),msg);
 	}
+    else if(op==4){
+        if(chouKa->SetWish(pUser,msg))m_socketServer.SendMsg(pUser->GetSock(),msg);
+    }
 	else if(op == 2)	// 抽神将
 	{
 		if(chouKa->ChouKa(pUser,msg))
@@ -26182,6 +26077,7 @@ void CPackageDeal::DealPetEquipOperate(CNetMessage *pMsg, int sock)
 	switch (op)
 	{
 	case 1: // 拉取整个列表
+		pUser->GetGuanQia().DeliverPendingFirstEquipment(pUser);
 		equipMgr.SendPetEquipList(pUser, msg);
 		return;
 	case 2: // 穿
@@ -26311,14 +26207,17 @@ void CPackageDeal::DealPetEquipOperate(CNetMessage *pMsg, int sock)
 			equipMgr.SendPetEquipAffixList(pUser);
 		return;
 	}
-	case 42:// 重铸装备特殊词条
-	{
-		bool changed = equipMgr.RerollEquipAffix(pUser, msg);
-		m_socketServer.SendMsg(sock, msg);
-		if (changed)
-			equipMgr.SendPetEquipAffixList(pUser);
-		return;
-	}
+    case 42: // Paid roll
+    case 63: // Keep original or accept one of the stored offers
+    case 60: // Obsolete clients receive an explicit rejection
+    case 61:
+    case 62:
+    {
+        bool changed = equipMgr.EditEquipLine(pUser,msg,op);
+        m_socketServer.SendMsg(sock,msg);
+        if (changed && op != 62) equipMgr.SendPetEquipAffixList(pUser);
+        return;
+    }
 	case CUnityHeroBuildService::QueryOperation:
 	case CUnityHeroBuildService::SaveOperation:
 		CUnityHeroBuildService::Handle(pUser,op,msg);

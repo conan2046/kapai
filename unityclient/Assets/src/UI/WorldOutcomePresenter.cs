@@ -19,6 +19,7 @@ namespace ProjectX.UI
         private readonly IUiResourceProvider resources;
         private readonly PlayerStore player;
         private readonly HeroStore heroes;
+        private readonly EquipmentCatalog equipment;
         private readonly List<Transform> chapterRewardCells = new List<Transform>();
         private WorldBattleReplayStore replay;
         private readonly Action requestContinue;
@@ -44,7 +45,7 @@ namespace ProjectX.UI
         public WorldOutcomePresenter(UnityUiView worldView, UnityUiView battleView,
             UnityUiView statisticsView, GameObject statisticsFrameTemplate,
             RewardStore rewards, IUiResourceProvider resources, PlayerStore player, HeroStore heroes,
-            WorldBattleReplayStore replay,
+            EquipmentCatalog equipment, WorldBattleReplayStore replay,
             Action requestContinue,
             Action requestReplay, Action showStatisticsUnavailable, Action showReviveUnavailable,
             Action<string> validationControl = null)
@@ -57,6 +58,7 @@ namespace ProjectX.UI
             this.rewards = rewards ?? throw new ArgumentNullException(nameof(rewards));
             this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
             this.player = player ?? throw new ArgumentNullException(nameof(player));
+            this.equipment = equipment ?? throw new ArgumentNullException(nameof(equipment));
             this.heroes = heroes ?? throw new ArgumentNullException(nameof(heroes));
             this.replay = replay ?? throw new ArgumentNullException(nameof(replay));
             this.requestContinue = requestContinue ?? throw new ArgumentNullException(nameof(requestContinue));
@@ -410,10 +412,11 @@ namespace ProjectX.UI
 
         private static bool IsCocosMoneyReward(RewardRecord value)
         {
+            // Star essence (60025) replaces auto-salvaged loot and belongs in the chapter reward list.
             switch (value.Type)
             {
                 case 60000: case 60001: case 60003: case 60014:
-                case 60021: case 60025: case 60026: case 60030:
+                case 60021: case 60026: case 60030:
                 case 60050: case 60051: case 60054: case 60056:
                     return true;
                 default:
@@ -662,6 +665,8 @@ namespace ProjectX.UI
 
         private Sprite LoadRewardSprite(RewardRecord reward)
         {
+            if (reward.Type == 60005 && reward.Id > 0)
+                return resources.LoadEquipmentIcon(equipment.GetEquipment(checked((int)reward.Id)).Picture);
             if (reward.Type == 60002) return resources.LoadHeroPortrait(reward.Picture);
             if (reward.Picture > 0) return resources.LoadItemIcon(reward.Picture);
             switch (reward.Type)

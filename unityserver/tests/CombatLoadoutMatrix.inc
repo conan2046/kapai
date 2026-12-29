@@ -90,11 +90,12 @@ if (const char* output = std::getenv("PROJECTX_COMBAT_MATRIX")) {
         for (auto& e : sCItemCfgManager.GetEquipAffixCfgs()) {
             if (cfg->quality<e.second.qualityMin || !e.second.IsPartAllowed(it.slot)) continue;
             pool.push_back(e.first);
-            // Existing saves legitimately retain tiers outside the current roll pool.
-            for(int tier=1;tier<=3;++tier) {
+            // Keep every valid saved tier, including lower tiers from inheritance.
+            const int cap = cfg->quality >= 6 ? 3 : cfg->quality == 5 ? 2 : 1;
+            for(int tier=1;tier<=cap;++tier) {
                 CEquip saved;
                 saved.id=it.id;saved.uid=it.instance;
-                saved.specialAffixId=e.first;saved.specialAffixTier=tier;
+                saved.affixIds[0]=e.first;saved.tiers[0]=tier;
                 saved.InitSpecialAffix();
                 auto skill=saved.GetAffixSkill();
                 const auto* passive=SingletonCSkillMgr::instance().GetSkillCfg(skill.id);
@@ -117,9 +118,12 @@ if (const char* output = std::getenv("PROJECTX_COMBAT_MATRIX")) {
             ++rolls;
             if (!found) continue;
             const int v=k/pool.size();
-            const int want=cfg->quality==7 ? (v<30?3:2) : (v<20?2:1);
+            const int want=cfg->quality==7 ? (v<30?3:2) :
+                cfg->quality==6 ? (v<5?3:v<55?2:1) : cfg->quality==5 && v<30 ? 2 : 1;
             require(aff==pool[k%pool.size()] && tier==want, "roll period");
-            if (v==0 || v==99) legal[{aff,tier}].push_back(it);
+            if (v==0 || (cfg->quality==7 && v==30) ||
+                (cfg->quality==6 && (v==5 || v==55)) || (cfg->quality==5 && v==30))
+                legal[{aff,tier}].push_back(it);
         }
     }
     log << "rolls " << rolls << " legal_affix_tiers " << legal.size() << std::endl;
@@ -156,15 +160,28 @@ if (const char* output = std::getenv("PROJECTX_COMBAT_MATRIX")) {
         auto install=[&](int part,const Pick& key,const Item& worn) {
             auto* item=bag.GetEqiup(part+1);
             require(item!=nullptr,"worn instance");
-            item->id=worn.id;item->specialAffixId=key.first;item->specialAffixTier=key.second;
+            item->id=worn.id;item->affixIds[0]=key.first;item->tiers[0]=key.second;
+            // Do not carry secondary rolls over from a previous combination.
+            for (int i=1; i<3; ++i) { item->affixIds[i]=0; item->tiers[i]=0; }
             item->InitAttr();item->InitSpecialAffix();
         };
         for(auto& first:candidates[a]) for(auto& second:candidates[b]) {
             install(a,first.first,first.second);install(b,second.first,second.second);
             std::map<int,int> want;
-            for(auto key:{first.first,second.first}) {
-                int passive=sCItemCfgManager.GetEquipAffixCfg(key.first)->passiveSkillId;
-                want[passive]=std::max(want[passive],key.second);
+            for (int part : {a,b}) {
+                const auto* piece=bag.GetEqiup(part+1);
+                const auto* model=sCItemCfgManager.GetEquipCfg(piece->id);
+                const auto& requested=part==a ? first.first : second.first;
+                require(piece->affixIds[0]==requested.first && piece->tiers[0]==requested.second,"focus rerolled");
+                const int n=model->quality==7 ? 3 : model->quality==6 ? 2 : 1;
+                std::set<int> seen;
+                for (int i=0;i<n;++i) {
+                    auto* line=sCItemCfgManager.GetEquipAffixCfg(piece->affixIds[i]);
+                    require(line && line->IsPartAllowed(part+1) && model->quality>=line->qualityMin
+                        && seen.insert(piece->affixIds[i]).second && piece->tiers[i]>0 && piece->tiers[i]<=3-i,"secondary slot");
+                    auto& rank=want[line->passiveSkillId];
+                    rank=std::max(rank,int(piece->tiers[i]));
+                }
             }
             auto verify=[&](CEquipManeger& source) {
                 std::vector<SSkillData> actual;
@@ -475,7 +492,7 @@ if (const char* output = std::getenv("PROJECTX_COMBAT_MATRIX")) {
             auto role=prepare(hero,strategy,cap);
             auto& actor=fight.m_members[0];
             CEquip piece;
-            piece.id=worn.id;piece.uid=101;piece.specialAffixId=aff;piece.specialAffixTier=tier;
+            piece.id=worn.id;piece.uid=101;piece.affixIds[0]=aff;piece.tiers[0]=tier;
             piece.InitSpecialAffix();
             equipPet(1,piece.GetAffixSkill());
             require(fight.GetAffixTier(1,aff)==tier && fight.GetAffixValue(1,aff,1)==cfg->GetValue1(tier)
@@ -493,6 +510,66 @@ if (const char* output = std::getenv("PROJECTX_COMBAT_MATRIX")) {
                <<" "<<skill<<" "<<success<<" "<<fight.GetHp(opponent)<<" "<<fight.GetHp(2)<<"\n";
             ++cases;
         }
+    }
+    // Exercise each id in all three physical slots with real, legal companion lines.
+    // Bind the entire piece through SetUnitBasicData before reading combat values.
+    int multi=0;
+    for (auto& entry:sCItemCfgManager.GetEquipAffixCfgs()) {
+        const auto& line=entry.second;
+        int templateId=0;
+        for(auto& slot:slots) for(auto& worn:slot) {
+            if (!worn.id || !line.IsPartAllowed(worn.slot)) continue;
+            if (sCItemCfgManager.GetEquipCfg(worn.id)->quality==7) templateId=worn.id;
+        }
+        require(templateId!=0,"no legal gold equipment");
+        for(int i=0;i<3;++i) {
+            CEquip item; item.uid=101; item.id=templateId;
+            item.affixIds[i]=entry.first;item.tiers[i]=3-i;
+            item.InitSpecialAffix();
+            require(item.affixIds[i]==entry.first && item.tiers[i]==3-i,"slot changed");
+            std::vector<SSkillData> skills;
+            for(int j=0;j<3;++j) skills.push_back(item.GetAffixSkill(j));
+            prepare(10,0,0);
+            bindPassives(1,skills);
+            for(int j=0;j<3;++j) {
+                const auto* cfg=sCItemCfgManager.GetEquipAffixCfg(item.affixIds[j]);
+                require(cfg && fight.GetAffixTier(1,item.affixIds[j])==item.tiers[j]
+                    && fight.GetAffixValue(1,item.affixIds[j],1)==cfg->GetValue1(item.tiers[j])
+                    && fight.GetAffixValue(1,item.affixIds[j],2)==cfg->GetValue2(item.tiers[j]),"three-line battle binding");
+            }
+            CNetMessage replay;
+            fight.CalculateFight(replay);
+            require(fight.m_members[0].combatActionIndex>0 && replay.GetDataLen()>2,"missing three-line turn");
+            validate();
+            log<<"slot "<<entry.first<<" "<<i+1<<" "<<3-i<<" "<<templateId<<" "
+               <<fight.GetTeamRage(1)<<" "<<fight.GetHp(opponent)<<" "<<replay.GetDataLen()<<"\n";
+            ++multi;
+        }
+    }
+    log<<"slot_bindings "<<multi<<std::endl;
+    // Same combatants, same seed, different ranks in each slot of one bracer.
+    auto baselineRole=prepare(10,0,0);
+    const int baseCost=fight.GetTacticCost(1,*baselineRole);
+    for(int count=0;count<=3;++count) {
+        auto role=prepare(10,0,0);
+        CEquip item;item.id=1504;item.uid=101;
+        std::vector<SSkillData> skills;
+        const uint16 ids[]={45,47,46};
+        for(int i=0;i<count;++i) {
+            item.affixIds[i]=ids[i];item.tiers[i]=3-i;
+            skills.push_back(item.GetAffixSkill(i));
+        }
+        bindPassives(1,skills);
+        std::srand(1729);
+        fight.InitTeamRageFromAffixes();
+        int opening=fight.GetTeamRage(1), cost=fight.GetTacticCost(1,*role);
+        fight.CombatEvent("after_regular",1,1,role->regularSkillId,0,1,{});
+        int gain=fight.GetTeamRage(1)-opening;
+        fight.CombatEvent("after_regular",1,1,role->regularSkillId,0,1,{});
+        log<<"bracer "<<count<<" "<<opening<<" "<<cost<<" "<<gain<<" "<<fight.GetTeamRage(1)<<std::endl;
+        require(opening==(count>0?12:0),"bracer opening");
+        require(cost==baseCost-(count>1?9:0),"bracer cost");
+        require(gain==(count>2?2:0) && fight.GetTeamRage(1)==opening+gain,"bracer per-turn limit");
     }
     log<<"complete "<<cases<<" zero_results "<<failed<<std::endl;
     return log.good() && failed==0;

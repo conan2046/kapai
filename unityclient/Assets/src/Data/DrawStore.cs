@@ -6,6 +6,8 @@ namespace ProjectX.Data
 {
     public sealed class DrawPoolRecord
     {
+        public int Chapter;
+        public readonly int[] Weight = new int[8], Remaining = new int[8], Wish = new int[8], Misses = new int[8];
         public byte Kind { get; set; }
         public uint TotalDraws { get; set; }
         public uint FreeCooldownSeconds { get; set; }

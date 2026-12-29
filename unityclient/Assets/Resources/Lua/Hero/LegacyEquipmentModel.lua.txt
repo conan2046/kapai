@@ -67,6 +67,12 @@ function M:ReplaceFaBao(values) replace(self.faBao, self.faBaoOrder, values) end
 function M:UpsertEquipment(value) return upsert(self.equipment, self.equipmentOrder, value) end
 function M:UpsertFaBao(value) return upsert(self.faBao, self.faBaoOrder, value) end
 function M:GetEquipment(uid) return self.equipment[uid] end
+function M:RemoveEquipment(uid)
+    self.equipment[uid] = nil
+    for i, id in ipairs(self.equipmentOrder) do
+        if id == uid then table.remove(self.equipmentOrder, i); break end
+    end
+end
 function M:GetFaBao(uid) return self.faBao[uid] end
 
 function M:SetEquipmentFormation(uid, position)

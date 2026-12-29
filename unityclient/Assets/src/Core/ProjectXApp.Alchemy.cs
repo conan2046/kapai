@@ -45,7 +45,7 @@ namespace ProjectX.Core
         {
             if(alchemyView==null||!alchemyView.IsAlive)
             {
-                alchemyCatalog=new AlchemyCatalog();alchemyView=services.UiRouter.FindByKey("DongFuAlchemy",true);
+                alchemyCatalog=alchemyCatalog??new AlchemyCatalog();alchemyView=services.UiRouter.FindByKey("DongFuAlchemy",true);
                 alchemyScreen=alchemyView.GameObject.GetComponent<AlchemyScreen>()??alchemyView.GameObject.AddComponent<AlchemyScreen>();
                 alchemyScreen.Bind(alchemyCatalog,services.Resources);alchemyScreen.CloseRequested+=CloseAlchemy;
                 alchemyScreen.BecameVisible+=RestoreAlchemyFrame;alchemyScreen.ShopRequested+=ShowAlchemyShop;
@@ -194,11 +194,18 @@ namespace ProjectX.Core
         void RenderAlchemyShop()
         {
             if(alchemyShopStore==null||alchemyState==null)return;
+            var owned=alchemyState.Owned.Where(pair=>pair.Length==2).ToDictionary(pair=>pair[0],pair=>pair[1]);
             var records=alchemyState.Shop.Select(id=>
             {
                 var item=alchemyCatalog.Items[id];var price=alchemyCatalog.Shop[id].Price;
                 // Item IDs provide stable ordering even when the expanded shop exceeds 255 goods.
-                return new ShopRecord(0,checked((ushort)id),0,id,0,1,item.Name,item.Description,item.Picture,item.Quality,CurrencyIds.Gold,3006,"金币",price,-1,new[]{100});
+                owned.TryGetValue(id,out int count);
+                bool manual=alchemyCatalog.Manuals.TryGetValue(id,out var recipe);
+                string description=manual?recipe.ManualDescription:item.Description;
+                // Once learned the recipe disappears from the shop. One copy is sufficient.
+                return new ShopRecord(0,checked((ushort)id),(ushort)(manual && count>0?1:0),id,0,1,
+                    item.Name,description,item.Picture,item.Quality,CurrencyIds.Gold,3006,"金币",price,
+                    manual?1:-1,new[]{100},count);
             });
             alchemyShopStore.Replace(1,0,0,0,services.ServerTime.UnixSeconds,records);
             alchemyShopPresenter.Render();var label=alchemyShopView.FindNode("Layer/ShopUI/ListView_left/Panel_button/Button_1/Text");if(label!=null)label.GetComponent<Text>().text=AlchemyShopTitle;

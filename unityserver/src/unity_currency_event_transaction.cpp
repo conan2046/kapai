@@ -3,6 +3,7 @@
 #include "init.h"
 #include "utility.h"
 #include "library_unity.h"
+#include "chou_ka_manager.h"
 #include "singleton.h"
 #include <iostream>
 
@@ -28,6 +29,11 @@ CUnityCurrencyEventTransaction::~CUnityCurrencyEventTransaction()
     db->Query("ROLLBACK");user->m_unityEventTransactionDb=previous;
     user->m_saveData8=saved8;user->m_saveData16=saved16;user->m_saveData32=saved32;user->m_saveData64=saved64;
     user->m_bitset=savedBits;user->m_money=money;user->m_tongBao=tongbao;user->m_bdTongBao=bound;
+    if(!savedRecruit.empty()){
+        user->GetChouKa()->LoadData(savedRecruit.c_str());
+        if(includeBattle) for(auto it=user->m_pet.begin();it!=user->m_pet.end();)
+            if(!savedPets.count(it->first))it=user->m_pet.erase(it);else ++it;
+    }
     if(includeInventory){
         user->m_unityLibrary.ready=false;user->SetPackage(&savedPackage[0]);user->m_unityLibrary=savedLibrary;
         user->m_zhaDanHistory=savedDrawHistory;user->isInit=savedHistoryInit;
@@ -41,6 +47,10 @@ CUnityCurrencyEventTransaction::~CUnityCurrencyEventTransaction()
     }
     if(includeMissionEquip){
         user->m_missList.RestoreEventSnapshot(savedMission);user->m_petEquipMgr=savedEquip;
+        if (includeBattle) {
+            CNetMessage gear; gear.SetType(PET_EQUIP_OPERATE); gear << (uint8)1;
+            user->m_petEquipMgr.SendPetEquipList(user, gear);
+        }
         CNetMessage fabao;fabao.SetType(PET_EQUIP_OPERATE);fabao<<(uint8)17;user->m_petEquipMgr.SendFaBaoList(user,fabao);
     }
     if(includeBattle){
@@ -50,6 +60,13 @@ CUnityCurrencyEventTransaction::~CUnityCurrencyEventTransaction()
         SingletonSocket::instance().SendMsg(user->GetSock(),spirit);
     }
     user->SendUpdateInfo(EUUT_Money);user->SendUpdateInfo(EUUT_BangDingYB);user->SendUpdateMoney(HDAT_YB);
+}
+
+bool CUnityCurrencyEventTransaction::IncludeRecruit()
+{
+    if (!ready || !user->GetChouKa()) return false;
+    user->GetChouKa()->SaveData(savedRecruit);
+    return !savedRecruit.empty();
 }
 
 bool CUnityCurrencyEventTransaction::IncludeInventory()
@@ -116,9 +133,12 @@ bool CUnityCurrencyEventTransaction::Commit(const char* source,uint16 type,int v
     std::string mission,equipment;
     if(includeMissionEquip){user->m_missList.SaveData(mission);user->m_petEquipMgr.SaveData(equipment);}
     std::string chapter,pet;
+    std::string recruit;
+    if(!savedRecruit.empty()) user->GetChouKa()->SaveData(recruit);
     if(includeBattle){user->m_userGuanQia.SaveData(chapter);user->m_userSpirit.SaveData(spirit);user->GetPet(pet);}
     const std::string sql="UPDATE role_info SET money="+std::to_string(user->m_money)+
         ",bank_item="+GlobalEventJournal::Quote(bank)+",bitset="+GlobalEventJournal::Quote(bits)+
+        (savedRecruit.empty()?"":",chou_ka="+GlobalEventJournal::Quote(recruit))+
         (includeInventory?",package="+GlobalEventJournal::Quote(package):"")+
         (includeTravel?",xunbao="+GlobalEventJournal::Quote(travel)+",user_spirit="+GlobalEventJournal::Quote(spirit):"")+
         (includeMissionEquip?",mission="+GlobalEventJournal::Quote(mission)+",pet_equip="+GlobalEventJournal::Quote(equipment):"")+

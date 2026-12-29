@@ -801,6 +801,7 @@ namespace ProjectX.Core
             Transform first = oneLevelFrameView?.FindNode("Layer/Panel_12/Bg/Btn_ListView/Panel_10/Button1")?.transform;
             Transform second = oneLevelFrameView?.FindNode("Layer/Panel_12/Bg/Btn_ListView/Panel_10/Button2_Runtime")?.transform;
             SetJingJieTabs(first, second, false);
+            RefreshStandardCurrencyHeader(oneLevelFrameView, "Layer/GoldCheck");
             if (services.UiStack.Current != oneLevelFrameView) services.UiStack.Push(oneLevelFrameView);
         }
 

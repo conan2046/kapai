@@ -28,6 +28,11 @@ namespace ProjectX.UI
         private readonly Text remaining;
         private readonly Text chapter;
         private readonly Text chapterTitle;
+        private readonly ShopCatalog itemCatalog;
+        private readonly LibraryDropSource bookSource = LibraryCatalogData.ReadDropSource("liezhuan");
+        private readonly int bookIconItem = LibraryCatalogData.ReadBookIconItem();
+        private bool previewBook;
+        private readonly Dictionary<int, Transform> stageIcons = new Dictionary<int, Transform>();
         private readonly RectTransform chapterViewport;
         private readonly RectTransform chapterContent;
         private readonly GameObject chapterTemplate;
@@ -65,15 +70,15 @@ namespace ProjectX.UI
             challengeRedDot = visible;
             foreach (var cell in chapterCells)
                 RedDotVisual.Set(cell.transform, visible && cell.name == "chapter_" + store.CurrentChapter, template);
-            foreach (var stage in stageHitButtons)
-                RedDotVisual.Set(stage.Value.transform, visible
+            foreach (var stage in stageIcons)
+                RedDotVisual.Set(stage.Value, visible
                     && store.GetStageState(store.SelectedChapter, stage.Key) == FengShenStageState.Current, template);
             RedDotVisual.Set(fightButton?.transform, visible && popupStageId == (int)(store.LevelId % 40000), template);
         }
 
         public FengShenStoryPresenter(UnityUiView view, UnityUiView levelView, Func<UnityUiView> resolveLevelView,
             FengShenStoryStore store,
-            CurrencyStore currencies, IUiResourceProvider resources, GameErrorPresenter errorPresenter,
+            CurrencyStore currencies, ShopCatalog itemCatalog, IUiResourceProvider resources, GameErrorPresenter errorPresenter,
             UnityUiView itemSourceView, UnityUiView rewardView, RewardPresenter sharedRewardPresenter,
             GameObject commonHeaderTemplate, GameObject commonCurrencyTemplate,
             Action close, Action challenge, Action formation, Action<int> routeBoundary,
@@ -92,6 +97,7 @@ namespace ProjectX.UI
                 ?? throw new ArgumentNullException(nameof(sharedRewardPresenter));
             this.close = close ?? throw new ArgumentNullException(nameof(close));
             this.challenge = challenge ?? throw new ArgumentNullException(nameof(challenge));
+            this.itemCatalog = itemCatalog ?? throw new ArgumentNullException(nameof(itemCatalog));
             this.formation = formation ?? throw new ArgumentNullException(nameof(formation));
             this.routeBoundary = routeBoundary ?? throw new ArgumentNullException(nameof(routeBoundary));
 
@@ -191,7 +197,7 @@ namespace ProjectX.UI
             commonCurrency.name = "RuntimeFengShenStoryGoldCheck";
             commonCurrency.SetActive(true);
             commonCurrency.transform.SetAsLastSibling();
-            Bind(commonCurrency.transform, "GoldIcon1/AddBtn", staminaAdd ?? (() => { }));
+            SetVisible(commonCurrency.transform.Find("GoldIcon1"), false);
             Bind(commonCurrency.transform, "GoldIcon3/AddBtn", goldAdd ?? (() => { }));
             Button premiumAdd = commonCurrency.transform.Find("GoldIcon4/AddBtn")?.GetComponent<Button>();
             if (premiumAdd != null)
@@ -242,7 +248,7 @@ namespace ProjectX.UI
             RequireText(root, "Popup/Title/Title").text = definition?.Name ?? $"第{selected}章 第{level}关";
             RequireText(root, "Popup/Image_1/description").text = definition?.Description ??
                 (state == FengShenStageState.Current ? "击败敌军，继续封神列传。" : "本关已通关");
-            RequireText(root, "Popup/Btn_Confirm/tili/num").text = (definition?.Hope ?? 5).ToString();
+            SetVisible(root.Find("Popup/Btn_Confirm/tili"), false);
             RenderLevelRewards(definition?.ShowRewards);
             RenderEnemy(definition);
             SetVisible(root.Find("Popup/Pass_bg"), state == FengShenStageState.Passed);
@@ -273,10 +279,15 @@ namespace ProjectX.UI
         public void ShowHelp()
         {
             CloseImportedModals();
-            errorPresenter.ShowHelp("每章节有4个列传关卡，玩家可通过关卡了解神将的传奇故事。\n每日挑战次数有限，挑战消耗5点体力。");
+            errorPresenter.ShowHelp("每章节有4个列传关卡，玩家可通过关卡了解神将的传奇故事。\n每日挑战次数有限。");
         }
         private void ShowItemSource(int index)
         {
+            if (previewBook && index == 1)
+            {
+                errorPresenter.Show("随机藏书", $"通关随机获得{bookSource.Quantity}本藏书，优先掉落当前境界的藏书。\n此前境界未集齐的藏书也有机会掉落。\n已激活的重复藏书会自动出售。");
+                return;
+            }
             if (index < 0 || index >= levelRewards.Count) return;
             WorldConfiguredReward reward = levelRewards[index];
             string name = reward.Type == CurrencyIds.Gold ? "金币"
@@ -315,6 +326,15 @@ namespace ProjectX.UI
             modalCloseButton = BindView(itemSourceView, "Layer/Popup/Title/Btn_close", () => CloseModal());
             itemSourceView.ShowPopup();
         }
+        private WorldConfiguredReward[] ChapterRewards()
+        {
+            if (WorldVisualCatalog.TryGetChapter((uint)(4000 + store.SelectedChapter), out var chapterInfo)
+                && chapterInfo.BossRewardId > 0
+                && WorldVisualCatalog.TryGetBoxRewards((uint)chapterInfo.BossRewardId, out var rewards))
+                return rewards.Where(x => x.Amount > 0).ToArray();
+            return Array.Empty<WorldConfiguredReward>();
+        }
+
         public void ShowRewardPreview(bool opened) => ShowImportedReward(
             opened ? "宝箱已开启" : "宝箱奖励", opened ? "奖励已领取" : "通关本章后可领取", null);
 
@@ -442,7 +462,7 @@ namespace ProjectX.UI
             remaining.text = $"{store.RemainingChallenges}/{FengShenStoryStore.MaxChallengeCount}";
             chapter.text = store.SelectedChapter.ToString();
             chapterTitle.text = WorldVisualCatalog.TryGetChapter((uint)(4000 + store.SelectedChapter), out WorldChapterVisualDefinition selected)
-                ? selected.Name : $"第{store.SelectedChapter}章";
+                ? selected.Name : string.Empty;
             RenderChapterPage();
             RenderStages();
             RenderBoxes();
@@ -465,7 +485,7 @@ namespace ProjectX.UI
                 Text title = FindText(cell.transform, "Image_2/Text_1");
                 if (id != null) id.text = $"第{chapterId}章";
                 if (title != null) title.text = WorldVisualCatalog.TryGetChapter((uint)(4000 + chapterId), out WorldChapterVisualDefinition definition)
-                    ? definition.Name : (chapterId % 3 == 0 ? "Boss章节" : "封神列传");
+                    ? definition.Name : "封神列传";
                 SetVisible(cell.transform.Find("Image_3"), chapterId < store.CurrentChapter);
                 SetVisible(cell.transform.Find("Image_2"), chapterId == store.SelectedChapter);
                 int captured = chapterId;
@@ -513,6 +533,7 @@ namespace ProjectX.UI
                         icon.preserveAspect = true;
                         icon.color = state == FengShenStageState.Locked ? Color.gray : Color.white;
                     }
+                    stageIcons[level] = icon != null ? icon.transform : node;
                     PositionStageHitTarget(level, node);
                 }
             }
@@ -588,6 +609,9 @@ namespace ProjectX.UI
         {
             Transform box = view.GameObject.transform.Find("Panel_1/Box1");
             if (box == null) return;
+            bool configured = ChapterRewards().Length > 0;
+            box.gameObject.SetActive(configured);
+            if (!configured) return;
             bool opened = store.IsChapterBoxOpened(store.SelectedChapter);
             SetVisible(box.Find("Button1"), !opened);
             SetVisible(box.Find("Button"), opened);
@@ -722,14 +746,25 @@ namespace ProjectX.UI
             levelRewards.Clear();
             if (rewards != null)
                 levelRewards.AddRange(rewards.Where(reward => reward.Amount > 0).Take(3));
+            previewBook = levelRewards.Count == 0 && bookSource != null
+                && bookSource.Chance > 0 && bookSource.Quantity > 0;
+            RequireText(root, "Popup/Level").text = previewBook
+                ? (bookSource.Chance == 10000 ? "随机藏书" : "概率藏书") : "首通奖励";
             for (int index = 0; index < 3; index++)
             {
                 Transform slot = root.Find($"Popup/ListView/Icon_{index + 1}");
                 if (slot == null) continue;
-                bool active = index < levelRewards.Count;
+                bool active = previewBook ? index == 1 : index < levelRewards.Count;
                 slot.gameObject.SetActive(active);
                 if (!active) continue;
 
+                if (previewBook)
+                {
+                    var sample = itemCatalog.DescribeServerReward(bookIconItem, 0, (uint)bookSource.Quantity);
+                    if (RenderItemCell(slot, sample.Picture, bookSource.Quantity, sample.Quality, false))
+                        renderedLevelRewardCount++;
+                    continue;
+                }
                 WorldConfiguredReward reward = levelRewards[index];
                 if (RenderItemCell(slot, RewardPicture(reward.Type), reward.Amount, 3, false))
                     renderedLevelRewardCount++;
@@ -806,10 +841,24 @@ namespace ProjectX.UI
             SetViewVisible(rewardView, "Layer/Popup/tips", !string.IsNullOrEmpty(body));
             SetViewVisible(rewardView, "Layer/Popup/tips_3", false);
             Transform rewardRow = BuildRewardRow();
-            RenderRewardItem(rewardRow, 1, 3005, "神魂", 100, 4, acknowledge != null ? 0 : -1);
-            RenderRewardItem(rewardRow, 2, 710, "突破丹", 80, 3, acknowledge != null ? 1 : -1);
-            SetChildVisible(rewardRow, "itemlayer_3", false);
-            SetChildVisible(rewardRow, "itemlayer_4", false);
+            WorldConfiguredReward[] preview = acknowledge == null ? ChapterRewards() : null;
+            int count = preview == null ? store.RewardPush.Count : preview.Length;
+            for (int i = 0; i < 4; i++)
+            {
+                SetChildVisible(rewardRow, $"itemlayer_{i + 1}", i < count);
+                if (i >= count) continue;
+                if (preview != null)
+                {
+                    var part = preview[i];
+                    var item = itemCatalog.DescribeServerReward(part.Type, part.Id, checked((uint)part.Amount));
+                    RenderRewardItem(rewardRow, i + 1, item.Picture, item.Name, item.Amount, item.Quality);
+                }
+                else
+                {
+                    var item = store.RewardPush[i];
+                    RenderRewardItem(rewardRow, i + 1, item.Picture, item.Name, item.Amount, item.Quality);
+                }
+            }
             Button closeButton = BindView(rewardView, "Layer/Popup/Btn_close", () => CloseModal());
             Button confirmButton = BindView(rewardView, "Layer/Popup/btn_lingqu", () => CloseModal());
             confirmButton.gameObject.SetActive(acknowledge != null);
@@ -855,23 +904,13 @@ namespace ProjectX.UI
             return rewardRuntimeRow.transform;
         }
 
-        private void RenderRewardItem(Transform row, int index, int picture, string fallbackName,
-            int fallbackAmount, int quality, int rewardIndex)
+        private void RenderRewardItem(Transform row, int index, int picture, string nameValue,
+            long amountValue, int quality)
         {
             Transform cell = row.Find($"itemlayer_{index}");
             if (cell == null) return;
             cell.gameObject.SetActive(true);
             SetOnlyDirectChildrenVisible(cell, "Name", "item");
-            string nameValue = fallbackName;
-            long amountValue = fallbackAmount;
-            if (rewardIndex >= 0 && rewardIndex < store.RewardPush.Count)
-            {
-                FengShenRewardRecord reward = store.RewardPush[rewardIndex];
-                if (reward.Picture > 0) picture = reward.Picture;
-                if (reward.Quality > 0) quality = reward.Quality;
-                nameValue = reward.Name;
-                amountValue = reward.Amount;
-            }
             // The current Cocos ItemCell renders the soul currency with the
             // common blue reward-cell frame even though its catalog metadata
             // reports quality 4. Preserve the authoritative metadata for

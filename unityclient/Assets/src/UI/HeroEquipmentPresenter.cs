@@ -12,7 +12,7 @@ namespace ProjectX.UI
         public static GameObject Get(UnityUiView view, string path) => view?.FindNode(path);
     }
 
-    public sealed class HeroEquipmentPresenter : IDisposable
+    public sealed partial class HeroEquipmentPresenter : IDisposable
     {
         private readonly struct DisplayRecord
         {
@@ -34,6 +34,12 @@ namespace ProjectX.UI
             public EquipmentDefinition Definition => Kind == HeroEquipmentKind.Equipment ? Equipment.Definition : FaBao.Definition;
             public int StrengthLevel => Kind == HeroEquipmentKind.Equipment ? Equipment.GetLevel(1) : FaBao.GetLevel(5);
             public int RefineLevel => Kind == HeroEquipmentKind.Equipment ? Equipment.GetLevel(2) : FaBao.GetLevel(6);
+            public long StrengthBonus(int attribute)
+            {
+                if (Kind == HeroEquipmentKind.Equipment) return Equipment.StrengthAttributeValue;
+                int[] pair = Definition.GetPrimaryStrengthAttribute();
+                return pair.Length >= 2 && pair[0] == attribute ? (long)pair[1] * StrengthLevel : 0;
+            }
         }
 
         private readonly struct DisplayPair
@@ -70,7 +76,7 @@ namespace ProjectX.UI
         private readonly Action<uint, int> wearEquipment;
         private readonly Action<uint, int> takeOffEquipment;
         private readonly Action<uint> toggleAffixLock;
-        private readonly Action<uint> rerollAffix;
+        private readonly Action<uint, int, uint, uint> rerollAffix;
         private readonly Action<uint> strengthEquipment;
         private readonly Action<uint> strengthFiveEquipment;
         private readonly Action<int> strengthAllEquipment;
@@ -137,9 +143,9 @@ namespace ProjectX.UI
 
         private void ToggleDismantle(DisplayRecord item)
         {
-            if (item.FormationPosition != 0 || item.Equipment.Affix.LockMask != 0)
+            if (item.FormationPosition != 0 || item.Equipment.Protected)
             {
-                showFeedback("请先卸下装备并解除词条锁定");
+                showFeedback(item.Equipment.PendingSlot != 0 ? "请先在词条页选择重铸结果" : "请先卸下装备并解除词条锁定");
                 return;
             }
             if (!dismantleSelection.Remove(item.Uid))
@@ -165,9 +171,6 @@ namespace ProjectX.UI
         private readonly Button refineOnceButton;
         private readonly Button awakenOnceButton;
         private readonly Button divineOnceButton;
-        private GameObject affixActionRow;
-        private Button affixLockButton;
-        private Button affixRerollButton;
         private readonly List<DisplayRecord> items = new List<DisplayRecord>();
         private readonly List<DisplayPair> rows = new List<DisplayPair>();
         private readonly List<CultivationEffect> cultivationEffects = new List<CultivationEffect>();
@@ -200,7 +203,7 @@ namespace ProjectX.UI
             HeroEquipmentStore equipment, FaBaoStore faBao, BagStore bag,
             EquipmentCatalog catalog, CurrencyStore currencies, IUiResourceProvider resources,
             Action<uint, int> wearEquipment, Action<uint, int> takeOffEquipment,
-            Action<uint> toggleAffixLock, Action<uint> rerollAffix,
+            Action<uint> toggleAffixLock, Action<uint, int, uint, uint> rerollAffix,
             Action<uint> strengthEquipment, Action<uint> strengthFiveEquipment, Action<int> strengthAllEquipment,
             Action<uint, int, int> refineEquipment, Action<uint, int[], int[]> autoRefineEquipment,
             Action<uint> awakenEquipment, Action<uint> divineEquipment,
@@ -338,7 +341,6 @@ namespace ProjectX.UI
             {
                 ConfigureDetailListLayout();
                 ConfigureBuildRecommendation();
-                ConfigureAffixActions();
                 ConfigureSecondaryControls();
             }
             ConfigureAutoRefineControls();
@@ -362,14 +364,15 @@ namespace ProjectX.UI
             && value.Host.activeSelf && value.Visual.enabled);
         public bool IsCultivationSubviewExclusive(int mode)
         {
-            if (!cultivateView.GameObject.activeSelf || activeCultivationMode != mode || mode < 0 || mode > 3)
+            if (!cultivateView.GameObject.activeSelf || activeCultivationMode != mode || mode < 0 || mode > 4)
                 return false;
             bool[] active =
             {
                 strengthView.GameObject.activeSelf,
                 refineView.GameObject.activeSelf,
                 awakenView.GameObject.activeSelf,
-                divineView.GameObject.activeSelf
+                divineView.GameObject.activeSelf,
+                AffixPage.gameObject.activeSelf
             };
             return active.Count(value => value) == 1 && active[mode];
         }
@@ -477,6 +480,7 @@ namespace ProjectX.UI
             faBaoStrengthView.SetVisible(false);
             faBaoRefineView.SetVisible(false);
             faBaoMaterialChooserView?.SetVisible(false);
+            SetAffixPageVisible(false);
             cultivateView.SetVisible(false);
         }
 
@@ -494,7 +498,8 @@ namespace ProjectX.UI
                 else ShowFaBaoStrength(item);
                 return;
             }
-            if (mode == 1) ShowRefine(item);
+            if (mode == 4) ShowAffixPage(item);
+            else if (mode == 1) ShowRefine(item);
             else if (mode == 2) ShowAwaken(item);
             else if (mode == 3) ShowDivine(item);
             else ShowStrength(item);
@@ -535,8 +540,9 @@ namespace ProjectX.UI
             number.text = activeKind == HeroEquipmentKind.Equipment
                 ? $"数量：{equipment.Count}/1000" : $"数量：{faBao.Count}/999";
             recycleButton.SetActive(activeKind == HeroEquipmentKind.Equipment);
+            BindSalvageMenu();
             dismantleSelection.RemoveWhere(uid => !equipment.TryGet(uid, out var e) ||
-                e.FormationPosition != 0 || e.Affix.LockMask != 0);
+                e.FormationPosition != 0 || e.Protected);
             recycleButton.GetComponentInChildren<Text>(true).text = !dismantling ? "分解"
                 : dismantleSelection.Count == 0 ? "取消" : $"分解({dismantleSelection.Count})";
             hideWornToggle.SetActive(activeKind == HeroEquipmentKind.Equipment);
@@ -569,6 +575,7 @@ namespace ProjectX.UI
                         selected = items[index];
                         ShowCultivationTab(preservedCultivationMode);
                     }
+                    else if (preservedCultivationMode == 4) ShowAffixPage(items[index]);
                     else if (preservedCultivationMode == 3) ShowDivine(items[index]);
                     else if (preservedCultivationMode == 2) ShowAwaken(items[index]);
                     else if (preservedCultivationMode == 1) ShowRefine(items[index]);
@@ -640,8 +647,8 @@ namespace ProjectX.UI
             uint attrValue = item.Kind == HeroEquipmentKind.Equipment ? item.Equipment.BaseAttributeValue
                 : item.Definition.BaseAttribute != null && item.Definition.BaseAttribute.Length > 1
                     ? unchecked((uint)item.Definition.BaseAttribute[1]) : 0;
-            if (item.Kind == HeroEquipmentKind.Equipment) attrValue += item.Equipment.StrengthAttributeValue;
-            SetText(cell, "Atrribute_1", $"{AttributeName(attrType)} +{attrValue}");
+            bool material = item.Kind == HeroEquipmentKind.FaBao && !item.FaBao.CanEquip;
+            SetText(cell, "Atrribute_1", material ? $"经验+{item.Definition.ExperienceValue}" : $"{AttributeName(attrType)} +{attrValue + item.StrengthBonus(attrType)}");
             SetText(cell, "Atrribute_2", string.Empty);
             Transform worn = cell.Find("yichuandai");
             if (worn != null) worn.gameObject.SetActive(item.FormationPosition > 0);
@@ -651,6 +658,7 @@ namespace ProjectX.UI
             button.onClick.RemoveAllListeners();
             button.onClick.AddListener(() =>
             {
+                if (material) { showFeedback?.Invoke("法宝经验书可在法宝强化时添加"); return; }
                 if (dismantling) { ToggleDismantle(item); return; }
                 returnToListOnDetailClose = true;
                 detailFromHeroSlot = false;
@@ -660,11 +668,11 @@ namespace ProjectX.UI
             if (cultivateTransform != null)
             {
                 Button cultivate = EnsureClickable(cultivateTransform);
-                cultivate.gameObject.SetActive(true);
+                cultivate.gameObject.SetActive(!material);
                 cultivate.onClick.RemoveAllListeners();
                 var label = cultivate.GetComponentInChildren<Text>(true);
                 if (label != null) label.text = !dismantling ? "养  成"
-                    : item.FormationPosition != 0 || item.Equipment.Affix.LockMask != 0 ? "保护"
+                    : item.FormationPosition != 0 || item.Equipment.Protected ? "保护"
                     : dismantleSelection.Contains(item.Uid) ? "已选" : "选择";
                 cultivate.onClick.AddListener(() =>
                 {
@@ -690,7 +698,9 @@ namespace ProjectX.UI
             var scrollPositions = new Dictionary<ScrollRect, float>();
             if (refreshSameItem)
                 foreach (ScrollRect scroll in detailView.GameObject.GetComponentsInChildren<ScrollRect>(true))
-                    if (scroll.content != null) scrollPositions[scroll] = Mathf.Clamp01(scroll.verticalNormalizedPosition);
+                    // A locked item can fit the viewport. Zero then means no scrolling, not the bottom.
+                    if (scroll.content != null && scroll.viewport != null && scroll.content.rect.height > scroll.viewport.rect.height)
+                        scrollPositions[scroll] = Mathf.Clamp01(scroll.verticalNormalizedPosition);
             activeCultivationMode = -1;
             selected = item;
             Button activeClose = RequireButton(detailView, "Layer/zhuangbeiInfoUI/Popup/Btn_close");
@@ -705,33 +715,14 @@ namespace ProjectX.UI
             if (popupTitle != null)
                 popupTitle.text = item.Kind == HeroEquipmentKind.FaBao ? "法宝信息" : "装备信息";
             detailName.text = item.Definition.Name;
-            SetDetailText("Layer/zhuangbeiInfoUI/zhuangbei/zhuangbeimiaoshu/Title/Title",
-                item.Kind == HeroEquipmentKind.FaBao ? "法宝机制" : "装备词条");
-            string description = item.Definition.Description ?? string.Empty;
-            if (item.Kind == HeroEquipmentKind.Equipment && item.Equipment.Affix.IsValid)
+            bool gear = item.Kind == HeroEquipmentKind.Equipment;
+            detailDescription.transform.parent.gameObject.SetActive(!gear);
+            if (!gear)
             {
-                HeroEquipmentAffix affix = item.Equipment.Affix;
-                string lockState = (affix.LockMask & 1) != 0 ? "已锁定" : "未锁定";
-                string prefix = string.IsNullOrWhiteSpace(description) ? string.Empty : description.Trim() + "\n";
-                description = prefix + $"<color=#D56A30>{affix.Name} · {affix.Tier}阶 · {lockState}</color>\n{catalog.GetAffixDescription(affix)}";
+                SetDetailText("Layer/zhuangbeiInfoUI/zhuangbei/zhuangbeimiaoshu/Title/Title", "法宝机制");
+                detailDescription.text = catalog.GetArtifactDescription(item.FaBao, faBao.Items);
             }
-            else if (item.Kind == HeroEquipmentKind.FaBao)
-                description = catalog.GetArtifactDescription(item.FaBao, faBao.Items);
-            if (string.IsNullOrWhiteSpace(description)) description = "暂无额外效果说明。";
-            detailDescription.text = description;
-            bool hasAffixActions = canOperate && item.Kind == HeroEquipmentKind.Equipment && item.Equipment.Affix.IsValid;
-            affixActionRow.SetActive(hasAffixActions);
-            if (hasAffixActions)
-            {
-                bool locked = (item.Equipment.Affix.LockMask & 1) != 0;
-                int baseCost = item.Definition.Quality >= 7 ? 50000 : 30000;
-                SetRuntimeButtonLabel(affixLockButton, locked ? "解锁词条" : "锁定词条");
-                SetRuntimeButtonLabel(affixRerollButton, $"重铸 {(locked ? baseCost * 2 : baseCost) / 10000}万");
-                affixLockButton.onClick.RemoveAllListeners();
-                affixLockButton.onClick.AddListener(() => toggleAffixLock?.Invoke(item.Uid));
-                affixRerollButton.onClick.RemoveAllListeners();
-                affixRerollButton.onClick.AddListener(() => rerollAffix?.Invoke(item.Uid));
-            }
+            BindSpecialDetails(item);
             int attrType = item.Kind == HeroEquipmentKind.Equipment
                 ? item.Equipment.BaseAttributeType
                 : item.Definition.BaseAttribute != null && item.Definition.BaseAttribute.Length > 0 ? item.Definition.BaseAttribute[0] : 0;
@@ -740,27 +731,29 @@ namespace ProjectX.UI
                 : item.Definition.BaseAttribute != null && item.Definition.BaseAttribute.Length > 1
                     ? unchecked((uint)item.Definition.BaseAttribute[1]) : 0;
             SetDetailText("Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/jichushuxing/Atrribute_1",
-                AttributeName(attrType) + "：");
+                AttributeName(attrType));
             detailBaseAttribute.text = $"+{attrValue}";
             detailStrength.text = item.Kind == HeroEquipmentKind.Equipment
                 ? $"{item.StrengthLevel}/240" : $"{item.StrengthLevel}/{catalog.MaxFaBaoStrengthLevel}";
             detailRefine.text = item.Kind == HeroEquipmentKind.Equipment
                 ? $"{item.RefineLevel}/{catalog.MaxRefineLevel}" : $"{item.RefineLevel}/{catalog.MaxFaBaoRefineLevel}";
+            int[] bonus = item.Kind == HeroEquipmentKind.FaBao ? item.Definition.GetPrimaryStrengthAttribute() : Array.Empty<int>();
+            int strengthType = bonus.Length >= 2 ? bonus[0] : attrType;
             SetDetailText("Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/qianghuashuxing/Atrribute_1",
-                AttributeName(attrType) + "：");
+                AttributeName(strengthType));
             SetDetailText("Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/qianghuashuxing/Atrribute_1/Value",
-                $"+{(item.Kind == HeroEquipmentKind.Equipment ? item.Equipment.StrengthAttributeValue : 0u)}");
-            BindDetailCultivationAttributes("jinglianshuxing", item.Definition.RefineAttributes, item.RefineLevel);
+                $"+{item.StrengthBonus(strengthType)}");
+            bool hasRefine = BindDetailCultivationAttributes("jinglianshuxing", item.Definition.RefineAttributes, item.RefineLevel);
             int awakenLevel = item.Kind == HeroEquipmentKind.Equipment ? item.Equipment.GetLevel(3) : 0;
             int divineLevel = item.Kind == HeroEquipmentKind.Equipment ? item.Equipment.GetLevel(4) : 0;
             SetDetailText("Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/juexingshuxing/Level/Value",
                 catalog.GetAwaken(awakenLevel)?.Name ?? "0星0品");
             SetDetailText("Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/shenzhushuxing/Level/Value",
                 catalog.GetDivine(divineLevel)?.Name ?? "0阶0层");
-            BindDetailCultivationAttributes("juexingshuxing", item.Definition.AwakenAttributes, awakenLevel,
+            bool hasAwaken = BindDetailCultivationAttributes("juexingshuxing", item.Definition.AwakenAttributes, awakenLevel,
                 item.Kind == HeroEquipmentKind.Equipment
                     ? catalog.GetAwakenAdditionalAttributes(item.Slot, awakenLevel) : null);
-            BindDetailCultivationAttributes("shenzhushuxing", item.Definition.DivineAttributes, divineLevel);
+            bool hasDivine = BindDetailCultivationAttributes("shenzhushuxing", item.Definition.DivineAttributes, divineLevel);
             ApplyIcon(detailIcon, item);
             wearButton.gameObject.SetActive(canOperate);
             takeOffButton.gameObject.SetActive(canOperate);
@@ -768,11 +761,15 @@ namespace ProjectX.UI
             takeOffButton.onClick.RemoveAllListeners();
             strengthButton.onClick.RemoveAllListeners();
             strengthButton.gameObject.SetActive(canOperate);
-            SetSectionVisible("jichushuxing", true);
-            SetSectionVisible("qianghuashuxing", true);
-            SetSectionVisible("jinglianshuxing", true);
-            SetSectionVisible("juexingshuxing", item.Kind == HeroEquipmentKind.Equipment && item.Definition.Quality >= 5);
-            SetSectionVisible("shenzhushuxing", item.Kind == HeroEquipmentKind.Equipment && item.Definition.Quality >= 6);
+            var cultivate = detailBaseAttribute.transform.parent.parent.parent.Find("Cultivate");
+            bool shortcut = gear && canOperate && item.StrengthLevel == 0 && item.StrengthBonus(strengthType) == 0;
+            cultivate.gameObject.SetActive(shortcut);
+            ActionButton(cultivate.parent, cultivate.name, () => ShowStrength(item), shortcut);
+            SetSectionVisible("jichushuxing", !gear || attrValue > 0);
+            SetSectionVisible("qianghuashuxing", !gear || item.StrengthLevel > 0 || item.StrengthBonus(strengthType) != 0);
+            SetSectionVisible("jinglianshuxing", !gear || item.RefineLevel > 0 || hasRefine);
+            SetSectionVisible("juexingshuxing", gear && item.Definition.Quality >= 5 && (awakenLevel > 0 || hasAwaken));
+            SetSectionVisible("shenzhushuxing", gear && item.Definition.Quality >= 6 && (divineLevel > 0 || hasDivine));
             SetSectionVisible("zhuangbeitaozhuang", false);
             SetSectionVisible("zhuangbeimiaoshu", false);
             if (item.Kind == HeroEquipmentKind.Equipment)
@@ -862,7 +859,7 @@ namespace ProjectX.UI
                 ? equipment.Items.Where(value => value.Slot == changeCurrent.Slot
                     && (!changeHideWorn || value.FormationPosition == 0))
                     .Select(value => new DisplayRecord(value)).ToList()
-                : faBao.Items.Where(value => !changeHideWorn || value.FormationPosition == 0)
+                : faBao.Items.Where(value => value.CanEquip && (!changeHideWorn || value.FormationPosition == 0))
                     .Select(value => new DisplayRecord(value)).ToList();
             List<DisplayPair> candidateRows = new List<DisplayPair>();
             for (int index = 0; index < candidates.Count; index += 2)
@@ -932,7 +929,9 @@ namespace ProjectX.UI
             if (item.FormationPosition > 0) formationPosition = item.FormationPosition;
             showCultivationFrame?.Invoke(0, item.Kind);
             int currentLevel = item.StrengthLevel;
-            int nextLevel = Mathf.Min(currentLevel + 1, catalog.MaxStrengthLevel);
+            // The same realm cap is enforced by pet_equip_manage for single and batch strengthening.
+            int cap = Mathf.Min(catalog.MaxStrengthLevel, getPlayerLevel() * 2);
+            int nextLevel = currentLevel < cap ? currentLevel + 1 : currentLevel;
             bool canAdvance = nextLevel > currentLevel;
             SetBoundText(strengthView, "Layer/zhuangbeiqianghuaUI/qianghua/jichushuxing/Level_1", $"{currentLevel}级");
             SetBoundText(strengthView, "Layer/zhuangbeiqianghuaUI/qianghua/jichushuxing/Level_2", $"{nextLevel}级");
@@ -959,7 +958,7 @@ namespace ProjectX.UI
                 if (iconRect != null) iconRect.sizeDelta = new Vector2(180f, 180f);
             }
             SetBoundText(strengthView,
-                "Layer/zhuangbeiqianghuaUI/qianghua/qianghuaxiaohao/qianghuaBtn/Text", "强化");
+                "Layer/zhuangbeiqianghuaUI/qianghua/qianghuaxiaohao/qianghuaBtn/Text", canAdvance ? "强化" : "已达上限");
             Text strengthActionLabel = HeroEquipmentNodeIds.Get(strengthView,
                 "Layer/zhuangbeiqianghuaUI/qianghua/qianghuaxiaohao/qianghuaBtn/Text")?.GetComponent<Text>();
             if (strengthActionLabel != null)
@@ -997,6 +996,8 @@ namespace ProjectX.UI
             {
                 strengthFive.gameObject.SetActive(true);
                 strengthFive.interactable = canAdvance;
+                Text batchText = strengthFive.GetComponentInChildren<Text>(true);
+                if (batchText != null) batchText.text = canAdvance ? $"强化{Math.Min(5, cap - currentLevel)}次" : "已达上限";
                 strengthFive.onClick.RemoveAllListeners();
                 strengthFive.onClick.AddListener(() => strengthFiveEquipment?.Invoke(item.Uid));
             }
@@ -1071,6 +1072,7 @@ namespace ProjectX.UI
 
         private void ShowFaBaoStrength(DisplayRecord item)
         {
+            SetAffixPageVisible(false);
             if (!CanOpenCultivation(item, 0)) return;
             HideCultivationEffects();
             activeCultivationMode = 0;
@@ -1157,6 +1159,7 @@ namespace ProjectX.UI
 
         private void ShowFaBaoRefine(DisplayRecord item)
         {
+            SetAffixPageVisible(false);
             if (!CanOpenCultivation(item, 1)) return;
             HideCultivationEffects();
             activeCultivationMode = 1;
@@ -1243,7 +1246,7 @@ namespace ProjectX.UI
             listRoot.gameObject.SetActive(true);
 
             FaBaoRecord[] values = faBao.Items
-                .Where(value => value.FormationPosition == current.FormationPosition)
+                .Where(value => value.CanEquip && value.FormationPosition == current.FormationPosition)
                 .OrderBy(value => value.Slot)
                 .ToArray();
             RectTransform templateRect = template as RectTransform;
@@ -1652,6 +1655,7 @@ namespace ProjectX.UI
 
         private void SetEquipmentCultivationSubview(int mode)
         {
+            SetAffixPageVisible(mode == 4);
             strengthView.SetVisible(mode == 0);
             refineView.SetVisible(mode == 1);
             awakenView.SetVisible(mode == 2);
@@ -1905,7 +1909,7 @@ namespace ProjectX.UI
             {
                 next = (next - 1 + delta + 5) % 5 + 1;
                 DisplayRecord[] candidates = kind == HeroEquipmentKind.FaBao
-                    ? faBao.Items.Where(item => item.FormationPosition == next)
+                    ? faBao.Items.Where(item => item.CanEquip && item.FormationPosition == next)
                         .OrderBy(item => item.Slot).Select(item => new DisplayRecord(item)).ToArray()
                     : equipment.Items.Where(item => item.FormationPosition == next)
                         .OrderBy(item => item.Slot).Select(item => new DisplayRecord(item)).ToArray();
@@ -2179,12 +2183,14 @@ namespace ProjectX.UI
             image.preserveAspect = true;
             RectTransform rect = image.rectTransform;
             bool isDetail = image == detailIcon;
-            float size = isDetail ? (item.Kind == HeroEquipmentKind.FaBao ? 100f : 140f) : 100f;
+            if (isDetail)
+            {
+                ApplyQualityFrame(detailQualityFrame, item.Definition.Quality);
+                return;
+            }
+            const float size = 100f;
             rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, size);
             rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, size);
-            if (isDetail && detailQualityFrame != null)
-                detailQualityFrame.gameObject.SetActive(item.Kind == HeroEquipmentKind.FaBao
-                    && detailQualityFrame.sprite != null);
         }
 
         private void ApplyQualityFrame(Image image, int quality)
@@ -2197,41 +2203,10 @@ namespace ProjectX.UI
         }
 
         private static Image EnsureDetailQualityFrame(Transform host)
-        {
-            Transform existing = host.Find("RuntimeEquipmentDetailQualityFrame");
-            GameObject value = existing != null ? existing.gameObject
-                : new GameObject("RuntimeEquipmentDetailQualityFrame",
-                    typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-            RectTransform rect = value.GetComponent<RectTransform>();
-            rect.SetParent(host, false);
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = Vector2.zero;
-            rect.sizeDelta = new Vector2(140f, 140f);
-            Image image = value.GetComponent<Image>();
-            image.raycastTarget = false;
-            image.preserveAspect = true;
-            image.sprite = Resources.FindObjectsOfTypeAll<Sprite>()
-                .FirstOrDefault(sprite => sprite != null && sprite.name == "ui_common_icon_kuang_03");
-            value.SetActive(false);
-            return image;
-        }
+            => host.Find("RuntimeEquipmentDetailQualityFrame").GetComponent<Image>();
 
         private static Image EnsureDetailIcon(Transform host)
-        {
-            Transform existing = host.Find("RuntimeEquipmentDetailIcon");
-            GameObject value = existing != null ? existing.gameObject
-                : new GameObject("RuntimeEquipmentDetailIcon",
-                    typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-            RectTransform rect = value.GetComponent<RectTransform>();
-            rect.SetParent(host, false);
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = Vector2.zero;
-            rect.sizeDelta = new Vector2(140f, 140f);
-            Image image = value.GetComponent<Image>();
-            image.raycastTarget = false;
-            image.preserveAspect = true;
-            return image;
-        }
+            => host.Find("RuntimeEquipmentDetailIcon").GetComponent<Image>();
 
         private void ConfigureDetailListLayout()
         {
@@ -2248,25 +2223,6 @@ namespace ProjectX.UI
             if (buildRecommendationText == null)
                 throw new InvalidOperationException("Equipment detail prefab recommendation is missing.");
             buildRecommendationText.gameObject.SetActive(false);
-        }
-
-        private void ConfigureAffixActions()
-        {
-            Transform content = detailView.GameObject.GetComponentsInChildren<Transform>(true)
-                .FirstOrDefault(value => value.name == "DetailContent");
-            Transform row = content != null ? content.Find("AffixActions") : null;
-            affixActionRow = row != null ? row.gameObject : null;
-            affixLockButton = row != null ? row.Find("AffixLockButton")?.GetComponent<Button>() : null;
-            affixRerollButton = row != null ? row.Find("AffixRerollButton")?.GetComponent<Button>() : null;
-            if (affixActionRow == null || affixLockButton == null || affixRerollButton == null)
-                throw new InvalidOperationException("Equipment detail prefab affix actions are incomplete.");
-            affixActionRow.SetActive(false);
-        }
-
-        private static void SetRuntimeButtonLabel(Button button, string value)
-        {
-            Text label = button?.GetComponentInChildren<Text>(true);
-            if (label != null) label.text = value;
         }
 
         private void ConfigureCultivationButtons()
@@ -2304,12 +2260,12 @@ namespace ProjectX.UI
             if (text != null) text.text = value;
         }
 
-        private void BindDetailCultivationAttributes(string section, IReadOnlyList<int[]> attributes, int level,
+        private bool BindDetailCultivationAttributes(string section, IReadOnlyList<int[]> attributes, int level,
             IReadOnlyList<int[]> additionalAttributes = null)
         {
             GameObject sectionObject = HeroEquipmentNodeIds.Get(detailView,
                 $"Layer/zhuangbeiInfoUI/Info/ListView/DetailContent/{section}");
-            if (sectionObject == null) return;
+            if (sectionObject == null) return false;
             var totals = new SortedDictionary<int, long>();
             foreach (int[] attribute in attributes ?? Array.Empty<int[]>())
             {
@@ -2334,13 +2290,14 @@ namespace ProjectX.UI
                 rows[index].gameObject.SetActive(index < values.Length);
                 if (index >= values.Length) continue;
                 Text label = rows[index].GetComponent<Text>();
-                if (label != null) label.text = AttributeName(values[index].Key) + "：";
+                if (label != null) label.text = AttributeName(values[index].Key);
                 long amount = values[index].Value;
                 string number = values[index].Key >= 10
                     ? (amount / 100d).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%"
                     : amount.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 SetText(rows[index], "Value", (amount >= 0 ? "+" : string.Empty) + number);
             }
+            return values.Any(pair => pair.Value != 0);
         }
 
         private static string AttributeName(int type)

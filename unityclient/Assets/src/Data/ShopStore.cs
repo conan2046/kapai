@@ -11,8 +11,10 @@ namespace ProjectX.Data
         public ShopRecord(byte grid, ushort id, ushort buyCount, int rewardType, int rewardId,
             uint rewardAmount, string name, string description, int picture, int quality,
             int costType, int costPicture, string costName, int baseCost, int limit,
-            int[] pricePercentages)
+            int[] pricePercentages, int? inventoryCount = null, int firstPrice = 0)
         {
+            InventoryCount = inventoryCount;
+            FirstPrice = firstPrice;
             Grid = grid;
             Id = id;
             BuyCount = buyCount;
@@ -48,14 +50,18 @@ namespace ProjectX.Data
         public string CostName { get; }
         public int BaseCost { get; }
         public int Limit { get; }
+        public int? InventoryCount { get; }
         public int RemainingLimit => Limit < 0 ? -1 : Math.Max(0, Limit - BuyCount);
         public bool IsSoldOut => RemainingLimit == 0;
         public int DiscountPercent => pricePercentages[Math.Min(BuyCount, pricePercentages.Length - 1)];
-        public int UnitCost => Math.Max(0, (int)(BaseCost * (DiscountPercent / 100f)));
+        public int FirstPrice { get; }
+        public bool FirstOffer => FirstPrice > 0 && BuyCount == 0;
+        public int UnitCost => FirstOffer ? FirstPrice : Math.Max(0, (int)(BaseCost * (DiscountPercent / 100f)));
 
         public long TotalCost(int quantity)
         {
             int count = Math.Max(0, quantity);
+            if (FirstOffer && count > 0) return FirstPrice + (long)BaseCost * (count - 1);
             long percentageTotal = 0;
             for (int index = 0; index < count; index++)
             {
@@ -67,7 +73,7 @@ namespace ProjectX.Data
 
         public ShopRecord WithBuyCount(ushort value) =>
             new ShopRecord(Grid, Id, value, RewardType, RewardId, RewardAmount, Name, Description,
-                Picture, Quality, CostType, CostPicture, CostName, BaseCost, Limit, pricePercentages);
+                Picture, Quality, CostType, CostPicture, CostName, BaseCost, Limit, pricePercentages, InventoryCount, FirstPrice);
     }
 
     public sealed class ShopStore

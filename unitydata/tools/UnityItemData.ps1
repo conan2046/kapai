@@ -24,7 +24,12 @@ function Get-UnityItemRows([string]$Root) {
         if($id -notmatch '^[1-9]\d*$' -or $seen.ContainsKey($id)){throw "Invalid/duplicate formal item ID: $id"}
         $seen[$id]=$true;$record=[ordered]@{}
         foreach($key in @('id','name','des','pic','quality','type','use_type','sub_value','limit_lv','limit_time','sell','sort_priority','jiage','item_from','item_source','script','use_jump','max_stack')){
-            if($key -in @('name','des','item_from','item_source')){$record[$key]=[string]$r[$key]}
+            if($key -eq 'item_source' -and $items.Contains($id) -and $items[$id][$key] -is [array] -and
+                $items[$id][$key].Count -gt 0 -and ([string]$r[$key]).Trim() -eq (ConvertTo-Json -InputObject $items[$id][$key] -Depth 16 -Compress)){
+                # Keep the legacy nested array type when Excel supplies the same source links.
+                $record[$key]=$items[$id][$key]
+            }
+            elseif($key -in @('name','des','item_from','item_source')){$record[$key]=[string]$r[$key]}
             elseif($key -in @('sub_value','limit_time')){$record[$key]=Read-UnityItemArray ([string]$r[$key]) ($key -eq 'sub_value')}
             elseif($key -eq 'max_stack'){$record[$key]=Assert-UnityItemStackLimit $r[$key]}
             else{
