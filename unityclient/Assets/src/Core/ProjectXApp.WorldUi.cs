@@ -67,6 +67,9 @@ namespace ProjectX.Core
 
         private void RestoreWorldAfterHeroFormation()
         {
+            // The shared frame has been popped. Release its formation content
+            // before another screen (for example the story map) reuses it.
+            if (heroHubOpen) CloseHeroHub();
             bool restoreChapters = worldFormationReturnToChapters;
             worldFormationReturnPending = false;
             worldFormationReturnToChapters = false;

@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace ProjectX.Data
 {
-    public enum BattleAdjustment { Position, Equipment, Retry, Strategy }
+    public enum BattleAdjustment { Position, Equipment, Retry, Strategy, Plans }
 
     public readonly struct BattleAdvice
     {

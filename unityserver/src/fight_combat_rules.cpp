@@ -84,6 +84,11 @@ bool CFight::CombatShieldAllowsLegacy(uint8 target,const SFightBuffData& shield,
 void CFight::CombatShieldLost(uint8 target,uint8 attacker,const SFightBuffData& shield,const char* reason)
 {
     const int remaining=shield.paraList.empty() ? 0 : std::max(0,shield.paraList[0]);
+    if(m_report.enabled && target>GROUP_MEMBER) {
+        if(std::string(reason)=="broken")++m_report.shieldsBroken;
+        else if(std::string(reason)=="expired")++m_report.shieldsExpired;
+        else if(std::string(reason)=="dispelled")++m_report.shieldsDispelled;
+    }
     const int original=shield.paraList.size()>1 ? shield.paraList[1] : remaining;
     CombatEvent("shield_lost",shield.srcPos,target,shield.originSkill,shield.id,shield.originLevel,
         {{"shield_remaining",remaining},{"shield_absorbed",std::max(0,original-remaining)},

@@ -21,7 +21,7 @@ namespace XLua.CSObjectWrap
         {
 			ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
 			System.Type type = typeof(ProjectX.Core.ProjectXApp);
-			Utils.BeginObjectRegister(type, L, translator, 0, 521, 122, 0);
+			Utils.BeginObjectRegister(type, L, translator, 0, 523, 122, 0);
 
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "BeginActivityListUpdate", _m_BeginActivityListUpdate);
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "AddActivityListItem", _m_AddActivityListItem);
@@ -235,6 +235,8 @@ namespace XLua.CSObjectWrap
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "SetHeroBookPending", _m_SetHeroBookPending);
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "SetFormationUpgradePending", _m_SetFormationUpgradePending);
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "SetHeroComposePending", _m_SetHeroComposePending);
+			Utils.RegisterFunc(L, Utils.METHOD_IDX, "TrackTargetWin", _m_TrackTargetWin);
+			Utils.RegisterFunc(L, Utils.METHOD_IDX, "TrackTargetDefeat", _m_TrackTargetDefeat);
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "ShowJingJie", _m_ShowJingJie);
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "ApplyJingJieCurrent", _m_ApplyJingJieCurrent);
 			Utils.RegisterFunc(L, Utils.METHOD_IDX, "BeginJingJieUpgrade", _m_BeginJingJieUpgrade);
@@ -7084,6 +7086,70 @@ namespace XLua.CSObjectWrap
 
 
                     return 0;
+                }
+
+            } catch(System.Exception gen_e) {
+                return LuaAPI.luaL_error(L, "c# exception:" + gen_e);
+            }
+
+        }
+
+        [MonoPInvokeCallbackAttribute(typeof(LuaCSFunction))]
+        static int _m_TrackTargetWin(RealStatePtr L)
+        {
+		    try {
+
+                ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+
+
+                ProjectX.Core.ProjectXApp gen_to_be_invoked = (ProjectX.Core.ProjectXApp)translator.FastGetCSObj(L, 1);
+
+
+
+                {
+                    double _node = LuaAPI.lua_tonumber(L, 2);
+                    int _complete = LuaAPI.xlua_tointeger(L, 3);
+                    int _salvaged = LuaAPI.xlua_tointeger(L, 4);
+                    int _converted = LuaAPI.xlua_tointeger(L, 5);
+                    double _first = LuaAPI.lua_tonumber(L, 6);
+                    double _extra = LuaAPI.lua_tonumber(L, 7);
+                    int _count = LuaAPI.xlua_tointeger(L, 8);
+
+                        var gen_ret = gen_to_be_invoked.TrackTargetWin( _node, _complete, _salvaged, _converted, _first, _extra, _count );
+                        LuaAPI.lua_pushboolean(L, gen_ret);
+
+
+
+                    return 1;
+                }
+
+            } catch(System.Exception gen_e) {
+                return LuaAPI.luaL_error(L, "c# exception:" + gen_e);
+            }
+
+        }
+
+        [MonoPInvokeCallbackAttribute(typeof(LuaCSFunction))]
+        static int _m_TrackTargetDefeat(RealStatePtr L)
+        {
+		    try {
+
+                ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+
+
+                ProjectX.Core.ProjectXApp gen_to_be_invoked = (ProjectX.Core.ProjectXApp)translator.FastGetCSObj(L, 1);
+
+
+
+                {
+                    double _node = LuaAPI.lua_tonumber(L, 2);
+
+                        var gen_ret = gen_to_be_invoked.TrackTargetDefeat( _node );
+                        LuaAPI.lua_pushboolean(L, gen_ret);
+
+
+
+                    return 1;
                 }
 
             } catch(System.Exception gen_e) {

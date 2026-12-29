@@ -57,6 +57,10 @@ struct FightReport
     uint32 chapter=0,stage=0;
     uint8 stageIndex=0,kind=0;
     uint8 mapType=0;
+    // Counters observe committed HP and shield events. No extra targeting or RNG.
+    uint16 enemyGroupCasts=0, firstRestoration=0, missingBeforeHeal=0;
+    uint64 enemyGroupRestored=0;
+    uint16 shieldsRaised=0, shieldsBroken=0, shieldsExpired=0, shieldsDispelled=0;
     uint16 formation=0, formationLevel=0;
     std::vector<Entry> party;
     Unit units[MAX_FIGHT_MAMBER+1];

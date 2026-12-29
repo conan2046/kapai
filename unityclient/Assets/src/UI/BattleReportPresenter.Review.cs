@@ -22,6 +22,11 @@ namespace ProjectX.UI
         {
             Bind("Tabs/Tab3", () => Tab(3));
             Bind("Analysis/Roster", ShowRoster);
+            Bind("Analysis/Review",ShowMechanisms);
+            Bind("Mechanisms/Return",()=>ToggleMechanisms(false));
+            Bind("Mechanisms/Plans",()=>{
+                if(CanAdjust)navigate(BattleAdjustment.Plans,report.Party.Members[0].Hero,0);
+            });
             Bind("Analysis/Advice", () => {
                 if (hints.Count < 2) return;
                 hint=(hint+1)%hints.Count;
@@ -63,6 +68,7 @@ namespace ProjectX.UI
             foreach(int index in new[]{0,1,3}) Set(view,"Go"+index,has);
             Set(view,"Go2",!InHistory && !report.Won);
             Set(view,"Back",InHistory || report.Won || !has);
+            Set(view,"Review",EncounterGuide.ForReport(report)!=null);
         }
 
         private void ShowRoster()

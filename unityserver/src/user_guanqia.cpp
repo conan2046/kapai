@@ -1227,6 +1227,8 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
     }
     MultiAward dropped;
     bool salvaged = false;
+    uint8 convertedCount=0, salvageCount=0, storedCount=0;
+    uint32 storedIds[2]={}; // one node roll, at most one full-route roll
     const bool onRoute = completedType == 1 && (completedNode % 10 == 1 || m_nextLootNode == completedNode);
     if (tx && completedType == 1 && cfg->lootEquip) {
         auto& bag = pUser->GetPetEquipMgr();
@@ -1247,6 +1249,7 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
                         pUser->AddEquipMoney(recipe->tar.num);
                         dropped.push_back(recipe->tar);
                         salvaged = true;
+                        ++salvageCount;
                         return true;
                     }
                 }
@@ -1255,9 +1258,11 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
                 if (!included && !tx->IncludeMissionEquip()) return false;
                 included = true;
                 if (!bag.StoreDrop(pUser, candidate)) return false;
+                storedIds[storedCount++]=candidate.uid;
                 item.type = HDAT_EQUIP; item.typeId = id; item.num = 1;
                 dropped.push_back(item);
             } else if (piece || whole) {
+                if(whole)++convertedCount;
                 item.type = piece ? piece : HDAT_MONEY;
                 item.num = piece ? cfg->lootNum * (whole ? 10 : 1) : 1000;
                 awards.push_back(item);
@@ -1279,6 +1284,12 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
         displayedAwards.push_back(equip);
     }
 	MakeMultiAwardMsg(displayedAwards, msg);
+    // Read only after the main transaction commits. Never infer a new drop
+    // from inventory deltas, fragment counts, or a duplicate template id.
+    if(tx && completedType==1) {
+        msg<<uint8(1)<<uint8(onRoute && cfg->type==3)<<salvageCount<<convertedCount
+           <<storedIds[0]<<storedIds[1]<<uint16(pUser->GetPetEquipMgr().GetPetEquips().size());
+    }
 	if(!tx)LogLocalTestMessageFingerprint("guanqia-result", msg);
 	m_curNodeId = 0;
 	m_curMapId = 0;

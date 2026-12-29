@@ -28,6 +28,10 @@ namespace ProjectX.Data
     public sealed class BattlePartySnapshot
     {
         public byte MapType;
+        public byte MechanismVersion;
+        public ushort GroupCasts, FirstRestoration, MissingBeforeHeal;
+        public ulong Restored;
+        public ushort ShieldsRaised, Broken, Expired, Dispelled;
         public ushort Formation, FormationLevel;
         public List<BattlePartyMember> Members = new List<BattlePartyMember>();
 
@@ -36,7 +40,8 @@ namespace ProjectX.Data
 
         internal static BattlePartySnapshot Read(BattleReport report, IProtocolMessageReader reader)
         {
-            if (reader.ReadByte() != 1) return null;
+            byte version=reader.ReadByte();
+            if (version!=1 && version!=2) return null;
             if (reader.ReadUInt() != report.FightId || reader.ReadUInt() != report.Stage)
                 throw new InvalidDataException("Party snapshot belongs to another fight.");
             var party = new BattlePartySnapshot
@@ -60,6 +65,18 @@ namespace ProjectX.Data
                         Slot = reader.ReadByte(), Instance = reader.ReadUInt(), Equipment = reader.ReadUInt()
                     });
                 party.Members.Add(member);
+            }
+            if (version==2)
+            {
+                party.MechanismVersion=reader.ReadByte();
+                party.GroupCasts=reader.ReadUShort();
+                party.FirstRestoration=reader.ReadUShort();
+                party.MissingBeforeHeal=reader.ReadUShort();
+                party.Restored=reader.ReadULongInt();
+                party.ShieldsRaised=reader.ReadUShort();
+                party.Broken=reader.ReadUShort();
+                party.Expired=reader.ReadUShort();
+                party.Dispelled=reader.ReadUShort();
             }
             if (reader.Remaining != 0 || !party.Matches(report))
                 throw new InvalidDataException("Inconsistent battle party snapshot.");

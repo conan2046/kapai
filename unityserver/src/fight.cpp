@@ -2489,6 +2489,8 @@ void CFight::AddBuff(uint8 pos, uint8 src, uint16 buffId, uint8 effectTurn, vect
 	}
 	if (!hadBuff) SpecialBuffPassAttr(pos,buffId,true);
 	m_members[pos-1].buff_list.push_back(data);
+	if(m_report.enabled && pos>GROUP_MEMBER && IsShieldBuff(buffId) &&
+		!data.paraList.empty() && data.paraList[0]>0)++m_report.shieldsRaised;
 	if(m_combatObserver && originSkill)m_combatObserver(src,"buff_applied",originSkill,buffId);
 
 	if(IsShieldBuff(buffId) && pos == src && src <= MAX_MEMBER && para != NULL && !para->empty())
@@ -8399,6 +8401,17 @@ uint8 CFight::CalculateSkill_AddHp(uint8 src,uint16 skillId,int skillLevel)
 		int absorpionHp = 0;
 		DecreaseHp(tar, src, addHp,absorpionHp);
 		int tempHp = sHp - GetHp(tar) - addHp;
+		if(m_report.enabled && src>GROUP_MEMBER && tar>GROUP_MEMBER && skillId==391) {
+			const int restored=int(GetHp(tar))-sHp;
+			if(restored>0 && !m_report.firstRestoration) {
+				m_report.firstRestoration=uint16(m_fightTurn+1);
+				bool down[MAX_FIGHT_MAMBER+1]={};
+				for(const auto& event:m_report.lives)
+					if(event.subject>GROUP_MEMBER)down[event.subject]=event.kind==FightReport::Down;
+				for(bool missing:down)if(missing)++m_report.missingBeforeHeal;
+			}
+			if(restored>0)m_report.enemyGroupRestored+=restored;
+		}
 		if(tempHp > moreHp)
 			moreHp = tempHp;
 		CombatAfterHeal(src,tar,skillId,skillLevel,sHp,tempHp,wasAlive);
@@ -11384,6 +11397,7 @@ uint8 CFight::SkillButtle(uint8 src,uint16 skillId)
 		if(!success && m_combatDepth==0)for(auto& skill:pSrc->skill_list)if(skill.id==skillId)skill.leftCD=previousCd;
 		if(success && m_combatObserver)m_combatObserver(src,"skill_cast",skillId,0);
 		if(success && m_report.enabled) {
+			if(src>GROUP_MEMBER && skillId==391)++m_report.enemyGroupCasts;
 			const auto* role=mgr.GetHeroSkillRoleCfg(GetHeroId(src));
 			if(role && role->tacticSkillId==skillId) {
 				auto& row=m_report.units[src];
@@ -13120,6 +13134,17 @@ void CFight::CalculateFight(CNetMessage &msg)
 		int para = 0;
 		uint8 target = 0;
 		GetOption(src,option,para,target);
+		// Chapter 72 only. Replace Di Xin's opening cast in his existing
+		// action slot. Preserve its level and cooldown for subsequent attacks.
+		const auto* monster=option==EOTSkill && para==341 && m_report.stage==10720 &&
+			m_report.mapType==1 && src>GROUP_MEMBER && m_members[src-1].combatActionIndex==1
+			? GetMonster(src) : nullptr;
+		const bool openingShield=monster && monster->id==107201;
+		if(openingShield) {
+			for(auto& skill:m_members[src-1].skill_list)if(skill.id==341) {
+				skill.id=342;para=342;target=src;break;
+			}
+		}
 		SetOption(src,option,para,target);
 		if(option == EOTNone){DecAllStateEffectTurn(src);continue;}
 		m_actionList.push_back(src);
@@ -13162,6 +13187,8 @@ void CFight::CalculateFight(CNetMessage &msg)
 				m_tacticUsedThisTurn[src <= GROUP2_BEGIN ? EGT_GROUP1 : EGT_GROUP2] = true;
 			}
 			const uint8 success=SkillButtle(src,para);
+			if(openingShield)for(auto& skill:m_members[src-1].skill_list)
+				if(skill.id==342){skill.id=341;break;}
 			if(success && isTactic && discount.saved>0)
 				m_report.Credit(discount.line,m_fightTurn,src,src,discount.saved);
 			if(!success && isTactic){m_teamRage[group]=rageBefore;m_tacticUsedThisTurn[group]=usedBefore;}

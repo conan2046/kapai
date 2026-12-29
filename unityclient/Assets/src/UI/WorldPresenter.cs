@@ -487,7 +487,8 @@ namespace ProjectX.UI
             // chapterPage 常驻显示（prefab 默认关闭，这里恒定激活）：自带全屏章节底图 +
             // 章节按钮，大底图/连战态由上层（kapaiguaiwu / Dadituui）覆盖
             SetActive(worldView, "chapterPage", true);
-            SetActive(worldView, "ChapterNavigation", showChapters);
+            SetActive(worldView, "ChapterNavigation", showChapters && !ShowingHunt);
+            if(ShowingHunt) refreshHunt?.Invoke();
             worldView.GameObject.GetComponent<UiVisitMarker>()?.SetShown(ShowingChapterSelection);
             mapView.SetVisible(true);
             ApplyChainEntryVisibility();

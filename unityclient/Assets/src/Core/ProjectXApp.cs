@@ -346,6 +346,7 @@ namespace ProjectX.Core
         private readonly HashSet<int> heroEquipmentStageResponses = new HashSet<int>();
         private int pendingHeroEquipmentPosition;
         private int pendingHeroEquipmentSlot;
+        private uint pendingEquipmentCandidate;
         private bool heroEquipmentOpenPending;
         private bool heroEquipmentOpenedFromHeroDetails;
         private bool heroEquipmentOpenedFromEnhanceMaster;
@@ -2496,6 +2497,8 @@ namespace ProjectX.Core
             pendingHeroEquipmentPosition = 0;
             int requestedSlot = pendingHeroEquipmentSlot;
             pendingHeroEquipmentSlot = 0;
+            uint requestedCandidate = pendingEquipmentCandidate;
+            pendingEquipmentCandidate = 0;
             if (formationPosition <= 0)
             {
                 formationPosition = 1;
@@ -2528,7 +2531,7 @@ namespace ProjectX.Core
             {
                 heroEquipmentOpenedFromHeroDetails = true;
                 heroEquipmentChangeView.BindClick("Layer/Popup/Btn_close", RestoreHeroAfterEquipmentSlot, true);
-                if (!heroEquipmentPresenter.ShowSlot(formationPosition, requestedSlot))
+                if (!heroEquipmentPresenter.ShowSlot(formationPosition, requestedSlot, requestedCandidate))
                     ShowHeroItemSource(requestedSlot);
                 else
                 {
@@ -6217,7 +6220,11 @@ namespace ProjectX.Core
         }
 
         private void ShowHeroEquipmentSlot(int formationPosition, int slot)
+            => OpenHeroEquipmentSlot(formationPosition, slot, 0);
+
+        private void OpenHeroEquipmentSlot(int formationPosition, int slot, uint candidate)
         {
+            pendingEquipmentCandidate = 0;
             if (BlockWrongTutorialSlot(formationPosition, slot)) return;
             bool equipped = slot <= 4
                 ? services.HeroEquipment.Items.Any(item => item.FormationPosition == formationPosition
@@ -6265,6 +6272,7 @@ namespace ProjectX.Core
             pendingHeroEquipmentPosition = Mathf.Clamp(formationPosition, 1, 5);
             pendingHeroEquipmentSlot = slot;
             heroEquipmentOpenedFromHeroDetails = true;
+            pendingEquipmentCandidate = candidate;
             heroEquipmentOpenPending = true;
             InvokeLuaOrFail(slot <= 4 ? onEquipmentBagClicked : onFaBaoBagClicked,
                 slot <= 4 ? "HeroEquipment.OpenEquipmentFromHeroSlot" : "HeroEquipment.OpenFaBaoFromHeroSlot");

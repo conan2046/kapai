@@ -175,7 +175,7 @@ namespace ProjectX.Core
                 worldBattleStatisticsView?.SetVisible(false);
                 GetBattlePlaybackRuntime(context).PendingResult = false;
                 worldBattleInFlight = false;
-                if (worldChainNextStageId == 0 && (worldChainAuto || worldChainAutoNext) && !StoryBlocksAutoNext)
+                if (!HuntStopped && worldChainNextStageId == 0 && (worldChainAuto || worldChainAutoNext) && !StoryBlocksAutoNext)
                     ContinueBattleOutcomeControl();
                 else
                 {
@@ -187,6 +187,10 @@ namespace ProjectX.Core
                 return;
             }
             worldOutcomePresenter.SetReplayStore(GetBattleReplayStore(context));
+            // A story defeat has no op=10 award push. Its result and replay
+            // must never render the previous world chapter's cached rewards.
+            if (fengShenStory && !services.FengShenBattleReplay.Won)
+                services.Rewards.Clear();
             if (!fengShenStory)
             {
                 // 首领胜利和未开自动挑战的战败都需要收起布点层。胜负由战报决定。
@@ -199,7 +203,7 @@ namespace ProjectX.Core
             SetStatus($"{(fengShenStory ? "FengShenStory" : "World")} battle result active: stars={stars}, rewards={services.Rewards.Count}.");
             // 龙崖 Boss 胜利：任一自动流程开启时，结算面板展示 2 秒后自动执行“继续”。
             // 普通关和失败不走这里；两个自动开关都关闭时必须等待玩家点击。
-            if (!fengShenStory && worldChainNextStageId == 0
+            if (!fengShenStory && !HuntStopped && worldChainNextStageId == 0
                 && (worldChainAuto || worldChainAutoNext))
             {
                 int autoSettlementToken = ++worldChainAutoSettlementToken;
@@ -217,6 +221,7 @@ namespace ProjectX.Core
 
         public void StopExpedition(string reason)
         {
+            RestoreHuntSettings();
             desktopStop = false;
             pendingAutoNextChapter = 0;
             if (worldBattlePlaybackCoroutine != null) StopCoroutine(worldBattlePlaybackCoroutine);
@@ -261,6 +266,9 @@ namespace ProjectX.Core
 
         private void ResetBattlePlaybackStateAfterDisconnect()
         {
+            if(hunt?.Running==true){worldChainAuto=hunt.PreviousAuto;worldChainAutoNext=hunt.PreviousNext;}
+            hunt=null;
+            returningToStage=guideChapter=0;
             ExitDesktop();
             desktopStop = false;
             pendingAutoNextChapter = 0;
@@ -709,6 +717,11 @@ namespace ProjectX.Core
                 StartCoroutine(ReviewAdjustment(report,command,unit,position,slot));
                 return;
             }
+            if(!story && HuntStopped)
+            {
+                ShowToast("本次刷取已停止，请先返回结算查看收获",2f);
+                return;
+            }
             if (story && (services.FengShenStory.LevelId != report.Stage
                 || !services.FengShenStory.CanChallenge(services.Player.Level)))
             {
@@ -765,7 +778,13 @@ namespace ProjectX.Core
                     oneLevelFrameView.GameObject.transform.SetAsLastSibling();
                     InvokeLuaOrFail(onHeroSelected, "Hero.Select", unit.Id);
                     heroPresenter.SelectFromAuthority(unit.Id);
-                    if (action==BattleAdjustment.Strategy) heroBuildSelectionView?.Open();
+                    if (action==BattleAdjustment.Plans)
+                    {
+                        BindTeamGuide();
+                        reviewingPlans=true;
+                        RequestTeamPlan(0,0,0);
+                    }
+                    else if (action==BattleAdjustment.Strategy) heroBuildSelectionView?.Open();
                     else
                     {
                         var bag=services.HeroEquipment.Items;
@@ -783,6 +802,7 @@ namespace ProjectX.Core
             }
             finally
             {
+                reviewingPlans=false;
                 adjustingBattle=false;
                 if (worldOutcomePresenter==owner && ActiveBattleReplayStore?.Report==source)
                 {
@@ -832,6 +852,7 @@ namespace ProjectX.Core
             worldResultWaitingInCity = false;
             worldResultRewards = null;
             worldBattleWorldPresenter?.Hide();
+            if(HuntStopped){FinishHunt();return;}
             // 本章内逐关续战由 Lua 在存在下一关时处理；结算层区分 Boss 胜利与失败。
             if (worldChainNextStageId != 0)
             {

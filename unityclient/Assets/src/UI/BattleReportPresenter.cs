@@ -78,6 +78,7 @@ namespace ProjectX.UI
 
         public void Back()
         {
+            if (page.Find("Mechanisms").gameObject.activeSelf) { ToggleMechanisms(false); return; }
             if (InRoster) { LeaveRoster(); return; }
             if (InHistory && report != null) History();
             else close();
@@ -100,6 +101,7 @@ namespace ProjectX.UI
         void Open(BattleReport snapshot)
         {
             report=snapshot;
+            Set(page,"Mechanisms",false);
             Set(page,"Roster",false);
             Set(page,"Sep",true);
             hint=0;
@@ -334,6 +336,7 @@ namespace ProjectX.UI
         void History()
         {
             report=null;
+            Set(page,"Mechanisms",false);
             Set(page,"Comparison",false); Set(page,"Roster",false); Set(page,"Sep",true);
             Set(page,"Tabs",false);Set(page,"Overview",false);Set(page,"Affixes",false);Set(page,"Analysis",false);
             Set(page,"History",true);

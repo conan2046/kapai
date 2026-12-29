@@ -35,6 +35,30 @@ namespace ProjectX.UI
         private Transform lootPanel;
         private Button lootEntry;
         private Button reportEntry;
+        private Button bossEntry;
+        private Transform bossPanel;
+        private EncounterGuide encounter;
+
+        private void ShowBoss()
+        {
+            var data=encounter;
+            if(data==null || chainStageActive || !store.Stages.Any(s=>s.Id==data.Stage))return;
+            var chapter=store.SelectedChapterId;
+            var title=WorldVisualCatalog.TryGetChapter(chapter,out var def)?def.Name:store.SelectedChapterName;
+            void Write(string path,string value) => bossPanel.Find(path).GetComponent<Text>().text=value;
+            Write("Heading",$"第{chapter-1000}章    {title}    第{store.Stages.TakeWhile(s=>s.Id!=data.Stage).Count()+1}关");
+            LootView.Picture(bossPanel.Find("Frame"),resources.LoadHeroPortrait(data.Portrait),data.Quality,resources);
+            Write("Name",data.Name);
+            bossPanel.Find("Name").GetComponent<Text>().color=ItemQualityVisual.NameColor(data.Quality);
+            Write("Skill",data.Skill);
+            Write("Effect",data.Effect);
+            Write("First",data.First);
+            Write("Second",data.Second);
+            Write("TipA",data.TipA);
+            Write("TipB",data.TipB);
+            SetActive(worldView,"ChapterNavigation",false);
+            bossPanel.gameObject.SetActive(true);
+        }
         public Action OpenReports { get; set; }
         private uint previewChapter;
 
@@ -45,6 +69,11 @@ namespace ProjectX.UI
             lootEntry.onClick.AddListener(PreviewLoot);
             reportEntry = mapView.GameObject.transform.Find("OpenReports").GetComponent<Button>();
             reportEntry.onClick.AddListener(() => OpenReports?.Invoke());
+            bossPanel=mapView.GameObject.transform.Find("BossInfo");
+            bossEntry=mapView.GameObject.transform.Find("OpenBoss").GetComponent<Button>();
+            bossEntry.onClick.AddListener(ShowBoss);
+            foreach(string name in new[]{"Close","Return"})
+                bossPanel.Find(name).GetComponent<Button>().onClick.AddListener(()=>CloseChapterLoot());
             lootPanel.Find("Close").GetComponent<Button>().onClick.AddListener(() => CloseChapterLoot());
             lootPanel.Find("Challenge").GetComponent<Button>().onClick.AddListener(() =>
             {
@@ -64,6 +93,12 @@ namespace ProjectX.UI
 
         public bool CloseChapterLoot()
         {
+            if (bossPanel && bossPanel.gameObject.activeInHierarchy)
+            {
+                bossPanel.gameObject.SetActive(false);
+                SetActive(worldView,"ChapterNavigation",showChapters);
+                return true;
+            }
             if (lootPanel == null || !lootPanel.gameObject.activeInHierarchy) return false;
             lootPanel.gameObject.SetActive(false);
             SetActive(worldView, "ChapterNavigation", showChapters);
@@ -77,6 +112,11 @@ namespace ProjectX.UI
                 WorldVisualCatalog.TryGetStage(stage.Id, out var visual) && visual.Drop != null);
             lootEntry.gameObject.SetActive(available);
             reportEntry.gameObject.SetActive(!chainStageActive && store.SelectedChapterId != 0);
+            encounter=chainStageActive ? null : store.Stages.Select(s=>EncounterGuide.Find(s.Id))
+                .FirstOrDefault(e=>e!=null && e.Stage/10==store.SelectedChapterId);
+            bossEntry.gameObject.SetActive(encounter!=null);
+            if (encounter==null) bossPanel.gameObject.SetActive(false);
+            if (bossPanel.gameObject.activeSelf) SetActive(worldView,"ChapterNavigation",false);
             if (!available || previewChapter != store.SelectedChapterId) lootPanel.gameObject.SetActive(false);
             if (lootPanel.gameObject.activeSelf) SetActive(worldView, "ChapterNavigation", false);
         }

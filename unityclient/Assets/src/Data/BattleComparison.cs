@@ -30,7 +30,8 @@ namespace ProjectX.Data
                 }
                 if (row.Party != null && row.FightType == current.FightType && row.Chapter == current.Chapter &&
                     row.Stage == current.Stage && row.StageIndex == current.StageIndex && row.StageKind == current.StageKind &&
-                    row.Party.MapType == current.Party.MapType) return row;
+                    row.Party.MapType == current.Party.MapType &&
+                    row.Party.MechanismVersion == current.Party.MechanismVersion) return row;
             }
             return null;
         }

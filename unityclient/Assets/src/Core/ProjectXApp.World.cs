@@ -63,6 +63,7 @@ namespace ProjectX.Core
 
         private void HandleWorldClick()
         {
+            storyOriginSession=-1;
             try
             {
                 if (ResumeWorldBattleFromCity()) return;
@@ -259,6 +260,12 @@ namespace ProjectX.Core
             }
             services.World.ReplaceStages(pendingWorldMapType, pendingWorldChapterId, pendingWorldChapterName,
                 pendingWorldStages, pendingWorldStarBoxes);
+            if(returningToStage!=0)
+            {
+                uint stage=returningToStage;
+                returningToStage=0;
+                if(services.World.Stages.Any(s=>s.Id==stage && s.IsUnlocked))services.World.SelectStage(stage);
+            }
             services.World.SetBossReward(pendingWorldBossRewardId);
             if (!IsWorldOpen && !(worldBattleBackgrounded && pendingAutoNextChapter != 0)) return;
             EnsureWorldPresenter();
@@ -340,6 +347,7 @@ namespace ProjectX.Core
                 checked((uint)unlockedChapterId), checked((uint)unlockedStageId), checked((byte)stars), receivedId);
             // 龙崖连战：序号 / 总场次 / 下一关（0 = 本章已通关）
             worldChainIndex = chainIndex;
+            if(ActiveHunt)huntStars=stars;
             worldChainNextStageId = chainNextStageId > 0 ? checked((uint)chainNextStageId) : 0u;
             DesktopVictory(foughtStage, chainTotal);
             if (worldChainNextStageId > 0 && walkFromStageId > 0)
@@ -358,6 +366,7 @@ namespace ProjectX.Core
         // 以阻止「自动挑战下一章」把失败误判为 Boss 胜利。
         public void ApplyWorldChainLose(double nextStageId)
         {
+            huntStars=0;
             chainLoot.Clear();
             worldChainNextStageId = nextStageId > 0 ? checked((uint)nextStageId) : 0u;
             DesktopDefeat();
@@ -366,6 +375,7 @@ namespace ProjectX.Core
         // 龙崖副本模式（fuben_AB == 2）：模式下发、自动挑战开关、连战续接
         public void SetWorldChainAuto(bool enabled)
         {
+            if(ActiveHunt && !enabled)hunt.Stop("手动停止");
             worldChainAuto = enabled;
             // 逻辑态与 CheckBox_1 勾选态必须一致：否则会出现「界面上没勾但仍在循环重跑」
             // 这类不可解释的状态。
@@ -377,6 +387,12 @@ namespace ProjectX.Core
         // CheckBox_2「自动挑战下一章」：本章 BOSS 结算确认后自动进入下一章并发起连战
         public void SetWorldChainAutoNext(bool enabled)
         {
+            if(ActiveHunt && enabled)
+            {
+                worldPresenter?.SetChainAutoNextState(false);
+                ShowToast("定向刷取期间仅重复本章",2f);
+                return;
+            }
             worldChainAutoNext = enabled;
             worldPresenter?.SetChainAutoNextState(enabled);
             InvokeLuaOrFail(onWorldSetChainAutoNext, "World.SetChainAutoNext", enabled);
@@ -443,6 +459,7 @@ namespace ProjectX.Core
             worldBattleRuntime.PendingStars = 0;
             worldBattleWorldPresenter?.Hide();
             EnsureWorldPresenter();
+            if(StopHuntBetweenStages())yield break;
             if (FinishDesktopStop()) yield break;
             services.World.SelectStage(nextStageId);
             bool background = !CanShowWorldBattleUi();
@@ -462,6 +479,7 @@ namespace ProjectX.Core
             if (token != worldChainContinueToken || battlePlaybackContext != BattlePlaybackContext.World)
                 yield break;
             // Lua 已确认这是本章普通关胜利，并请求顺序续战；失败重试由 op=28 单独处理。
+            if(StopHuntBetweenStages())yield break;
             if (FinishDesktopStop()) yield break;
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldContinueChain, "World.ContinueChain");
@@ -520,6 +538,7 @@ namespace ProjectX.Core
                 SetStatus("World challenge clicked while a battle is active; resumed the existing battle.");
                 return;
             }
+            if(!StartHuntIfPrepared())return;
             worldBattleForegroundRequested = true;
             worldBattleInFlight = true;
             InvokeLuaOrFail(onWorldChallenge, "World.Challenge");

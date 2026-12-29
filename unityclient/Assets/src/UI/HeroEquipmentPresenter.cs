@@ -432,7 +432,7 @@ namespace ProjectX.UI
             listView.SetVisible(true);
         }
 
-        public bool ShowSlot(int selectedFormationPosition, int slot)
+        public bool ShowSlot(int selectedFormationPosition, int slot, uint candidate = 0)
         {
             formationPosition = Mathf.Clamp(selectedFormationPosition, 1, 5);
             activeKind = slot <= 4 ? HeroEquipmentKind.Equipment : HeroEquipmentKind.FaBao;
@@ -444,7 +444,8 @@ namespace ProjectX.UI
             bool equipped = item.Uid != 0;
             if (!equipped)
                 item = activeKind == HeroEquipmentKind.Equipment
-                    ? items.FirstOrDefault(value => value.FormationPosition == 0 && value.Slot == slot)
+                    ? items.FirstOrDefault(value => value.FormationPosition == 0 && value.Slot == slot
+                        && (candidate == 0 || value.Uid == candidate))
                     : items.FirstOrDefault(value => value.FormationPosition == 0);
             if (item.Uid == 0) return false;
             listView.SetVisible(false);
@@ -864,6 +865,17 @@ namespace ProjectX.UI
                     .Select(value => new DisplayRecord(value)).ToList()
                 : faBao.Items.Where(value => value.CanEquip && (!changeHideWorn || value.FormationPosition == 0))
                     .Select(value => new DisplayRecord(value)).ToList();
+            // For a vacant slot put the exact drop selected in the guide first.
+            if (!changeHasCurrentEquipped && changeCurrent.Kind == HeroEquipmentKind.Equipment)
+            {
+                int focused = candidates.FindIndex(x => x.Uid == changeCurrent.Uid);
+                if (focused > 0)
+                {
+                    var drop = candidates[focused];
+                    candidates.RemoveAt(focused);
+                    candidates.Insert(0, drop);
+                }
+            }
             List<DisplayPair> candidateRows = new List<DisplayPair>();
             for (int index = 0; index < candidates.Count; index += 2)
                 candidateRows.Add(new DisplayPair(candidates[index], index + 1 < candidates.Count ? candidates[index + 1] : default,

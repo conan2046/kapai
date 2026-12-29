@@ -92,6 +92,12 @@ local function readChainLose(message)
     local _chainTotal = message:ReadByte()
     if message.Remaining ~= 0 then fail("World/320 op=28 unread bytes: " .. tostring(message.Remaining)); return end
     Bridge:ApplyWorldChainLose(M.chainNextNodeId)
+    if Bridge:TrackTargetDefeat(_stageId) then
+        M.chainNextNodeId = 0
+        Bridge:BeginRewardUpdate(0)
+        Bridge:ShowWorldBattleResult(0)
+        return
+    end
     -- 失败：「自动挑战」勾着 → 回本章第一关继续（服务端下发的 chainNextNodeId 即第一关）；
     --        未勾选 → 不续战，清掉本场奖励后出结算收尾，别把玩家晾在路中间。
     if M.chainAuto and M.chainNextNodeId ~= 0 then
@@ -423,7 +429,18 @@ local function readBattleResult(message)
         if reward[3] > 0 then visibleRewardCount = visibleRewardCount + 1 end
         Bridge:AddWorldRewardRecord(reward[1], reward[2], reward[3], reward[4], reward[5], reward[6])
     end
-    if message.Remaining ~= 0 then fail("World/320 op=8 unread bytes: " .. tostring(message.Remaining)); return end
+    local stop = false
+    if message.Remaining == 14 and message:ReadByte() == 1 then
+        local full, salvage, converted = message:ReadByte(), message:ReadByte(), message:ReadByte()
+        local first, bonus, bag = message:ReadUInt(), message:ReadUInt(), message:ReadUShort()
+        stop = Bridge:TrackTargetWin(foughtStageId, full, salvage, converted, first, bonus, bag)
+    elseif message.Remaining ~= 0 then
+        fail("World/320 op=8 invalid loot receipt")
+        return
+    else
+        stop = Bridge:TrackTargetWin(foughtStageId, -1, 0, 0, 0, 0, 0)
+    end
+    if stop then M.chainNextNodeId = 0 end
     Bridge:ApplyWorldBattleResult(foughtCount, foughtStageId, unlockedChapterId, unlockedStageId,
         unlockedBoxId, unlockedStarBoxId, stars, chainIndex, _chainTotal, M.chainNextNodeId)
     M.validationRewardCount = visibleRewardCount

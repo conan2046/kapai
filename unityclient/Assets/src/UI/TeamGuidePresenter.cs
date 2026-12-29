@@ -119,7 +119,7 @@ namespace ProjectX.UI
             roster.SetVisible(false);
             overlay.SetAsLastSibling();
             overlay.gameObject.SetActive(true);
-            foreach(string s in new[]{"Guide","Candidates","Sources","Wish","Plans","Preview"}) Show(page,s,key==s);
+            foreach(string s in new[]{"Guide","Candidates","Sources","Wish","Plans","Preview","Target"}) Show(page,s,key==s);
             TextOf(page,"Title",title);
             return page.Find(key);
         }
@@ -137,7 +137,8 @@ namespace ProjectX.UI
             if(!overlay || !overlay.gameObject.activeInHierarchy) return false;
             switch(screen)
             {
-                case "Wish": Sources(); break;
+                case "Wish": BackFromWish(); break;
+                case "Target": Sources(); break;
                 case "Sources": if(fromBag) Candidates(); else Guide(); break;
                 case "Candidates": Guide(); break;
                 case "Preview": Plans(); break;
@@ -247,6 +248,7 @@ namespace ProjectX.UI
         static string ColorName(int q) => q is >=4 and <=7 ? "紫橙红金"[q-4]+"色" : $"品质{q}";
         void Sources()
         {
+            draft=null;
             var t=OpenPage("Sources","词条来源");
             Affix(t,sourceId);
             var quality=Catalog.AffixQuality(sourceId);
@@ -279,6 +281,8 @@ namespace ProjectX.UI
                 }
                 row.Find("Visit").GetComponent<Button>().interactable=head.Available;
                 Click(row,"Visit",()=>visit(head.Chapter));
+                row.Find("Target").GetComponent<Button>().interactable=head.Available;
+                Click(row,"Target",()=>NewHunt(head));
             }
             Show(t,"Empty",routes.Length==0);
             bool protectedNow=EquipmentWishes.Has(Bag.Wanted,sourceId)&&(Bag.Protection&8)!=0;
@@ -319,7 +323,7 @@ namespace ProjectX.UI
             Show(t,"Replace",!browse&&!exists&&ids.Length>0);
             TextOf(t,"Add/Label",exists?"启用保护":"直接追加");
             TextOf(t,"Cancel/Label",browse||exists?"返回":"取消");
-            Click(t,"Cancel",Sources);
+            Click(t,"Cancel",BackFromWish);
             bool enabling=(originalFlags&8)==0&&selectedIds.Length>0;
             void Refresh()
             {
@@ -358,7 +362,7 @@ namespace ProjectX.UI
         public void ProtectionChanged()
         {
             if(screen=="Wish"&&overlay&&overlay.gameObject.activeInHierarchy&&
-                (Bag.Protection!=originalFlags||!Bag.Wanted.SequenceEqual(original))) Sources();
+                (Bag.Protection!=originalFlags||!Bag.Wanted.SequenceEqual(original))) BackFromWish();
         }
     }
 }

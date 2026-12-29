@@ -9,6 +9,7 @@ namespace ProjectX.Core
         private TeamGuidePresenter teamGuide;
         private uint guideChapter;
         private bool adjustingBattle;
+        private bool reviewingPlans;
         // Leaving an idle chapter also hides the battle UI. Only a live chain or pending result blocks edits.
         private bool BusyForGuide => adjustingBattle || IsBattlePresentationActive || WorldChainRunning ||
             pendingAutoNextChapter != 0 || worldResultWaitingInCity || worldChainAutoSettlementCoroutine != null;
@@ -20,6 +21,7 @@ namespace ProjectX.Core
             teamGuide=new TeamGuidePresenter(host,heroListView,services.Formation,services.Player,services.World,
                 services.Heroes,services.EquipmentCatalog,services.HeroEquipment,services.Resources,()=>heroPresenter.SelectedId,
                 InspectGuideEquipment,VisitGuideChapter,SaveGuideProtection,msg=>ShowToast(msg,2f),RequestTeamPlan);
+            teamGuide.BeginHunt=PrepareHunt;
         }
 
         private void InspectGuideEquipment(int hero,uint uid)
@@ -30,7 +32,7 @@ namespace ProjectX.Core
             if(BlockWrongTutorialSlot(pos,item.Slot))return;
             if(!services.HeroEquipment.Items.Any(x=>x.FormationPosition==pos && x.Slot==item.Slot))
             {
-                ShowHeroEquipmentSlot(pos,item.Slot);
+                OpenHeroEquipmentSlot(pos,item.Slot,uid);
                 return;
             }
             EnsureHeroEquipmentPresenter();
@@ -61,7 +63,9 @@ namespace ProjectX.Core
         private int planSession;
         private void RequestTeamPlan(int action,int slot,uint version)
         {
-            if(BusyForGuide){ShowToast("请先结束当前战斗或退出结算",2f);return;}
+            bool settled=reviewingPlans && adjustingBattle && !WorldChainRunning &&
+                !worldResultWaitingInCity && pendingAutoNextChapter==0 && worldChainAutoSettlementCoroutine==null;
+            if(BusyForGuide && !settled){ShowToast("请先结束当前战斗或退出结算",2f);return;}
             if(planSession==services.Network.SessionVersion && UnityEngine.Time.unscaledTime<planDeadline)return;
             planSession=services.Network.SessionVersion;
             planDeadline=UnityEngine.Time.unscaledTime+10;
