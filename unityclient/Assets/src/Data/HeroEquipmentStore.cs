@@ -85,6 +85,8 @@ namespace ProjectX.Data
         public HeroEquipmentAffix[] Lines { get; }
         public int PendingSlot { get; }
         public HeroEquipmentAffix[] Offers { get; }
+        public bool Favorite => (Affix.LockMask & 2) != 0;
+        public bool Locked => (Affix.LockMask & 1) != 0;
         public bool Protected => Affix.LockMask != 0 || PendingSlot != 0;
         public int GetLevel(int type) => Cultivation.FirstOrDefault(item => item.Type == type).Level;
 
@@ -120,6 +122,48 @@ namespace ProjectX.Data
 
         public FaBaoRecord WithFormation(int formationPosition, int slot)
             => new FaBaoRecord(Uid, TemplateId, formationPosition, slot, Experience, Cultivation, Definition);
+    }
+
+    // Display slots own equipment. A combat position can change independently
+    // when a hero moves on the battlefield. Keep a read-only preview and
+    // validate both owners and both instances again at explicit confirmation.
+    public sealed class EquipmentPreview
+    {
+        public readonly int Position, Hero, PreviousOwner;
+        public readonly HeroEquipmentRecord Current, Candidate;
+
+        private EquipmentPreview(int pos,int hero,int owner,HeroEquipmentRecord current,HeroEquipmentRecord candidate)
+        {
+            Position=pos; Hero=hero; PreviousOwner=owner; Current=current; Candidate=candidate;
+        }
+
+        public static EquipmentPreview Select(HeroEquipmentStore bag,Func<int,int> heroAt,int pos,uint uid)
+        {
+            if (pos<1 || pos>5 || heroAt==null || !bag.HasAuthoritativeState || !bag.TryGet(uid,out var item) ||
+                item.Slot<1 || item.Slot>4 || item.PendingSlot!=0) return null;
+            int hero=heroAt(pos);
+            int previous=item.FormationPosition==0 ? 0 : heroAt(item.FormationPosition);
+            if (hero<=0 || item.FormationPosition!=0 && previous<=0) return null;
+            var current=bag.Items.FirstOrDefault(x=>x.FormationPosition==pos && x.Slot==item.Slot);
+            return new EquipmentPreview(pos,hero,previous,current,item);
+        }
+
+        private static bool Same(HeroEquipmentRecord a,HeroEquipmentRecord b)
+        {
+            if(a.Uid==0 || b.Uid==0)return a.Uid==b.Uid;
+            return a.Uid==b.Uid && a.TemplateId==b.TemplateId && a.FormationPosition==b.FormationPosition &&
+                a.BaseAttributeType==b.BaseAttributeType && a.BaseAttributeValue==b.BaseAttributeValue &&
+                a.StrengthAttributeValue==b.StrengthAttributeValue && a.PendingSlot==b.PendingSlot &&
+                a.Cultivation.SequenceEqual(b.Cultivation) && a.Lines.SequenceEqual(b.Lines);
+        }
+
+        public bool CanWear(HeroEquipmentStore bag,Func<int,int> heroAt)
+        {
+            if(Current.Uid==Candidate.Uid || Current.PendingSlot!=0) return false;
+            var now=Select(bag,heroAt,Position,Candidate.Uid);
+            return now!=null && now.Hero==Hero && now.PreviousOwner==PreviousOwner &&
+                Same(Current,now.Current) && Same(Candidate,now.Candidate);
+        }
     }
 
     public sealed class HeroEquipmentStore

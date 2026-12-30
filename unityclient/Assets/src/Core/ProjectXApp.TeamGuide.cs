@@ -22,6 +22,7 @@ namespace ProjectX.Core
                 services.Heroes,services.EquipmentCatalog,services.HeroEquipment,services.Resources,()=>heroPresenter.SelectedId,
                 InspectGuideEquipment,VisitGuideChapter,SaveGuideProtection,msg=>ShowToast(msg,2f),RequestTeamPlan);
             teamGuide.BeginHunt=PrepareHunt;
+            teamGuide.Saves=singlePlayerSaves;
         }
 
         private void InspectGuideEquipment(int hero,uint uid)
@@ -30,11 +31,6 @@ namespace ProjectX.Core
             if(pos<1 || !services.HeroEquipment.TryGet(uid,out var item) || item.FormationPosition!=0 || item.PendingSlot!=0)
             {ShowToast("该装备已发生变化",2f);return;}
             if(BlockWrongTutorialSlot(pos,item.Slot))return;
-            if(!services.HeroEquipment.Items.Any(x=>x.FormationPosition==pos && x.Slot==item.Slot))
-            {
-                OpenHeroEquipmentSlot(pos,item.Slot,uid);
-                return;
-            }
             EnsureHeroEquipmentPresenter();
             heroEquipmentOpenedFromHeroDetails=true;
             heroEquipmentChangeView.BindClick("Layer/Popup/Btn_close", RestoreHeroAfterEquipmentSlot, true);

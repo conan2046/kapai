@@ -115,15 +115,16 @@ void CFight::AppendFightReport(CNetMessage& msg,uint16& count)
     used+=static_cast<unsigned>(lifeCount*5);
     CNetMessage party;
     party.SetType(0x7e02);
-    party<<uint8(2)<<m_id<<m_report.stage<<m_report.mapType<<m_report.formation
+    party<<uint8(3)<<m_id<<m_report.stage<<m_report.mapType<<m_report.formation
          <<m_report.formationLevel<<uint8(m_report.party.size());
     for(const auto& entry:m_report.party) {
         party<<entry.position<<entry.partySlot<<entry.hero<<entry.strategy<<uint8(entry.gear.size());
         for(const auto& gear:entry.gear)party<<gear.slot<<gear.instance<<gear.equipment;
     }
-    party<<uint8(1)<<m_report.enemyGroupCasts<<m_report.firstRestoration
+    party<<uint8(2)<<m_report.enemyGroupCasts<<m_report.firstRestoration
          <<m_report.missingBeforeHeal<<m_report.enemyGroupRestored
          <<m_report.shieldsRaised<<m_report.shieldsBroken<<m_report.shieldsExpired<<m_report.shieldsDispelled;
+    for(const auto& entry:m_report.party)party<<m_report.units[entry.position].evidence;
     const bool includeParty=!m_report.party.empty() && used+party.GetDataLen()<=limit;
     if(includeParty)used+=party.GetDataLen();
     const auto cueCount=std::min<size_t>(m_report.cues.size(),(limit-used)/10);

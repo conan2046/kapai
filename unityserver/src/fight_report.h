@@ -11,7 +11,15 @@ const uint8 MAX_FIGHT_MAMBER = 18;
 struct FightReport
 {
     enum LifeKind { Down=1, Revived=2, SelfRevived=3 };
+    // Facts about attacks, not extrapolations from the damage sum. Wire v3.
+    enum Evidence : uint16 {
+        BeforeShield=1, DuringShield=2, AfterBreak=4, ShieldAttempt=8,
+        HitShield=16, BrokeShield=32, PrimaryShield=64, CounterHit=128,
+        ExtraHit=256, Cleansed=512, Purged=1024, AppliedBurn=2048,
+        HitLow=4096, Landed=8192, DidAttack=16384, PrimaryKill=32768
+    };
     struct Unit {
+        uint16 evidence=0;
         uint64 absorbed=0, healed=0;
         uint16 kills=0, tactics=0, firstDown=0, revivals=0, firstTactic=0;
     };

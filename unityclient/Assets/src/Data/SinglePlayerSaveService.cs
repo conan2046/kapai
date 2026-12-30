@@ -67,14 +67,21 @@ namespace ProjectX.Data
             battleRole = roleId;
         }
 
-        public void RecordBattle(int slotId, uint roleId, BattleReport report)
+        public void KeepHuntOrigin(bool story, uint stage, int mapType)
+            => battleHistory?.KeepOrigin(story, stage, mapType);
+
+        public void RecordBattle(int slotId, uint roleId, BattleReport report, bool farming = false)
         {
             if (slotId > 0 && slotId == sessionSlotId && roleId == battleRole)
-                battleHistory?.Record(report);
+                battleHistory?.Record(report, farming);
         }
 
         public IReadOnlyList<BattleReport> RecentBattles(BattleFilter filter) =>
             battleHistory?.Query(filter) ?? Array.Empty<BattleReport>();
+
+        public BattleReport EquipmentReference => battleHistory?.Reference;
+        public IReadOnlyList<HuntPreset> HuntPresets => battleHistory==null ? Array.Empty<HuntPreset>() : battleHistory.Presets;
+        public bool ToggleHuntPreset(HuntPreset value) => battleHistory?.TogglePreset(value)==true;
 
         public IReadOnlyList<SinglePlayerSaveSlot> GetSlots()
         {

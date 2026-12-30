@@ -263,7 +263,7 @@ namespace ProjectX.UI
                 LootView.Picture(row.Find("Item"),resources.LoadEquipmentIcon(gear.Picture),gear.Quality,resources);
                 Label(row,"Source",gear.Name,ItemQualityVisual.NameColor(gear.Quality));
                 Label(row,"Count",!data.Active?"未生效":data.Count==0?"未触发":data.Count+" 次",data.Count>0?Main:Muted);
-                Label(row,"Result",BattleContribution.Result(data,equipment),data.Count>0?Jade:Muted);
+                Label(row,"Result",BattleContribution.Diagnose(report,data,equipment),data.Count>0?Jade:Muted);
             }
             int used=rows.Count(x=>x.Count>0);
             Set(view,"Empty",rows.Length==0);

@@ -200,7 +200,7 @@ local function sendAffixOperation(uid, op, param, choice)
     elseif op == 64 then
         -- Packed protection preferences, not an equipment UID.
         if uid == nil or param == nil or choice == nil then return end
-    elseif (op ~= 41 and op ~= 42 and op ~= 61 and op ~= 63) or uid == nil or uid < 1 then
+    elseif (op ~= 41 and op ~= 42 and op ~= 61 and op ~= 63 and op ~= 65) or uid == nil or uid < 1 then
         return
     end
     local message = Protocol.newMessage(Protocol.PET_EQUIP_OPERATE)
@@ -867,7 +867,7 @@ function M.onOperation(op, message)
     if op == 1 then readList(message, 1); return true end
     if op == 17 then readList(message, 2); return true end
     if op == 40 then readAffixList(message); return true end
-    if op == 41 or op == 42 or op == 63 or op == 61 or op == 62 or op == 64 then readAffixOperationResponse(op, message); return true end
+    if op == 41 or op == 42 or op == 63 or op == 61 or op == 62 or op == 64 or op == 65 then readAffixOperationResponse(op, message); return true end
     if op == 6 then
         EquipmentModel:UpsertEquipment(readEquipmentRecord(message)); syncRenderMirror()
         if M.stage == "await_injection" then M.injectedEquipment = true end

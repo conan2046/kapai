@@ -149,8 +149,8 @@ namespace ProjectX.UI
             for (int i=0;i<comparison.Current.Length;i++)
             {
                 var row=root.Find("Metric"+i);
-                Label(row,"Last",before==null?(i==0?"暂无上次记录":"—"):(i==0?"上次    ":"")+before[i]);
-                Label(row,"Current",(i==0?"本次    ":"")+comparison.Current[i],
+                Label(row,"Last",before==null?(i==0?"暂无上次记录":"—"):(i==0?comparison.PriorLabel+"    ":"")+before[i]);
+                Label(row,"Current",(i==0?comparison.ActiveLabel+"    ":"")+comparison.Current[i],
                     i==0 ? report.Won?Jade:Accent : Main);
             }
             var changes=comparison.Changes;

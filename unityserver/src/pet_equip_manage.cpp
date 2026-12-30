@@ -2878,8 +2878,17 @@ bool CEquipManeger::EditEquipLine(CUser* user, CNetMessage& msg, uint8 op)
     auto* item = GetEqiup(uid);
     if (!item) return fail("装备已不存在");
     auto* cfg = sCItemCfgManager.GetEquipCfg(item->id);
+    if (op == 65) {
+        // The low bit remains the explicit reforge lock. A favorite is only
+        // protected against consumption, also on equipment without affixes.
+        if (!cfg || choice != item->id || param > 1) return fail("装备已变化，请重新查看");
+        item->affixLockMask = uint8((item->affixLockMask & ~2u) | (param << 1));
+        if (!tx.Commit("equip.favorite",0,0,0)) return fail("装备收藏未保存");
+        MakeEquipAffixOperateResult(msg,op,PRO_SUCCESS,param ? "已收藏装备" : "已取消收藏",GetEquipAffixRerollCost(item),item);
+        return true;
+    }
     if (!cfg || !item->affixIds[0]) return fail("当前装备没有特殊词条");
-    if (item->affixLockMask) return fail("请先解锁目标装备");
+    if (item->affixLockMask & 1) return fail("请先解锁目标装备");
     if (item->pendingSlot && op != 63) return fail("请先选择重铸结果");
     uint32 gold = 0, essence = 0;
     const char* result = "";
@@ -3053,7 +3062,7 @@ void CEquipManeger::WearPetEquip(CUser* user, CNetMessage& msg)
 		{
 			FormationEquipMap& emap = fit->second.wearEquips;
 			emap[equip->wpos] = preId;
-			CalcEquipSuitAttr(fpos);
+			CalcEquipSuitAttr(prePos);
 		}
 	}
 	CEquip* preEquip = GetEqiup(preId);
@@ -3069,6 +3078,11 @@ void CEquipManeger::WearPetEquip(CUser* user, CNetMessage& msg)
 	if (suit != NULL)
 		suit->CalcAttr(*this);
 	user->UpdateZhenFaPetInfo(equip->fpos);
+	if (prePos && prePos!=fpos) {
+		CheckEquipQHDS(prePos,user);
+		if (auto* previous=GetWearEquipSuit(prePos)) previous->CalcAttr(*this);
+		user->UpdateZhenFaPetInfo(prePos);
+	}
 	if(!tx)GlobalEvents().Publish(user,1008,1,fpos);
 	return;
 }

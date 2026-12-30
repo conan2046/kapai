@@ -119,7 +119,7 @@ namespace ProjectX.UI
             var page = AffixPage;
             var lines = item.Lines;
             bool pending = item.PendingSlot > 0 && item.Offers.Length > 0;
-            bool locked = item.Affix.LockMask != 0;
+            bool locked = item.Locked;
             if (pending)
             {
                 selectedLine = item.PendingSlot - 1;
@@ -279,7 +279,7 @@ namespace ProjectX.UI
                 foreach (string modal in new[] { "Select", "Destination", "Confirm" }) Visible(page, modal, false);
             }
             int count = destinations.Count(x => x > 0);
-            bool locked = item.Affix.LockMask != 0;
+            bool locked = item.Locked;
             Visible(panel, "Gear", valid);
             if (valid) GearIcon(panel, "Gear", donor);
             Label(panel, "Name", valid ? donor.Definition.Name : "请选择装备",

@@ -28,8 +28,7 @@ namespace ProjectX.Core
         }
 
         bool CanHunt(ChapterHunt plan)=>services.HeroEquipment.HasAuthoritativeState && services.HeroEquipment.Count<1000 &&
-            AffixDropSource.Find(services.EquipmentCatalog,plan.Affix,services.World,services.Player.Level,plan.Part)
-                .Any(s=>s.Chapter==plan.Chapter && s.Available && s.Gear.Quality>=plan.Minimum);
+            plan.ValidFor(services.EquipmentCatalog,services.World,services.Player.Level);
 
         bool StartHuntIfPrepared()
         {
@@ -46,6 +45,8 @@ namespace ProjectX.Core
             }
             hunt.PreviousAuto=worldChainAuto;
             hunt.PreviousNext=worldChainAutoNext;
+            singlePlayerSaves?.KeepHuntOrigin(hunt.Story,
+                hunt.Story ? services.FengShenStory.LevelId : hunt.OriginStage, world.MapType);
             hunt.Begin(services.HeroEquipment,world.Stages.Select(node=>node.Id));
             world.SelectStage(world.Stages[0].Id);
             SetWorldChainAutoNext(false);
@@ -54,7 +55,23 @@ namespace ProjectX.Core
         }
 
         public bool TrackTargetWin(double node,int complete,int salvaged,int converted,double first,double extra,int count)
-            =>ActiveHunt && hunt.Win(services.HeroEquipment,(uint)node,complete,salvaged,converted,(uint)first,(uint)extra,count);
+        {
+            var bag=services.HeroEquipment;
+            if(ActiveHunt)return hunt.Win(bag,(uint)node,complete,salvaged,converted,(uint)first,(uint)extra,count);
+            if(complete<0 || (first==0 && extra==0))return false;
+            var wanted=EquipmentWishes.Selected(services.EquipmentCatalog,bag.Wanted);
+            string Notice(uint uid,int bits)
+            {
+                if(uid==0 || !bag.TryGet(uid,out var item))return "";
+                var tag=ChapterHunt.Highlight(item,bits&7,wanted,out int found);
+                if(tag.Length==0)return "";
+                string name=found>0?services.EquipmentCatalog.ResolveLine(found,1,0,0).Name:item.Definition.Name;
+                return name+" · "+tag;
+            }
+            var message=string.Join("　",new[]{Notice((uint)first,complete>>1),Notice((uint)extra,complete>>4)}.Where(x=>x.Length>0));
+            if(message.Length>0)ShowToast(message,2f);
+            return false;
+        }
 
         public bool TrackTargetDefeat(double node)
         {
@@ -116,7 +133,7 @@ namespace ProjectX.Core
         {
             if(services.Formation.GetDisplayPosition(plan.Hero)==0 ||
                 !services.HeroEquipment.TryGet(uid,out var gear) || gear.FormationPosition!=0 ||
-                gear.PendingSlot!=0 || !gear.Lines.Any(x=>x.Id==plan.Affix))
+                !plan.Matches(gear) || !plan.Found.Any(x=>x.Uid==uid))
             {ShowToast("装备或阵容已变化，请查看背包",2f);yield break;}
             worldFormationReturnPending=true;
             worldFormationReturnToChapters=true;

@@ -85,7 +85,11 @@ void CFight::CombatShieldLost(uint8 target,uint8 attacker,const SFightBuffData& 
 {
     const int remaining=shield.paraList.empty() ? 0 : std::max(0,shield.paraList[0]);
     if(m_report.enabled && target>GROUP_MEMBER) {
-        if(std::string(reason)=="broken")++m_report.shieldsBroken;
+        if(std::string(reason)=="broken") {
+            ++m_report.shieldsBroken;
+            if(attacker && attacker<=GROUP_MEMBER)
+                m_report.units[attacker].evidence|=FightReport::BrokeShield;
+        }
         else if(std::string(reason)=="expired")++m_report.shieldsExpired;
         else if(std::string(reason)=="dispelled")++m_report.shieldsDispelled;
     }

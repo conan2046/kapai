@@ -16,13 +16,30 @@ namespace ProjectX.Data
         public string Rate => Bonus ? "通章额外随机部位" : $"成装掉率 {Chance}%";
         public string Preference => Weight > 1 ? $"词条权重 {Weight} 倍" : "常规权重";
 
+        // The normal and route rolls never share a probability. Group first,
+        // then prefer the best accessible ordinary entry for each distinct part.
+        public static AffixDropSource[][] Chapters(IEnumerable<AffixDropSource> entries, bool unlockedOnly,
+            bool qualityFirst, int part, int quality)
+        {
+            var groups=entries.Where(x=>(!unlockedOnly || x.Available) && (part==0 || x.Gear.Part==part)
+                    && (quality==0 || quality==x.Gear.Quality))
+                .GroupBy(x=>x.Chapter)
+                .Select(g=>g.OrderByDescending(x=>x.Available).ThenByDescending(x=>qualityFirst?x.Gear.Quality:x.Weight)
+                    .ThenBy(x=>x.Bonus).ThenByDescending(x=>x.Weight).ThenBy(x=>x.Ordinal).ToArray());
+            return groups.OrderByDescending(g=>g[0].Available)
+                .ThenByDescending(g=>qualityFirst?g[0].Gear.Quality:g[0].Weight)
+                .ThenByDescending(g=>qualityFirst?g[0].Weight:0)
+                .ThenBy(g=>g[0].Chapter).ToArray();
+        }
+
         public static IEnumerable<AffixDropSource> Find(EquipmentCatalog catalog, int affix, WorldStore world,
-            int level, int part = 0)
+            int level, int part = 0, uint onlyChapter = 0)
         {
             var result = new List<AffixDropSource>();
             bool known = world!=null && world.HasChapterState && world.MapType==1 && world.CurrentChapterId!=0;
             foreach (var stage in WorldVisualCatalog.MainGearStages)
             {
+                if (onlyChapter!=0 && stage.MapId!=onlyChapter) continue;
                 var drop=stage.Drop;
                 if (!WorldVisualCatalog.TryGetChapter(stage.MapId,out var chapter)) continue;
                 var state = world?.Chapters.FirstOrDefault(x=>x.Id==stage.MapId);
@@ -32,8 +49,8 @@ namespace ProjectX.Data
                 {
                     var gear=catalog.GetEquipment(template);
                     if (gear.Part<1 || gear.Part>4 || gear.Quality<4 || (part!=0 && gear.Part!=part)
-                        || !catalog.CanReceive(gear,affix)) return;
-                    int weight=(drop.First==affix || drop.Second==affix) ? Math.Max(1,drop.Weight) : 1;
+                        || (affix!=0 && !catalog.CanReceive(gear,affix))) return;
+                    int weight=affix!=0 && (drop.First==affix || drop.Second==affix) ? Math.Max(1,drop.Weight) : 1;
                     result.Add(new AffixDropSource { Chapter=stage.MapId, Stage=stage.Id,
                         Ordinal=(int)((stage.Id-1)%10)+1, Weight=weight, Chance=drop.Chance,
                         Gear=gear, Bonus=bonus, Available=open, ProgressKnown=known, ChapterName=chapter.Name });

@@ -145,7 +145,8 @@ namespace ProjectX.UI
         {
             if (item.FormationPosition != 0 || item.Equipment.Protected)
             {
-                showFeedback(item.Equipment.PendingSlot != 0 ? "请先在词条页选择重铸结果" : "请先卸下装备并解除词条锁定");
+                showFeedback(item.Equipment.Favorite ? "已收藏，请先在装备详情取消收藏" :
+                    item.Equipment.PendingSlot != 0 ? "请先在词条页选择重铸结果" : "请先卸下装备并解除词条锁定");
                 return;
             }
             if (!dismantleSelection.Remove(item.Uid))
@@ -675,6 +676,7 @@ namespace ProjectX.UI
                 cultivate.onClick.RemoveAllListeners();
                 var label = cultivate.GetComponentInChildren<Text>(true);
                 if (label != null) label.text = !dismantling ? "养  成"
+                    : item.Equipment.Favorite ? "收藏"
                     : item.FormationPosition != 0 || item.Equipment.Protected ? "保护"
                     : dismantleSelection.Contains(item.Uid) ? "已选" : "选择";
                 cultivate.onClick.AddListener(() =>
@@ -720,6 +722,15 @@ namespace ProjectX.UI
             detailName.text = item.Definition.Name;
             bool gear = item.Kind == HeroEquipmentKind.Equipment;
             detailDescription.transform.parent.gameObject.SetActive(!gear);
+            var area=Require(detailView,"Layer/zhuangbeiInfoUI/zhuangbei").transform;
+            Visible(area,"Favorite",gear);
+            Visible(area,"FavoriteNote",gear);
+            if(gear)
+            {
+                var current=item.Equipment;
+                Visible(area,"Favorite/Tick",current.Favorite);
+                ActionButton(area,"Favorite",()=>rerollAffix(current.Uid,65,current.Favorite?0u:1u,(uint)current.TemplateId));
+            }
             if (!gear)
             {
                 SetDetailText("Layer/zhuangbeiInfoUI/zhuangbei/zhuangbeimiaoshu/Title/Title", "法宝机制");

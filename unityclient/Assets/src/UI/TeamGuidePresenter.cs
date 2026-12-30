@@ -162,12 +162,16 @@ namespace ProjectX.UI
             var group=BattleBuildGuide.All[tab];
             TextOf(t,"Advice",group.Guidance(hero,AffixSkillSources.Team(formation,heroes)));
             TextOf(t,"Note",group.Note);
-            for(int i=0;i<3;i++)
+            for(int i=0;i<BattleBuildGuide.All.Count;i++)
             {
-                int at=i,id=group.Lines[i];
+                int at=i;
                 t.Find("Tab"+i+"/Selected").GetComponent<Image>().enabled=i==tab;
                 TextOf(t,"Tab"+i+"/Label",BattleBuildGuide.All[i].Name,i==tab?Cream:Muted);
                 Click(t,"Tab"+i,()=>{tab=at;Guide();});
+            }
+            for(int i=0;i<group.Lines.Length;i++)
+            {
+                int id=group.Lines[i];
                 var row=t.Find("Line"+i);
                 Affix(row,id);
                 TextOf(row,"Need",group.Condition(i));
@@ -226,7 +230,7 @@ namespace ProjectX.UI
             Affix(cell,pick.Line.Id,pick.Line.Tier);
             TextOf(cell,"Condition",pick.Fit.Requirement+"，"+pick.Fit.Reason);
             TextOf(t,"Loss",pick.Lost.Length>0?"更换后失去或减弱  "+string.Join("、",pick.Lost):"更换后不会失去现有特殊词条。",pick.Lost.Length>0?Red:Muted);
-            TextOf(cell,"Compare/Label",pick.Worn.Uid==0?"查看穿戴":"装备对比");
+            TextOf(cell,"Compare/Label","装备对比");
             Click(cell,"Compare",()=>{
                 if(selected()!=hero||!Find(pick.Line.Id).Any(x=>x.Gear.Uid==item.Uid && x.Worn.Uid==pick.Worn.Uid))
                 {toast("阵容或装备已变化，请重新选择");Close();return;}
@@ -238,10 +242,14 @@ namespace ProjectX.UI
             Click(t,"Next",()=>{candidate++;Candidates();});
         }
         int sourceId;
+        int filterPart, filterQuality;
+        bool onlyOpen, qualityFirst;
         void OpenSources(int id,bool fromCandidates)
         {
             sourceId=id;
             sourceIndex=0;
+            filterPart=filterQuality=0;
+            onlyOpen=qualityFirst=false;
             fromBag=fromCandidates;
             Sources();
         }
@@ -250,13 +258,30 @@ namespace ProjectX.UI
         {
             draft=null;
             var t=OpenPage("Sources","词条来源");
+            Click(t,"Saved",CycleSaved);
             Affix(t,sourceId);
             var quality=Catalog.AffixQuality(sourceId);
             var allowed=Enumerable.Range(1,4).Where(i=>Catalog.SelectableAffixes(i).Contains(sourceId)).Select(i=>parts[i]);
             TextOf(t,"Rule",string.Join("、",allowed)+"   ·   "+ColorName(quality)+"及以上");
-            var found=AffixDropSource.Find(Catalog,sourceId,world,player.Level);
-            routes=found.GroupBy(x=>new{x.Chapter,x.Available,x.Weight,x.Bonus,x.Chance})
-                .SelectMany(g=>g.Select((x,i)=>new{x,i}).GroupBy(p=>p.i/2).Select(pair=>pair.Select(p=>p.x).ToArray())).ToArray();
+            var found=AffixDropSource.Find(Catalog,sourceId,world,player.Level).ToArray();
+            routes=AffixDropSource.Chapters(found,onlyOpen,qualityFirst,filterPart,filterQuality);
+            int Next(IEnumerable<int> values,int current)
+            {
+                var entries=values.Distinct().OrderBy(x=>x).ToArray();
+                return entries.FirstOrDefault(x=>x>current);
+            }
+            void Filter(string key,string title,Action change)
+            {
+                TextOf(t,key+"/Label",title);
+                Click(t,key,()=>{change();sourceIndex=0;Sources();});
+            }
+            Filter("Progress",onlyOpen?"仅看可刷":"可刷优先",()=>onlyOpen=!onlyOpen);
+            Filter("Sort",qualityFirst?"品质优先":"权重优先",()=>qualityFirst=!qualityFirst);
+            Filter("Part",filterPart==0?"全部部位":parts[filterPart],()=>
+                filterPart=Next(found.Select(x=>x.Gear.Part),filterPart));
+            Filter("Quality",filterQuality==0?"全部品质":ColorName(filterQuality),()=>
+                filterQuality=Next(found.Select(x=>x.Gear.Quality),filterQuality));
+            TextOf(t,"Empty",found.Length==0?"无可用来源":"没有符合筛选条件的章节，请调整筛选。");
             int total=Math.Max(1,(routes.Length+1)/2);
             sourceIndex=Mathf.Clamp(sourceIndex,0,total-1);
             for(int i=0;i<2;i++)
@@ -270,14 +295,19 @@ namespace ProjectX.UI
                 TextOf(row,"Chapter",$"第{head.Chapter%1000}章   {head.ChapterName}");
                 TextOf(row,"Status",head.Status,head.Available?Jade:Muted);
                 TextOf(row,"Weight",head.Preference);
+                var pieces=route.GroupBy(x=>x.Gear.Part).Select(x=>x.First()).Take(2).ToArray();
                 TextOf(row,"Rate",head.Rate);
                 for(int j=0;j<2;j++)
                 {
                     var c=row.Find("Piece"+j);
-                    c.gameObject.SetActive(j<route.Length);
-                    if(j>=route.Length)continue;
-                    Gear(c,route[j].Gear);
-                    TextOf(c,"Stage",route[j].Bonus?"通章奖励":$"第{route[j].Ordinal}关");
+                    c.gameObject.SetActive(j<pieces.Length);
+                    if(j>=pieces.Length)continue;
+                    var piece=pieces[j];
+                    Gear(c,piece.Gear);
+                    string source=piece.Bonus?"通章随机":$"第{piece.Ordinal}关";
+                    if(!piece.Available && head.Available)source+=" 未解锁";
+                    else if(!piece.Bonus && piece.Chance!=head.Chance)source+=" "+piece.Chance+"%";
+                    TextOf(c,"Stage",source);
                 }
                 row.Find("Visit").GetComponent<Button>().interactable=head.Available;
                 Click(row,"Visit",()=>visit(head.Chapter));
@@ -296,12 +326,15 @@ namespace ProjectX.UI
             Click(t,"Next",()=>{sourceIndex++; Sources();});
         }
 
-        void Wishes(bool browse)
+        void Wishes(bool browse,int overrideId=0)
         {
+            int sourceId=overrideId==0?this.sourceId:overrideId;
             original=(uint[])Bag.Wanted.Clone();
             originalFlags=Bag.Protection;
             replace=0;
             var t=OpenPage("Wish",browse?"选择词条":"指定词条保护");
+            Show(t,"HuntTitle",false);
+            Show(t,"Heading",true);
             Affix(t,sourceId);
             bool exists=EquipmentWishes.Has(original,sourceId);
             var selectedIds=EquipmentWishes.Selected(Catalog,original);
@@ -361,7 +394,7 @@ namespace ProjectX.UI
 
         public void ProtectionChanged()
         {
-            if(screen=="Wish"&&overlay&&overlay.gameObject.activeInHierarchy&&
+            if(screen=="Wish"&&overlay&&overlay.gameObject.activeInHierarchy&&!page.Find("Wish/HuntTitle").gameObject.activeSelf&&
                 (Bag.Protection!=originalFlags||!Bag.Wanted.SequenceEqual(original))) BackFromWish();
         }
     }

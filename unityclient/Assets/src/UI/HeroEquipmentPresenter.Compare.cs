@@ -10,17 +10,18 @@ namespace ProjectX.UI
     public sealed partial class HeroEquipmentPresenter
     {
         private Transform ComparePanel => changeView.GameObject.transform.Find("GearCompare");
+        public Func<HeroEquipmentRecord,string> RecommendWearer;
+        public Func<int,int,bool> BlockTutorialWear;
 
         public void InspectCandidate(int position,uint uid)
         {
             if(!equipment.TryGet(uid,out var item)||item.FormationPosition!=0||item.PendingSlot!=0)return;
             var current=equipment.Items.FirstOrDefault(x=>x.FormationPosition==position && x.Slot==item.Slot);
-            if(current.Uid==0)return;
             formationPosition=position;
             activeKind=HeroEquipmentKind.Equipment;
             returnToListOnDetailClose=false;
             detailFromHeroSlot=true;
-            ShowChange(new DisplayRecord(current));
+            ShowChange(new DisplayRecord(current.Uid==0?item:current),current.Uid!=0);
             ShowComparison(uid);
         }
 
@@ -45,46 +46,68 @@ namespace ProjectX.UI
             Visible(cell,"WearOther/Remind",!dismantling &&
                 Enumerable.Range(0,4).Any(mode => canCultivate?.Invoke(item.Uid,item.Kind,mode) == true));
             ActionButton(cell,"Compare",()=> ShowComparison(item.Uid));
-            ActionButton(cell,"WearOther",()=> WearCandidate(item.Uid));
+            var quick=EquipmentPreview.Select(equipment,getHeroAtDisplayPosition,formationPosition,item.Uid);
+            ActionButton(cell,"WearOther",()=> WearCandidate(quick),quick!=null);
         }
 
-        private bool ResolvePair(uint uid, out HeroEquipmentRecord current, out HeroEquipmentRecord candidate)
+        private void StalePair()
         {
-            current = candidate = default;
-            if (equipment.TryGet(changeCurrent.Uid,out current) && equipment.TryGet(uid,out candidate)
-                && current.FormationPosition == formationPosition && current.Slot == candidate.Slot
-                && uid != current.Uid) return true;
             SetCompareVisible(false);
-            showFeedback?.Invoke("装备已变化，请重新选择");
+            showFeedback?.Invoke("装备或阵容已变化，请重新选择");
             RenderChange();
-            return false;
         }
 
-        private void WearCandidate(uint uid)
+        private void WearCandidate(EquipmentPreview choice)
         {
-            if (!ResolvePair(uid,out _,out _)) return;
-            wearEquipment?.Invoke(uid,formationPosition);
+            if (choice==null || !choice.CanWear(equipment,getHeroAtDisplayPosition)) { StalePair();return; }
+            if (BlockTutorialWear?.Invoke(choice.Position,choice.Candidate.Slot)==true) return;
+            wearEquipment?.Invoke(choice.Candidate.Uid,choice.Position);
             SetCompareVisible(false);
             changeView.SetVisible(false);
         }
 
-        private void ShowComparison(uint uid)
+        private void ShowComparison(uint uid,int position=0)
         {
-            if (!ResolvePair(uid,out var current,out var candidate)) return;
+            if(position==0)position=formationPosition;
+            var choice=EquipmentPreview.Select(equipment,getHeroAtDisplayPosition,position,uid);
+            if(choice==null || choice.Candidate.Slot!=changeCurrent.Slot) { StalePair();return; }
+            var current=choice.Current;
+            var candidate=choice.Candidate;
             var panel=ComparePanel;
-            var parts=new[]{"","武器","护肩","衣服","护腕"};
-            string name=HeroCatalog.TryGet(getHeroAtDisplayPosition(formationPosition),out var hero)
-                ? hero.Name : $"阵位{formationPosition}";
-            Label(panel,"Owner",name+" · "+parts[current.Slot]);
+            Label(panel,"Advice",RecommendWearer?.Invoke(candidate)??"");
+            for(int i=0;i<5;++i)
+            {
+                int pos=i+1,id=getHeroAtDisplayPosition(pos);
+                var pick=panel.Find("Pick"+i);
+                bool present=id>0 && HeroCatalog.TryGet(id,out _);
+                pick.gameObject.SetActive(present);
+                if (!present || !HeroCatalog.TryGet(id,out var hero)) continue;
+                Visible(pick,"Selected",pos==position);
+                LootView.Picture(pick.Find("Frame"),resources.LoadHeroPortrait(hero.Picture),hero.Quality,resources);
+                Label(pick,"Name",hero.Name,ItemQualityVisual.NameColor(hero.Quality));
+                ActionButton(panel,pick.name,()=>{
+                    if(getHeroAtDisplayPosition(pos)!=id){StalePair();return;}
+                    ShowComparison(uid,pos);
+                });
+            }
+            bool same=current.Uid==candidate.Uid;
+            string notice="仅预览所选神将，确认后才更换装备。";
+            if(same)notice="这位神将已经穿戴此装备。";
+            else if(current.PendingSlot!=0)notice="请先选择当前装备的重铸结果。";
+            else if(choice.PreviousOwner>0 && HeroCatalog.TryGet(choice.PreviousOwner,out var from))
+                notice=current.Uid==0?$"确认后将从{from.Name}身上卸下此装备。":$"确认后将与{from.Name}交换该部位装备。";
+            Label(panel,"Notice",notice);
             BindCompareCard(panel.Find("Current"),current);
             BindCompareCard(panel.Find("Candidate"),candidate);
             long difference=(long)candidate.BaseAttributeValue-current.BaseAttributeValue;
-            Label(panel,"Candidate/Delta",difference==0 ? "相同" : SignedStat(candidate.BaseAttributeType,difference),
-                difference>0 ? Green : difference<0 ? Red : Dim);
+            bool comparable=current.Uid==0 || current.BaseAttributeType==candidate.BaseAttributeType;
+            Label(panel,"Candidate/Delta",!comparable?"属性不同":difference==0 ? "相同" : SignedStat(candidate.BaseAttributeType,difference),
+                !comparable?Dim:difference>0 ? Green : difference<0 ? Red : Dim);
             var scroll=panel.Find("View").GetComponent<ScrollRect>();
             var body=scroll.content;
             BindCompareStats(body.Find("Stats"),current,candidate);
-            int length=Math.Max(current.Lines.Length,candidate.Lines.Length);
+            int prior=current.Lines?.Length??0;
+            int length=Math.Max(prior,candidate.Lines.Length);
             Visible(body,"Lines",length>0);
             for(int i=0;i<3;++i)
             {
@@ -94,11 +117,11 @@ namespace ProjectX.UI
                 BindCompareLine(pair,"Left",current,i);
                 BindCompareLine(pair,"Right",candidate,i);
                 Visible(pair,"Less",i>=candidate.Lines.Length);
-                Visible(pair,"More",i>=current.Lines.Length);
+                Visible(pair,"More",i>=prior);
             }
             ActionButton(panel,"Close",()=> SetCompareVisible(false));
             ActionButton(panel,"Back",()=> SetCompareVisible(false));
-            ActionButton(panel,"Confirm",()=> WearCandidate(uid));
+            ActionButton(panel,"Confirm",()=> WearCandidate(choice),!same && current.PendingSlot==0);
             SetCompareVisible(true);
             LayoutRebuilder.ForceRebuildLayoutImmediate(body);
             scroll.StopMovement();
@@ -107,6 +130,13 @@ namespace ProjectX.UI
 
         private void BindCompareCard(Transform card, HeroEquipmentRecord gear)
         {
+            Visible(card,"Gear",gear.Uid!=0);
+            if(gear.Uid==0)
+            {
+                Label(card,"Name","未穿戴",Dim);
+                Label(card,"Base","");
+                return;
+            }
             LootView.Picture(card.Find("Gear"),resources.LoadEquipmentIcon(gear.Definition.Picture),
                 gear.Definition.Quality,resources);
             Label(card,"Name",gear.Definition.Name,ItemQualityVisual.NameColor(gear.Definition.Quality));
@@ -115,8 +145,8 @@ namespace ProjectX.UI
 
         private void BindCompareLine(Transform pair,string path,HeroEquipmentRecord gear,int index)
         {
-            Visible(pair,path,index<gear.Lines.Length);
-            if(index>=gear.Lines.Length) return;
+            Visible(pair,path,index<(gear.Lines?.Length??0));
+            if(gear.Lines==null || index>=gear.Lines.Length) return;
             var affix=gear.Lines[index];
             LootView.Line(pair.Find(path),affix,ComparePanel,catalog,resources,true);
             ActionButton(pair,path,()=>showFeedback?.Invoke(LineTitle(affix)+"  "+catalog.GetAffixDescription(affix)));
@@ -127,6 +157,7 @@ namespace ProjectX.UI
 
         private SortedDictionary<int,long> StageStats(HeroEquipmentRecord item,int mode)
         {
+            if(item.Uid==0)return new SortedDictionary<int,long>();
             int level=item.GetLevel(mode);
             if(mode==1) return new SortedDictionary<int,long> {
                 [item.StrengthAttributeType>0 ? item.StrengthAttributeType : item.BaseAttributeType]=item.StrengthAttributeValue };

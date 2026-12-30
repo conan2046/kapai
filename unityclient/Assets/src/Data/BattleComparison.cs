@@ -14,9 +14,17 @@ namespace ProjectX.Data
             public Change(BattleUnitTotals unit, string text) { Unit=unit; Text=text; }
         }
 
+        internal static bool Comparable(BattleReport current, BattleReport row) =>
+            current?.Party != null && row?.Party != null && current.Stage != 0 &&
+            row.FightType == current.FightType && row.Chapter == current.Chapter &&
+            row.Stage == current.Stage && row.StageIndex == current.StageIndex && row.StageKind == current.StageKind &&
+            row.Party.MapType == current.Party.MapType &&
+            row.Party.MechanismVersion == current.Party.MechanismVersion;
+
         // History is newest first. Fight IDs may be reused after relogin.
         public static BattleReport Previous(BattleReport current, IEnumerable<BattleReport> recent)
         {
+            if (Comparable(current, current?.BeforeHunt)) return current.BeforeHunt;
             if (current?.Party == null || recent == null || current.Stage == 0) return null;
             bool past = false;
             foreach (var row in recent.Take(BattleHistory.Limit))
@@ -28,10 +36,7 @@ namespace ProjectX.Data
                         row.FightType == current.FightType && row.Stage == current.Stage;
                     continue;
                 }
-                if (row.Party != null && row.FightType == current.FightType && row.Chapter == current.Chapter &&
-                    row.Stage == current.Stage && row.StageIndex == current.StageIndex && row.StageKind == current.StageKind &&
-                    row.Party.MapType == current.Party.MapType &&
-                    row.Party.MechanismVersion == current.Party.MechanismVersion) return row;
+                if (Comparable(current, row)) return row;
             }
             return null;
         }
@@ -42,6 +47,8 @@ namespace ProjectX.Data
         public readonly List<Change> Changes = new List<Change>();
         public readonly string Summary;
         public readonly BattleReport Earlier;
+        public string PriorLabel { get; }
+        public string ActiveLabel { get; }
 
         private static string[] Describe(BattleReport r, BattleAnalysis info)
         {
@@ -67,6 +74,9 @@ namespace ProjectX.Data
             var b = new BattleAnalysis(now);
             Current = Describe(now, b);
             var old = Earlier = Previous(now, recent);
+            bool rematch=old!=null && old==now.BeforeHunt;
+            PriorLabel=rematch?"刷取前":"上次";
+            ActiveLabel=rematch?"复战":"本次";
             if (old == null)
             {
                 Summary = now.Party == null ? "旧战报未记录入场阵容，无法核对难度和阵容。" : "最近 20 场没有更早的同关、同难度记录。";
@@ -110,7 +120,13 @@ namespace ProjectX.Data
                 decimal diff = Math.Round(100m*b.EnemyHealthRemaining.Value,1) - Math.Round(100m*a.EnemyHealthRemaining.Value,1);
                 if (diff != 0) notes.Add("敌方剩余生命"+(diff>0?"多":"少")+$" {Math.Abs(diff):0.#} 个百分点");
             }
-            Summary = notes.Count>0 ? string.Join("，",notes)+"。" : "两次战斗的结果仅供对照。";
+            if(rematch && notes.Count<2)
+            {
+                int delta=now.Lines.Count(x=>x.Owner<=9 && x.Count>0)-old.Lines.Count(x=>x.Owner<=9 && x.Count>0);
+                if(delta!=0)notes.Add("触发的特殊词条"+(delta>0?"多":"少")+$" {Math.Abs(delta)} 条");
+            }
+            Summary = notes.Count>0 ? (rematch?"与刷取前相比，":"")+string.Join("，",notes)+"。" :
+                rematch?"已对照刷取前的同关记录。":"两次战斗的结果仅供对照。";
         }
     }
 }

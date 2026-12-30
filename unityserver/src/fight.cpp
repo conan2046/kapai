@@ -2258,6 +2258,8 @@ void CFight::ClearRandomEnBuff(uint8 pos,uint16 buffNum,uint8 src,uint16 skill)
 	}
 	if(delNum>0) {
 		if(m_combatObserver && skill)m_combatObserver(src,"dispel_applied",skill,delNum);
+		if(m_report.enabled && src && src<=GROUP_MEMBER && pos>GROUP_MEMBER)
+			m_report.units[src].evidence|=FightReport::Purged;
 		CombatEvent("after_dispel_batch",src,pos,skill,0,1,{{"removed_count",delNum}});
 	}
 }
@@ -2329,7 +2331,10 @@ void CFight::ClearRandomDeBuff(uint8 pos,uint16 buffNum,uint8 src,uint16 skill)
 	}
 	if(delNum>0) {
 		if(m_combatObserver && skill)m_combatObserver(src,"cleanse_applied",skill,delNum);
-		CombatEvent("after_cleanse_batch",src,pos,skill,0,1,{{"removed_count",delNum},{"removed_negative_count",negativeBefore-countNegative()}});
+		const auto removedNegative=negativeBefore-countNegative();
+		if(m_report.enabled && src && src<=GROUP_MEMBER && pos<=GROUP_MEMBER && removedNegative>0)
+			m_report.units[src].evidence|=FightReport::Cleansed;
+		CombatEvent("after_cleanse_batch",src,pos,skill,0,1,{{"removed_count",delNum},{"removed_negative_count",removedNegative}});
 	}
 }
 
@@ -2491,6 +2496,8 @@ void CFight::AddBuff(uint8 pos, uint8 src, uint16 buffId, uint8 effectTurn, vect
 	m_members[pos-1].buff_list.push_back(data);
 	if(m_report.enabled && pos>GROUP_MEMBER && IsShieldBuff(buffId) &&
 		!data.paraList.empty() && data.paraList[0]>0)++m_report.shieldsRaised;
+	if(m_report.enabled && src && src<=GROUP_MEMBER && pos>GROUP_MEMBER && buffId==ESBUFF_ZhuoShao)
+		m_report.units[src].evidence|=FightReport::AppliedBurn;
 	if(m_combatObserver && originSkill)m_combatObserver(src,"buff_applied",originSkill,buffId);
 
 	if(IsShieldBuff(buffId) && pos == src && src <= MAX_MEMBER && para != NULL && !para->empty())
@@ -10778,6 +10785,16 @@ uint8 CFight::BasicFightAction(uint8 src,uint8 target,uint16 skillId,uint16 skil
 		for(uint8 i=0;i<observerCount;++i)if(IsAlive(observers[i]))CombatEvent("secondary_attack_observed",observers[i],src,skillId,0,skillLevel,{});
 	}
 	const bool targetHadShield=HaveShieldState(target);
+	auto* evidence=m_report.enabled && src && src<=GROUP_MEMBER && target>GROUP_MEMBER ?
+		&m_report.units[src].evidence : nullptr;
+	if(evidence) {
+		*evidence|=FightReport::DidAttack;
+		if(targetHadShield)*evidence|=FightReport::ShieldAttempt;
+		if(!m_report.shieldsRaised)*evidence|=FightReport::BeforeShield;
+		else if(m_report.shieldsRaised>m_report.shieldsBroken+m_report.shieldsExpired+m_report.shieldsDispelled)
+			*evidence|=FightReport::DuringShield;
+		else if(m_report.shieldsBroken)*evidence|=FightReport::AfterBreak;
+	}
 	CombatData::Modifiers attackModifiers;
 	CombatEvent("before_attack",src,target,skillId,0,skillLevel,
 		{{"first_attack",firstAttack?1:0},{"counter_attack",isFanji?1:0}},&attackModifiers);
@@ -10805,6 +10822,14 @@ uint8 CFight::BasicFightAction(uint8 src,uint8 target,uint16 skillId,uint16 skil
 
 	bool ignoreDun = (GetAttrValue(attrData,ESkill_PassAttr_IgnoreDun) > 0) ? true : false;
 	CombatData::Modifiers landedModifiers;
+	if(evidence) {
+		*evidence|=FightReport::Landed;
+		if(targetHadShield)*evidence|=FightReport::HitShield;
+		if(!isFanji && firstAttack && !m_combatDepth && targetHadShield)*evidence|=FightReport::PrimaryShield;
+		if(isFanji)*evidence|=FightReport::CounterHit;
+		if(!isFanji && !firstAttack)*evidence|=FightReport::ExtraHit;
+		if(targetHpBefore*10<static_cast<int64>(GetMaxHp(target))*3)*evidence|=FightReport::HitLow;
+	}
 	CombatEvent("landed_attack",src,target,skillId,0,skillLevel,
 		{{"first_attack",firstAttack?1:0},{"counter_attack",isFanji?1:0}},&landedModifiers);
 	if(GetStateSrcPos(src,ESBUFF_FanJian)>0)CombatEvent("owned_buff_hit",src,target,skillId,ESBUFF_FanJian,skillLevel,{},&landedModifiers);
@@ -10979,6 +11004,8 @@ uint8 CFight::BasicFightAction(uint8 src,uint8 target,uint16 skillId,uint16 skil
 	if(actualDamage < 0)
 		actualDamage = 0;
 	if(skillId==0 && !isFanji && m_combatDepth==0 && actualDamage+absorpionHp>0)pSrc->combatNormalHit=true;
+	if(evidence && !isFanji && firstAttack && !m_combatDepth && !IsAlive(target))
+		*evidence|=FightReport::PrimaryKill;
 	if(!isFanji && firstAttack && m_combatDepth==0)
 		CombatEvent("after_primary_hit",src,target,skillId,0,skillLevel,
 			{{"amount",actualDamage+absorpionHp},{"event_target_alive",IsAlive(target)?1:0},{"had_shield",targetHadShield?1:0}});

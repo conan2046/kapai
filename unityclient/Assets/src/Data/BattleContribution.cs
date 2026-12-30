@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 
 namespace ProjectX.Data
 {
@@ -83,6 +84,57 @@ namespace ProjectX.Data
                 67 => "主攻击命中持盾目标",
                 68 => "成功施加指定负面状态",
                 _ => "查看装备词条的生效条件"
+            };
+        }
+
+        public static string Diagnose(BattleReport report, BattleAffixLine row, EquipmentCatalog catalog)
+        {
+            string fallback=Result(row,catalog);
+            if (row.Count>0 || !row.Active || report?.Party==null || !report.Detailed) return fallback;
+            var party=report.Party;
+            var member=party.AtPosition(row.Owner);
+            if (member==null) return fallback;
+            var unit=report.Units.FirstOrDefault(x=>x.Position==row.Owner);
+            if (unit?.Kills==0 && row.Affix is 19 or 20 or 23 or 56) return "本场未击杀敌人";
+            if (unit?.FirstDown==0 && row.Affix==41) return "本场未阵亡";
+            if (unit?.Absorbed==0 && row.Affix==3) return "自身护盾未吸收伤害";
+            if (unit?.Healing==0 && row.Affix is 49 or 60 or 63) return "本场未产生有效治疗";
+            if (party.MechanismVersion!=2) return fallback;
+            var facts=member.Facts;
+            bool Has(AttackFacts value)=>(facts&value)!=0;
+            if (row.Affix is 25 or 26 or 61 or 62 or 67)
+            {
+                if (party.ShieldsRaised==0 && !Has(AttackFacts.ShieldAttempt|AttackFacts.BrokeShield))
+                    return "未记录到敌方施盾";
+                if (row.Affix is 26 or 62 && !Has(AttackFacts.BrokeShield))
+                {
+                    if (party.Members.Any(x=>x!=member && (x.Facts&AttackFacts.BrokeShield)!=0))
+                        return "护盾由队友击破";
+                    if (party.Broken==0 && party.Dispelled>0) return "有护盾被驱散，未击破";
+                    if (party.Broken==0 && party.Expired>0) return "有护盾到期，未击破";
+                    return "未亲自击破敌方护盾";
+                }
+                if (!Has(AttackFacts.DidAttack)) return "未记录到对敌攻击";
+                if (!Has(AttackFacts.HitShield))
+                {
+                    if (Has(AttackFacts.ShieldAttempt)) return "攻击持盾目标但未命中";
+                    if (party.ShieldsRaised==1 && party.Broken==1 && Has(AttackFacts.BeforeShield) &&
+                        Has(AttackFacts.AfterBreak) && !Has(AttackFacts.DuringShield))
+                        return "施盾前出手，再出手时盾已破";
+                    return "未命中持盾目标";
+                }
+                if (row.Affix is 61 or 67 && !Has(AttackFacts.PrimaryShield)) return "主攻击未命中持盾目标";
+            }
+            return row.Affix switch {
+                7 or 50 when !Has(AttackFacts.Cleansed) => "未净化友方减益",
+                40 or 51 when !Has(AttackFacts.Purged) => "未驱散敌方增益",
+                28 when !Has(AttackFacts.Purged|AttackFacts.BrokeShield) => "未破盾或驱散敌方增益",
+                13 or 15 when !Has(AttackFacts.CounterHit) => "未记录到反击命中",
+                17 when !Has(AttackFacts.HitLow) => "未命中生命低于30%的敌人",
+                21 or 22 when !Has(AttackFacts.ExtraHit) => "未记录到追加攻击命中",
+                34 or 64 or 65 when !Has(AttackFacts.AppliedBurn) => "未记录到自身施加灼烧",
+                56 when !Has(AttackFacts.PrimaryKill) => "未记录到主攻击击杀",
+                _ => fallback
             };
         }
 

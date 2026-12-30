@@ -4325,7 +4325,8 @@ namespace ProjectX.Core
                         // Receive once, before any skip/background/desktop decisions.
                         // Reopening the stored replay never traverses this network path.
                         if (replay.Report != null && activeSaveSlotId > 0 && services.Player.IsLoaded)
-                            singlePlayerSaves?.RecordBattle(activeSaveSlotId, services.Player.RoleId, replay.Report);
+                            singlePlayerSaves?.RecordBattle(activeSaveSlotId, services.Player.RoleId, replay.Report,
+                                ActiveHunt && replayContext == BattlePlaybackContext.World);
                         if (replayContext == BattlePlaybackContext.Monopoly) PrepareMonopolyBattlePlayback();
                         BeginWorldBattlePlayback();
                     }
@@ -8078,6 +8079,9 @@ namespace ProjectX.Core
                     ShowToast(message, 2f);
                 }, cultivationOnly, CanCultivateEquipment, RedDotTemplate);
             heroEquipmentPresenter.PreviewDismantle = ids => RequestDismantle(ids, 32);
+            heroEquipmentPresenter.RecommendWearer = gear => AffixCompatibility.Recommend(services.EquipmentCatalog,
+                gear,services.Formation,services.Heroes,services.HeroEquipment,singlePlayerSaves?.EquipmentReference);
+            heroEquipmentPresenter.BlockTutorialWear = BlockWrongTutorialSlot;
             if (presenterCreated) heroEquipmentPresenterCultivationOnly = cultivationOnly;
             if (!cultivationOnly && !heroEquipmentFragmentBagSubscribed)
             {

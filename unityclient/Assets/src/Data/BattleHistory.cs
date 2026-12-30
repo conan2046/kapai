@@ -17,12 +17,18 @@ namespace ProjectX.Data
         private readonly string path;
         private readonly uint role;
         private readonly List<BattleReport> recent = new List<BattleReport>();
+        private BattleReport origin;
+        internal readonly List<HuntPreset> Presets=new List<HuntPreset>();
+        internal BattleReport Reference => origin ?? recent.FirstOrDefault(x=>x.Party!=null && !x.Won)
+            ?? recent.FirstOrDefault(x=>x.Party!=null);
 
         private sealed class Archive
         {
             public int Version;
             public uint Role;
             public List<BattleReport> Reports;
+            public BattleReport Origin;
+            public List<HuntPreset> Presets;
         }
 
         internal BattleHistory(string directory, uint roleId)
@@ -36,9 +42,13 @@ namespace ProjectX.Data
                 if (file.Length > 4 * 1024 * 1024) throw new InvalidDataException("战报文件过大");
                 var archive = JsonConvert.DeserializeObject<Archive>(File.ReadAllText(path, Encoding.UTF8));
                 if (archive?.Version != 1 || archive.Role != role || archive.Reports == null) return;
+                origin = Original(archive.Origin);
+                if (archive.Presets!=null) Presets.AddRange(archive.Presets.Where(x=>x!=null && x.Valid()));
                 foreach (var report in archive.Reports.Where(Valid).Take(Limit))
                 {
                     if (report.Party != null && !report.Party.Matches(report)) report.Party = null;
+                    var saved = Original(report.BeforeHunt);
+                    report.BeforeHunt = BattleComparison.Comparable(report, saved) ? saved : null;
                     recent.Add(report);
                 }
             }
@@ -65,24 +75,69 @@ namespace ProjectX.Data
                 _ => true
             }).ToArray();
 
-        internal void Record(BattleReport report)
+        private static BattleReport Original(BattleReport report)
+        {
+            if (!Valid(report) || report.Party == null || !report.Party.Matches(report)) return null;
+            var copy = report.Summary();
+            copy.BeforeHunt = null;
+            return copy;
+        }
+
+        internal void KeepOrigin(bool story, uint stage, int mapType)
+        {
+            if (stage == 0) return;
+            bool Match(BattleReport r) => r?.Party != null && r.Story == story &&
+                r.Stage == stage && (story || r.Party.MapType == mapType);
+            // A second hunt before the rematch may have evicted the fight already.
+            if (Match(origin)) return;
+            origin = Original(recent.FirstOrDefault(Match));
+            Save();
+        }
+
+        internal void Record(BattleReport report, bool farming = false)
         {
             if (!Valid(report) || report.Recorded) return;
             report.Recorded = true;
+            if (!farming && BattleComparison.Comparable(report, origin))
+            {
+                report.BeforeHunt = origin;
+                origin = null;
+            }
             // Only keep display data and key events. Cues belong to live playback.
             recent.Insert(0, report.Summary());
             if (recent.Count > Limit) recent.RemoveRange(Limit, recent.Count - Limit);
+            Save();
+        }
+
+        internal bool TogglePreset(HuntPreset preset)
+        {
+            if(preset==null || !preset.Valid())return false;
+            int index=Presets.FindIndex(x=>x.Same(preset));
+            if(index<0)Presets.Insert(0,preset);
+            else Presets.RemoveAt(index);
+            if(Save())return true;
+            if(index<0)Presets.RemoveAt(0);
+            else Presets.Insert(index,preset);
+            return false;
+        }
+
+        private bool Save()
+        {
             try
             {
-                var content = new Archive { Version = 1, Role = role, Reports = recent };
+                var content = new Archive { Version = 1, Role = role, Reports = recent, Origin = origin, Presets=Presets };
                 string temporary = path + ".tmp";
-                File.WriteAllText(temporary, JsonConvert.SerializeObject(content), new UTF8Encoding(false));
+                string json=JsonConvert.SerializeObject(content);
+                if (Encoding.UTF8.GetByteCount(json)>4*1024*1024) throw new IOException("战报文件容量不足");
+                File.WriteAllText(temporary, json, new UTF8Encoding(false));
                 if (File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
+                return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
             {
                 Debug.LogWarning("本次战报仅保留至退出游戏。" + ex.Message);
+                return false;
             }
         }
 

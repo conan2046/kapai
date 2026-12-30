@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ProjectX.Data
 {
@@ -51,6 +52,70 @@ namespace ProjectX.Data
 
     public static class AffixCompatibility
     {
+        // Prefer direct evidence from the original fight to a possible skill
+        // interaction. A previous trigger is not a promise for the next fight.
+        public static string Recommend(EquipmentCatalog catalog, HeroEquipmentRecord item, FormationStore formation,
+            HeroStore heroes, HeroEquipmentStore bag, BattleReport battle)
+        {
+            if (item.Lines==null || item.Lines.Length==0) return "这件装备没有特殊词条，可按属性差值选择神将。";
+            var team=AffixSkillSources.Team(formation,heroes);
+            int best=0;
+            string answer="暂未找到明确的搭配依据，请结合敌方状态与出手顺序选择。";
+            foreach (int hero in team.Keys)
+            {
+                int position=formation.GetDisplayPosition(hero);
+                if (position<=0 || !HeroCatalog.TryGet(hero,out var unit)) continue;
+                var other=bag.Items.Where(x=>x.FormationPosition==position && x.Slot!=item.Slot && x.Uid!=item.Uid)
+                    .SelectMany(x=>x.Lines).ToArray();
+                var member=battle?.Party?.ForHero(hero);
+                var flags=battle?.Party?.MechanismVersion==2 && member!=null ? member.Facts : 0;
+                int primary=0, score=0;
+                string reason="";
+                foreach (var line in item.Lines)
+                {
+                    if (!line.IsValid || other.Any(x=>x.Id==line.Id && x.Tier>=line.Tier)) continue;
+                    var fit=Assess(catalog,item.Definition,line.Id,line.Tier,hero,team);
+                    if (fit.Evidence==AffixEvidence.Ineligible) continue;
+                    bool Has(AttackFacts f)=>(flags&f)!=0;
+                    string observed=line.Id switch {
+                        25 or 26 or 28 or 62 when Has(AttackFacts.BrokeShield) && Has(AttackFacts.HitShield) => "曾命中持盾目标并击破护盾",
+                        26 or 28 or 62 when Has(AttackFacts.BrokeShield) => "曾击破敌方护盾",
+                        25 when Has(AttackFacts.HitShield) => "曾命中持盾目标",
+                        61 or 67 when Has(AttackFacts.PrimaryShield) => "主攻击曾命中持盾目标",
+                        40 or 51 or 28 when Has(AttackFacts.Purged) => "曾驱散敌方增益",
+                        7 or 50 when Has(AttackFacts.Cleansed) => "曾净化友方减益",
+                        34 or 64 or 65 when Has(AttackFacts.AppliedBurn) => "曾施加灼烧",
+                        13 or 15 when Has(AttackFacts.CounterHit) => "曾反击命中",
+                        21 or 22 when Has(AttackFacts.ExtraHit) => "曾追加攻击命中",
+                        56 when Has(AttackFacts.PrimaryKill) => "曾用主攻击击杀",
+                        17 when Has(AttackFacts.HitLow) => "曾命中残血敌人",
+                        _ => null
+                    };
+                    bool triggered=member!=null && battle.Lines.Any(x=>x.Owner==member.Position && x.Affix==line.Id &&
+                        x.Active && x.Count>0);
+                    int rank=triggered ? 5 : observed!=null ? (Has(AttackFacts.BrokeShield) && line.Id is 25 or 26 or 28 or 62 ? 4 : 3)
+                        : fit.Evidence==AffixEvidence.Skill ? 2 : fit.Evidence==AffixEvidence.Ally ? 1 : 0;
+                    if (rank==0) continue;
+                    // Count independent lines, then use the strongest one to
+                    // explain the recommendation. Never score the same line twice.
+                    score+=rank;
+                    if (rank<=primary) continue;
+                    primary=rank;
+                    string stage=battle==null?"":(battle.Story?"列传第"+battle.Chapter:"主线第"+battle.Chapter%1000)
+                        +"章第"+battle.StageIndex+"关";
+                    reason=triggered ? stage+"触发过「"+line.Name+"」" :
+                        observed!=null ? stage+observed+"，可考虑「"+line.Name+"」" :
+                        fit.Evidence==AffixEvidence.Ally && HeroCatalog.TryGet(fit.Provider,out var ally) ?
+                        ally.Name+"可配合「"+line.Name+"」，"+fit.Requirement :
+                        "有匹配「"+line.Name+"」的技能，"+fit.Requirement;
+                }
+                if (score<=best) continue;
+                best=score;
+                answer="推荐"+unit.Name+"    ·    "+reason+"。";
+            }
+            return answer;
+        }
+
         // Explicit allowlist. Unknown future affixes are never recommendations.
         private static AffixSource Required(int id) => id switch
         {

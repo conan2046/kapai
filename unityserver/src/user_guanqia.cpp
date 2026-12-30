@@ -1229,6 +1229,7 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
     bool salvaged = false;
     uint8 convertedCount=0, salvageCount=0, storedCount=0;
     uint32 storedIds[2]={}; // one node roll, at most one full-route roll
+    uint8 discoveries=0;
     const bool onRoute = completedType == 1 && (completedNode % 10 == 1 || m_nextLootNode == completedNode);
     if (tx && completedType == 1 && cfg->lootEquip) {
         auto& bag = pUser->GetPetEquipMgr();
@@ -1257,6 +1258,15 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
             if (whole && bag.GetPetEquips().size() < 1000) {
                 if (!included && !tx->IncludeMissionEquip()) return false;
                 included = true;
+                // StoreDrop marks discovered lines. Read the old bits before
+                // each individual grant, including two grants at the boss.
+                bag.InitDiscovery(pUser);
+                for(unsigned line=0;line<3;++line) {
+                    const auto affix=candidate.affixIds[line];
+                    if(affix && affix<=MainLoot::AffixCount &&
+                       !(pUser->GetExtData32(MainLoot::Discovered+(affix-1)/32)&(1u<<((affix-1)%32))))
+                        discoveries|=uint8(1u<<(3*storedCount+line));
+                }
                 if (!bag.StoreDrop(pUser, candidate)) return false;
                 storedIds[storedCount++]=candidate.uid;
                 item.type = HDAT_EQUIP; item.typeId = id; item.num = 1;
@@ -1287,7 +1297,8 @@ bool CUserGuanQia::GuanQiaWin(CUser* pUser, uint8 star, uint8 chainIndex, uint8 
     // Read only after the main transaction commits. Never infer a new drop
     // from inventory deltas, fragment counts, or a duplicate template id.
     if(tx && completedType==1) {
-        msg<<uint8(1)<<uint8(onRoute && cfg->type==3)<<salvageCount<<convertedCount
+        // v2: low bit is a full route, then 3 first-discovery bits per item.
+        msg<<uint8(2)<<uint8((discoveries<<1)|(onRoute && cfg->type==3))<<salvageCount<<convertedCount
            <<storedIds[0]<<storedIds[1]<<uint16(pUser->GetPetEquipMgr().GetPetEquips().size());
     }
 	if(!tx)LogLocalTestMessageFingerprint("guanqia-result", msg);

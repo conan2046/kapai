@@ -430,10 +430,15 @@ local function readBattleResult(message)
         Bridge:AddWorldRewardRecord(reward[1], reward[2], reward[3], reward[4], reward[5], reward[6])
     end
     local stop = false
-    if message.Remaining == 14 and message:ReadByte() == 1 then
-        local full, salvage, converted = message:ReadByte(), message:ReadByte(), message:ReadByte()
+    if message.Remaining == 14 then
+        local version = message:ReadByte()
+        local flags, salvage, converted = message:ReadByte(), message:ReadByte(), message:ReadByte()
+        if not ((version == 1 and flags <= 1) or (version == 2 and flags < 128)) then
+            fail("World/320 op=8 invalid loot flags")
+            return
+        end
         local first, bonus, bag = message:ReadUInt(), message:ReadUInt(), message:ReadUShort()
-        stop = Bridge:TrackTargetWin(foughtStageId, full, salvage, converted, first, bonus, bag)
+        stop = Bridge:TrackTargetWin(foughtStageId, flags, salvage, converted, first, bonus, bag)
     elseif message.Remaining ~= 0 then
         fail("World/320 op=8 invalid loot receipt")
         return

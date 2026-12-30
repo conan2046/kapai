@@ -48,8 +48,8 @@ namespace ProjectX.UI
             }
             var last=old==null?null:Values(old,pair.Last);
             var values=Values(report,pair.Current);
-            Label(view,"Previous",old==null?"上次    无记录":"上次    "+pair.Last[0],old==null?Muted:old.Won?Jade:Accent);
-            Label(view,"Current","本次    "+pair.Current[0],report.Won?Jade:Accent);
+            Label(view,"Previous",old==null?"上次    无记录":pair.PriorLabel+"    "+pair.Last[0],old==null?Muted:old.Won?Jade:Accent);
+            Label(view,"Current",pair.ActiveLabel+"    "+pair.Current[0],report.Won?Jade:Accent);
             for(int i=0;i<names.Length;i++)
             {
                 Label(view,"Field"+i,names[i]);

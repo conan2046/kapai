@@ -58,6 +58,9 @@ namespace ProjectX.Data
         public string FriendlyName, EnemyName;
         public long UtcTicks;
         public BattlePartySnapshot Party;
+        // A rematch carries only the original summary, never its own history.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public BattleReport BeforeHunt { get; internal set; }
         public string StrategyAt(int position) => Party?.AtPosition(position)?.StrategyName ?? "未记录";
         public IEnumerable<BattleAffixLine> RollsAt(int position, int slot) =>
             Lines.Where(line => line.Owner == position && line.Slot == slot);

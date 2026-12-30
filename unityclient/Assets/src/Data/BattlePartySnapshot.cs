@@ -7,6 +7,15 @@ using ProjectX.Foundation;
 
 namespace ProjectX.Data
 {
+    [Flags]
+    public enum AttackFacts : ushort
+    {
+        BeforeShield=1, DuringShield=2, AfterBreak=4, ShieldAttempt=8,
+        HitShield=16, BrokeShield=32, PrimaryShield=64, CounterHit=128,
+        ExtraHit=256, Cleansed=512, Purged=1024, AppliedBurn=2048,
+        HitLow=4096, Landed=8192, DidAttack=16384, PrimaryKill=32768
+    }
+
     public sealed class BattleWornItem
     {
         public byte Slot;
@@ -17,6 +26,7 @@ namespace ProjectX.Data
     {
         public ushort Hero;
         public byte Position, PartySlot, Strategy;
+        public AttackFacts Facts;
         public List<BattleWornItem> Gear = new List<BattleWornItem>();
 
         [JsonIgnore] public string StrategyName => HeroBuildSelection.StrategyName(Strategy);
@@ -41,7 +51,7 @@ namespace ProjectX.Data
         internal static BattlePartySnapshot Read(BattleReport report, IProtocolMessageReader reader)
         {
             byte version=reader.ReadByte();
-            if (version!=1 && version!=2) return null;
+            if (version<1 || version>3) return null;
             if (reader.ReadUInt() != report.FightId || reader.ReadUInt() != report.Stage)
                 throw new InvalidDataException("Party snapshot belongs to another fight.");
             var party = new BattlePartySnapshot
@@ -66,7 +76,7 @@ namespace ProjectX.Data
                     });
                 party.Members.Add(member);
             }
-            if (version==2)
+            if (version>=2)
             {
                 party.MechanismVersion=reader.ReadByte();
                 party.GroupCasts=reader.ReadUShort();
@@ -77,6 +87,8 @@ namespace ProjectX.Data
                 party.Broken=reader.ReadUShort();
                 party.Expired=reader.ReadUShort();
                 party.Dispelled=reader.ReadUShort();
+                if (version>=3)
+                    foreach (var member in party.Members) member.Facts=(AttackFacts)reader.ReadUShort();
             }
             if (reader.Remaining != 0 || !party.Matches(report))
                 throw new InvalidDataException("Inconsistent battle party snapshot.");
