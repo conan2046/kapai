@@ -122,8 +122,10 @@ namespace ProjectX.Core
             RectTransform drawRect = drawEntry?.GetComponent<RectTransform>();
             if (drawRect != null && RectTransformUtility.RectangleContainsScreenPoint(drawRect, Input.mousePosition, null))
                 return;
-            InvokeLuaOrFail(onBagClicked, "Bag.OnBagClicked");
+            RequestBagFromEntry();
         }
+
+        private void RequestBagFromEntry() => InvokeLuaOrFail(onBagClicked, "Bag.OnBagClicked");
 
         private static bool CanOpenBagSource(int functionId) => FunctionRouteCatalog.CanOpen(functionId);
 

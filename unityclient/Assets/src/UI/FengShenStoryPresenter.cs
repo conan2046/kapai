@@ -245,7 +245,7 @@ namespace ProjectX.UI
             Transform root = levelView.GameObject.transform;
             uint rawStageId = RawStageId(selected, level);
             WorldVisualCatalog.TryGetStage(rawStageId, out WorldStageVisualDefinition definition);
-            RequireText(root, "Popup/Title/Title").text = definition?.Name ?? $"第{selected}章 第{level}关";
+            RequireText(root, "Popup/Title/Title").text = definition?.Name ?? GameLanguage.ById("TXT_010847", selected, level);
             RequireText(root, "Popup/Image_1/description").text = definition?.Description ??
                 (state == FengShenStageState.Current ? "击败敌军，继续封神列传。" : "本关已通关");
             SetVisible(root.Find("Popup/Btn_Confirm/tili"), false);
@@ -1151,7 +1151,7 @@ namespace ProjectX.UI
 
         private static Text CreateText(string name, Transform parent, string value, int fontSize, Vector2 position, Vector2 size)
         {
-            GameObject gameObject = new GameObject(name, typeof(RectTransform), typeof(Text));
+            GameObject gameObject = new GameObject(name, typeof(RectTransform), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = (RectTransform)gameObject.transform;
             rect.SetParent(parent, false);
             rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);

@@ -656,7 +656,7 @@ namespace ProjectX.UI
             GameObject go = existing != null
                 ? existing.gameObject
                 : new GameObject("GameplayShopQuantityRuntime",
-                    typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+                    typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             go.transform.SetParent(parent, false);
             RectTransform rect = (RectTransform)go.transform;
             rect.anchorMin = Vector2.zero;
@@ -698,7 +698,7 @@ namespace ProjectX.UI
 
         private static Text CreateText(Transform parent, string name, string value, int size, TextAnchor anchor)
         {
-            GameObject go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             go.transform.SetParent(parent, false);
             Text text = go.GetComponent<Text>();
             text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -793,7 +793,7 @@ namespace ProjectX.UI
                 maximum = Mathf.Clamp(max, 1, 200);
                 quantity = 1;
                 useToggle.isOn = false;
-                title.text = $"{value.Name}  可购 {maximum}";
+                title.text = GameLanguage.ById("TXT_000762", GameLanguage.Translate(value.Name), maximum);
                 Render();
                 root.SetActive(true);
                 root.transform.SetAsLastSibling();

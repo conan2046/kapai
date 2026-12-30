@@ -23,7 +23,12 @@ namespace ProjectX.UI
         const int Layer = 31;
         readonly RectTransform root;
         readonly Camera camera;
-        readonly int width,height;
+        int width;
+        readonly int height;
+        public int Width => width;
+        public int Height => height;
+        public float StandingHeight { get; }
+        public float FootCenter => (height+rearHome.y+frontHome.y)*.5f;
         RenderTexture target;
         Texture2D readable;
         readonly List<DesktopFighter> units = new List<DesktopFighter>(18);
@@ -38,11 +43,6 @@ namespace ProjectX.UI
         readonly Vector2 frontHome, rearHome;
         readonly float attackReach;
         int stamp;
-        int allyPicture=-1, currentScene=-1;
-        UnityNativeBattleModelAnimation ally;
-        RectTransform[] clouds, flakes;
-        Vector2[] cloudOrigin, flakeOrigin;
-        GameObject snow;
         RectTransform treasure;
         float treasureUntil;
         public string Name => root.name;
@@ -65,6 +65,7 @@ namespace ProjectX.UI
             root=(RectTransform)layout;
             width=Mathf.RoundToInt(root.sizeDelta.x);
             height=Mathf.RoundToInt(root.sizeDelta.y);
+            if(root.Find("StandingLine") is RectTransform line)StandingHeight=line.anchoredPosition.y;
             root.position=new Vector3(20000f+lane*2500f,20000f,0);
             camera=root.GetComponentInChildren<Camera>(true);
             camera.enabled=false;
@@ -92,26 +93,6 @@ namespace ProjectX.UI
                 attackReach=((RectTransform)frontRow.Find("Contact")).anchoredPosition.x;
             }
             treasure=root.Find("Treasure") as RectTransform;
-            ally=root.Find("Companion/Model")?.GetComponent<UnityNativeBattleModelAnimation>();
-            var mist=root.Find("Clouds");
-            if(mist!=null)
-            {
-                clouds=new RectTransform[mist.childCount];
-                cloudOrigin=new Vector2[clouds.Length];
-                for(int i=0;i<clouds.Length;i++)
-                {
-                    clouds[i]=(RectTransform)mist.GetChild(i);
-                    cloudOrigin[i]=clouds[i].anchoredPosition;
-                }
-                snow=root.Find("Snow").gameObject;
-                flakes=new RectTransform[snow.transform.childCount];
-                flakeOrigin=new Vector2[flakes.Length];
-                for(int i=0;i<flakes.Length;i++)
-                {
-                    flakes[i]=(RectTransform)snow.transform.GetChild(i);
-                    flakeOrigin[i]=flakes[i].anchoredPosition;
-                }
-            }
             root.gameObject.SetActive(false);
         }
 
@@ -147,74 +128,7 @@ namespace ProjectX.UI
                 gauge.fillAmount=state.NextId==0?1f:Mathf.Clamp01((float)(state.Experience/(double)Math.Max(1UL,state.RequiredExperience)));
                 gauge.color=ready?new Color(1f,.75f,.15f):new Color(.2f,.91f,.73f);
             }
-            if(!quiet && ready) Hint(step.IsBreakthrough?"可渡劫":"可突破",.5f);
             if(quiet)labelUntil=0;
-        }
-
-        public void Home(GardenEnvelope garden, AlchemyEnvelope alchemy,bool herbs,bool pills)
-        {
-            int k=0;
-            if(garden?.Plots!=null)
-            {
-                foreach(var p in garden.Plots)
-                {
-                    if(p==null || !p.Unlocked || p.CropId<=0)continue;
-                    var slot=root.Find("Plot"+k);
-                    slot.gameObject.SetActive(true);
-                    for(int j=0;j<slot.childCount;j++)
-                    {
-                        var t=slot.GetChild(j);
-                        bool visible=t.name==p.CropId+"_"+Mathf.Clamp(p.Stage,1,3);
-                        if(t.gameObject.activeSelf!=visible)t.gameObject.SetActive(visible);
-                    }
-                    if(++k==2)break;
-                }
-            }
-            for(;k<2;k++)root.Find("Plot"+k).gameObject.SetActive(false);
-            root.Find("HerbsReady").gameObject.SetActive(herbs);
-            root.Find("PillsReady").gameObject.SetActive(pills);
-            var furnace=root.Find("Furnace").GetComponent<Image>();
-            furnace.color=alchemy?.Recipe>0 ? Color.white : new Color(.78f,.81f,.92f);
-        }
-
-        public void Decorate(int scene, int weather, int companion)
-        {
-            if(currentScene!=scene)
-            {
-                currentScene=scene;
-                root.Find("Palace").gameObject.SetActive(scene==0);
-                root.Find("Gate").gameObject.SetActive(scene==1);
-            }
-            if(ally && allyPicture!=companion)
-            {
-                allyPicture=companion;
-                ally.gameObject.SetActive(companion>0);
-                if(companion>0)
-                {
-                    if(ally.LoadAnimation("Monster/btm"+companion+"_zd",1))
-                    {
-                        ally.SetFlippedX(true);
-                        ally.Play(1,true);
-                        LayerTree(ally.transform);
-                    }
-                    else ally.gameObject.SetActive(false);
-                }
-            }
-            if(clouds==null)return;
-            float time=Time.unscaledTime;
-            for(int i=0;i<clouds.Length;i++)
-            {
-                var rect=clouds[i];
-                if(rect.gameObject.activeSelf!=(weather>0))rect.gameObject.SetActive(weather>0);
-                if(weather>0)rect.anchoredPosition=cloudOrigin[i]+new Vector2(18*Mathf.Sin(time*.24f+3*i),4*Mathf.Cos(time*.55f+i));
-            }
-            if(snow.activeSelf!=(weather==2))snow.SetActive(weather==2);
-            if(weather!=2)return;
-            for(int i=0;i<flakes.Length;i++)
-            {
-                var p=flakeOrigin[i];
-                flakes[i].anchoredPosition=new Vector2(p.x+Mathf.Sin(time*.71f+i)*12,147-Mathf.Repeat(p.y+time*(15+i%6),290));
-            }
         }
 
         public void Treasure()
@@ -256,7 +170,7 @@ namespace ProjectX.UI
             return Vector2.Lerp(home,target,progress);
         }
 
-        public void Battle(WorldBattlePlaybackPresenter playback,bool quiet)
+        public void Battle(WorldBattlePlaybackPresenter playback,bool quiet,float scale)
         {
             units.Clear();
             playback?.CollectDesktopUnits(units);
@@ -295,7 +209,10 @@ namespace ProjectX.UI
                 if(!v.root.gameObject.activeSelf)v.root.gameObject.SetActive(true);
                 float fit=u.Enemy?leftFit:rightFit;
                 var home=FormationPoint(frontHome,rearHome,rank,fit,u.Enemy);
-                v.root.anchoredPosition=lunging?AttackPoint(home,target,attackReach,u.Approach):home;
+                var at=lunging?AttackPoint(home,target,attackReach,u.Approach):home;
+                // At high zoom enlarge the models, not the depth of the fixed grass strip.
+                if(scale>1)at.y=(at.y+height*.5f)/scale-height*.5f;
+                v.root.anchoredPosition=at;
                 v.root.localScale=template.localScale*fit;
                 if(v.lastHp>=0 && u.Health<v.lastHp && v.source==u.Model)v.flash=Time.unscaledTime+.18f;
                 v.lastHp=u.Health;
@@ -338,12 +255,48 @@ namespace ProjectX.UI
             }
         }
 
-        public void Draw(DesktopWindow output,float scale,byte opacity)
+        public void DrawGround(DesktopWindow output,RectInt work,byte opacity)
+        {
+            output.Dock(work,0);
+            if(width!=work.width)
+            {
+                width=work.width;
+                root.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,width);
+                camera.aspect=width/(float)height;
+            }
+            Canvas.ForceUpdateCanvases();
+            Draw(output,1,opacity);
+        }
+
+        public void AttachEntries(RectTransform entries)
+        {
+            entries.SetParent(root,false);
+            LayerTree(entries);
+        }
+
+        public void Draw(DesktopWindow output,float scale,byte opacity,RectTransform entries=null)
         {
             int w=Mathf.RoundToInt(width*scale),h=Mathf.RoundToInt(height*scale);
+            // Expand only the camera crop. Keep the character at the same scale and baseline.
+            if(entries)
+            {
+                float menuScale=Mathf.Max(.75f,scale);
+                entries.localScale=Vector3.one*(menuScale/scale);
+                w=Mathf.Max(w,Mathf.CeilToInt(entries.rect.width*menuScale));
+                h=Mathf.Max(h,Mathf.CeilToInt(entries.rect.height*menuScale));
+            }
             if(!target || target.width!=w || target.height!=h)
             {
                 ReleaseFrame();
+                if(role)
+                {
+                    float span=entries?h/scale:height;
+                    var pos=camera.transform.localPosition;
+                    pos.y=(span-height)*.5f;
+                    camera.transform.localPosition=pos;
+                    camera.orthographicSize=span*.5f;
+                    camera.aspect=w/(float)h;
+                }
                 target=new RenderTexture(w,h,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
                 target.name="Desktop."+Name;
                 target.Create();
@@ -351,7 +304,7 @@ namespace ProjectX.UI
                 readable=new Texture2D(w,h,TextureFormat.RGBA32,false);
                 readable.name=target.name+".Readback";
             }
-            if(label)label.enabled=Time.unscaledTime<labelUntil;
+            if(label)label.enabled=!entries && Time.unscaledTime<labelUntil;
             var previous=RenderTexture.active;
             try
             {
@@ -360,7 +313,7 @@ namespace ProjectX.UI
                 readable.ReadPixels(new Rect(0,0,w,h),0,0,false);
             }
             finally {RenderTexture.active=previous;}
-            output.Present(readable,opacity);
+            output.Present(readable,opacity,entries!=null);
         }
 
         void ReleaseFrame()

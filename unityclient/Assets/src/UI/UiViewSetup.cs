@@ -8,6 +8,8 @@ namespace ProjectX.UI
         public static void Initialize(GameObject root)
         {
             if (root == null) return;
+            UiTextFit.BindControls(root);
+            LocalizedLabel.Bind(root);
             // DongFu owns all presentation in its prefabs, including button transitions.
             // Do not add shared feedback that changes Transform.localScale at runtime.
             if (root.GetComponent<DongFuHomeScreen>() != null || root.GetComponent<GardenScreen>() != null || root.GetComponent<AlchemyScreen>() != null) return;
@@ -18,7 +20,7 @@ namespace ProjectX.UI
 
             foreach (Text text in root.GetComponentsInChildren<Text>(true))
             {
-                if (text == null || string.IsNullOrEmpty(text.text)
+                if (text == null || UiTextFit.IsControl(text) || string.IsNullOrEmpty(text.text)
                     || text.verticalOverflow != VerticalWrapMode.Truncate) continue;
 
                 RectTransform rect = text.rectTransform;

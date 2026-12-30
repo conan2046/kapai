@@ -54,7 +54,7 @@ namespace ProjectX.UI
             float period=state?.ProductionPeriodMs>0?state.ProductionPeriodMs/1000f:5f;
             float elapsed=producing?Mathf.Min(period,state.ProductionElapsedMs/1000f+Time.realtimeSinceStartup-productionReceivedAt):0f;
             productionProgress.fillAmount=full?1f:elapsed/period;
-            if(productionProgressLabel!=null)productionProgressLabel.text=state==null?"聚灵阵 正在同步…":"聚灵阵 "+(state.Configured?state.Level+"级":"待配置")+"  灵气 "+state.Spirit+" / "+state.Storage;
+            if(productionProgressLabel!=null)productionProgressLabel.text=state==null?"聚灵阵 正在同步…":LevelCaption("聚灵阵",state.Configured,state.Level)+"  "+GameLanguage.Translate("灵气")+" "+state.Spirit+" / "+state.Storage;
             if(productionProgressValue!=null)productionProgressValue.text=producing?elapsed.ToString("0.0")+" / "+period.ToString("0")+"秒":full?"已满":"0 / 5秒";
         }
         private void OnDisable(){confirmation?.SetActive(false);attributesPanel?.SetActive(false);rootPanel?.SetActive(false);pending=false;}
@@ -124,7 +124,7 @@ namespace ProjectX.UI
                     if(root.Yield>0)effect+=(effect.Length>0?"\n":"")+"增收 "+(root.Yield/100m).ToString("0.##")+"%";
                     if(effect.Length==0)effect=root.Attributes?.Length>0?"本级"+Attribute(root.Attributes[0]):"暂无加成";
                 }
-                bonusValues[i].text=RootNames[i+1]+" "+(root?.Configured==true?root.Level+"级":"待配置")+"\n"+effect;
+                bonusValues[i].text=LevelCaption(RootNames[i+1],root?.Configured==true,root?.Level??0)+"\n"+GameLanguage.Translate(effect);
                 if(rootNames!=null&&i<rootNames.Length)rootNames[i].text=root?.Configured==true?root.Name:"待配置";
                 rootButtons[i].interactable=value.Configured&&value.Unlocked;
                 RedDotVisual.SetAuthored(rootButtons[i].transform.parent.Find("Image_"+(i+1)), DongFuReminderRules.RootUpgrade(value,root));
@@ -134,6 +134,12 @@ namespace ProjectX.UI
             ReportError(value.Error);
             RenderPosition();RenderRoot();
         }
+        private static string LevelCaption(string name, bool configured, int level)
+        {
+            var title = GameLanguage.Translate(name);
+            return configured ? GameLanguage.ById("TXT_000763", title, level) : title + " " + GameLanguage.Translate("待配置");
+        }
+
         public void ResetSession(){state=null;reportedError=null;confirmation.SetActive(false);attributesPanel.SetActive(false);rootPanel.SetActive(false);SetPending();}
     }
 }

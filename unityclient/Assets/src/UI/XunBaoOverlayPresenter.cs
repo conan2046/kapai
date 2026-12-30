@@ -257,7 +257,7 @@ namespace ProjectX.UI
         private Text CreateText(Transform parent, string name, string value, TextAnchor alignment)
         {
             Text source = Require("Layer/Souxun/Button_1/Text").GetComponent<Text>();
-            GameObject node = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject node = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             node.transform.SetParent(parent, false);
             Text text = node.GetComponent<Text>();
             text.font = source != null ? source.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");

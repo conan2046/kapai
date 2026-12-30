@@ -1743,12 +1743,21 @@ namespace ProjectX.Core
 
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private bool IsReadableHeroRoster(int count)
+        {
+            // A new character can open the roster before the first recruitment.
+            return count > 0 || (count == 0 && !services.Options.WorldBattleValidation
+                && !worldFormationPopupRequestPending && heroPresenter.SelectedId == 0
+                && services.Formation.ActiveFormationId > 0
+                && !services.Formation.CombatHeroes.Any(id => id > 0));
+        }
+
         public void CompleteHeroReadValidation()
         {
             EnsureHeroPresenter();
             bool showBag = pendingHeroEntry == HeroEntry.Bag;
             int rendered = showBag ? heroPresenter.BagItemCount : heroPresenter.ItemCount;
-            if (services.Heroes.Count <= 0 || services.Formation.Formations.Count <= 0
+            if (!IsReadableHeroRoster(services.Heroes.Count) || services.Formation.Formations.Count <= 0
                 || rendered != services.Heroes.Count || !IsHeroOpen)
             {
                 Fail($"Hero read validation mismatch: entry={pendingHeroEntry}, heroes={services.Heroes.Count}, rendered={rendered}, formations={services.Formation.Formations.Count}, open={IsHeroOpen}.");
@@ -1794,7 +1803,7 @@ namespace ProjectX.Core
             bool requiresSkillIcon = !showBag
                 && HeroCatalog.TryGet(luaSelectedHeroId, out HeroDefinition selectedDefinition)
                 && selectedDefinition.SkillId > 0;
-            if (luaHeroCount <= 0 || luaFormationCount <= 0 || rendered != luaHeroCount
+            if (!IsReadableHeroRoster(luaHeroCount) || luaFormationCount <= 0 || rendered != luaHeroCount
                 || !luaMatchesMirror || !selectionMatches || !IsHeroOpen
                 || (requiresSkillIcon && !heroPresenter.HasVisibleSkillIcon))
             {
@@ -4701,8 +4710,7 @@ namespace ProjectX.Core
             Color color = locked ? new Color32(128, 128, 128, 255) : Color.white;
 
             // temp_bg 是锁定状态下仍需显示的灰色底图；bg 仅在解锁后显示。
-            Transform background = root.Find("bg");
-            if (background != null) background.gameObject.SetActive(!locked);
+            MainHudPresenter.SetBannerVisible(root, !locked);
 
             foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
             {
@@ -5145,6 +5153,19 @@ namespace ProjectX.Core
             }
         }
 
+        private string lastSettingsToast;
+
+        private void ShowSettingsStatus(string message)
+        {
+            // Replace our previous selection hint immediately, without dropping queued gameplay notices.
+            if (toastPresenter != null && toastPresenter.PendingCount == 0
+                && toastPresenter.CurrentText == lastSettingsToast)
+                toastPresenter.Clear();
+            SetStatus(message);
+            ShowToast(message);
+            lastSettingsToast = message;
+        }
+
         private void EnsureSettingsPresenter()
         {
             settingsView = settingsView ?? services.UiAssets.GetUnityOrCreate("SystemLayer");
@@ -5153,7 +5174,7 @@ namespace ProjectX.Core
                 throw new InvalidOperationException("Unity Settings SystemLayer/OneLevelLayer view was not found.");
             settingsPresenter = settingsPresenter ?? new SettingsPresenter(settingsView, frame,
                 services.Player, services.Currencies, services.Resources, () => HandleBack(), ReturnToLogin,
-                SetStatus, true,
+                ShowSettingsStatus, this, true,
                 () => ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.SaveCurrent), ExitApplication, EnterDesktop);
         }
 

@@ -27,12 +27,48 @@ namespace ProjectX.Network
         private ReadEvent read;
         private GetError error;
         private SaveSnapshot save;
+        private readonly bool trackAchievements;
+        private ReadFacts readFacts;
+        private int[] currentFacts;
+        private int[] sentFacts, pendingFacts;
+        private int desktopStage;
+        private bool factsUnavailable;
+        private string achievementWarning;
+        public string TakeAchievementWarning() => Interlocked.Exchange(ref achievementWarning, null);
+
+        public int[] TakeAchievementFacts() => Interlocked.Exchange(ref pendingFacts, null);
+        public void RecordDesktopWin(uint stage) => Interlocked.Exchange(ref desktopStage, (int)stage);
+
+        // The game thread sees only complete, immutable snapshots. The slot owns the raw data.
+        private void CaptureAchievements()
+        {
+            if (readFacts == null) return;
+            int stage = Interlocked.Exchange(ref desktopStage, 0);
+            if (readFacts(currentFacts, currentFacts.Length, (uint)stage) != 1)
+            {
+                if (stage != 0) Interlocked.CompareExchange(ref desktopStage, stage, 0);
+                if (!factsUnavailable) Interlocked.Exchange(ref achievementWarning, "[Steam] Slot achievement history unavailable. Will retry.");
+                factsUnavailable = true;
+                return;
+            }
+            factsUnavailable = false;
+            if (sentFacts != null && SnapshotUnchanged()) return;
+            sentFacts = (int[])currentFacts.Clone();
+            Interlocked.Exchange(ref pendingFacts, sentFacts);
+        }
+
+        private bool SnapshotUnchanged()
+        {
+            for (int i=0; i<currentFacts.Length; ++i)
+                if (currentFacts[i] != sentFacts[i]) return false;
+            return true;
+        }
 
         public Task<uint> Ready => ready.Task;
         public Exception Failure => failure;
 
         public GameplaySession(string library, string config, string database, string schema,
-            uint player, uint expected, bool create)
+            uint player, uint expected, bool create, bool trackAchievements = false)
         {
             this.library = Path.GetFullPath(library);
             this.config = Path.GetFullPath(config);
@@ -41,6 +77,7 @@ namespace ProjectX.Network
             this.player = player;
             this.expected = expected;
             this.create = create;
+            this.trackAchievements = trackAchievements;
             new Thread(Run, 64 * 1024 * 1024) { IsBackground = true, Name = "ProjectX Gameplay" }.Start();
         }
 
@@ -49,7 +86,7 @@ namespace ProjectX.Network
         public void Execute(byte[] command)
         {
             if (command == null || command.Length < 2) throw new ArgumentException(nameof(command));
-            Enqueue(() => { if (failure == null) Check(execute(command, command.Length)); });
+            Enqueue(() => { if (failure == null) { Check(execute(command, command.Length)); CaptureAchievements(); } });
         }
 
         public Task SaveAs(string destination)
@@ -60,6 +97,7 @@ namespace ProjectX.Network
                 try
                 {
                     if (failure != null) throw failure;
+                    CaptureAchievements();
                     Check(save(path));
                     result.TrySetResult(true);
                 }
@@ -108,11 +146,26 @@ namespace ProjectX.Network
                 error = Bind<GetError>("PX_Error");
                 close = Bind<Step>("PX_Close");
                 Check(open(Utf8(config), Utf8(database), Utf8(schema), player, expected, create ? 1 : 0));
+                if (trackAchievements)
+                {
+                    var ptr = GetProcAddress(module, "PX_AchievementFactsV2");
+                    currentFacts = new int[ptr == IntPtr.Zero ? 102 : 108];
+                    if (ptr == IntPtr.Zero) ptr = GetProcAddress(module, "PX_AchievementFactsV1");
+                    if (ptr != IntPtr.Zero) readFacts = Marshal.GetDelegateForFunctionPointer<ReadFacts>(ptr);
+                    else Interlocked.Exchange(ref achievementWarning, "[Steam] Gameplay module has no achievement export.");
+                    CaptureAchievements();
+                }
+                var clock = System.Diagnostics.Stopwatch.StartNew();
                 ready.TrySetResult(role());
                 while (!work.IsCompleted)
                 {
                     if (work.TryTake(out var job, 25)) job();
                     if (!work.IsAddingCompleted) Check(tick());
+                    if (readFacts != null && (clock.ElapsedMilliseconds >= 1000 || Volatile.Read(ref desktopStage) != 0))
+                    {
+                        CaptureAchievements();
+                        clock.Restart();
+                    }
                     DrainEvents();
                 }
             }
@@ -217,6 +270,8 @@ namespace ProjectX.Network
         }
 
         private static byte[] Utf8(string value) => Encoding.UTF8.GetBytes(value + "\0");
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ReadFacts([Out] int[] facts, int count, uint desktopStage);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int OpenSlot(byte[] configPath, byte[] slotPath, byte[] schemaPath, uint userId, uint expectedRole, int create);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate uint GetRole();

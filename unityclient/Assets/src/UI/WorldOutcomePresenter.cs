@@ -603,7 +603,7 @@ namespace ProjectX.UI
         private void CreateBattleText(Transform parent, string name, string value, Vector2 position,
             Vector2 size, int fontSize, Color color, TextAnchor alignment)
         {
-            GameObject textObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject textObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = textObject.GetComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = rect.anchorMax = new Vector2(0f, 0.5f);
@@ -689,7 +689,7 @@ namespace ProjectX.UI
                 textInset = size.y + 8f;
             }
 
-            GameObject textObject = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(Shadow));
+            GameObject textObject = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel), typeof(Shadow));
             RectTransform textRect = textObject.GetComponent<RectTransform>();
             textRect.SetParent(rect, false);
             textRect.anchorMin = Vector2.zero;
@@ -890,7 +890,7 @@ namespace ProjectX.UI
 
         private void CreateBattleFooter(Transform parent)
         {
-            GameObject value = new GameObject("ResultSummary", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject value = new GameObject("ResultSummary", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = value.GetComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = new Vector2(0.12f, 0.10f);
@@ -1061,7 +1061,7 @@ namespace ProjectX.UI
         private void CreateAnchoredBattleText(Transform parent, string name, string value,
             Vector2 anchorMin, Vector2 anchorMax, int fontSize, Text style = null)
         {
-            GameObject textObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject textObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = textObject.GetComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = anchorMin;
@@ -1094,7 +1094,7 @@ namespace ProjectX.UI
 
         private void CreateBattleHeader(Transform parent)
         {
-            GameObject value = new GameObject("Header", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject value = new GameObject("Header", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = value.GetComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = new Vector2(0f, 1f);

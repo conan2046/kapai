@@ -10,6 +10,7 @@ class CUnitySpiritService
 {
 public:
     static void Load(CUser* user);
+    static bool HasAllRoots(CUser* user);
     static bool ChangeResource(CUser* user,int64 amount);
     static int64 Resource(CUser* user);
     static SUnitySpiritBonus Bonus(CUser* user);

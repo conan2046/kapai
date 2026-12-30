@@ -57,6 +57,21 @@ struct Session {
         memcpy(select.data()+2,&id,4);
         Respond(select);
         Check(Bind<int(*)()>("PX_Tick")());
+        // This is the production slot API, not a Steam client or a player save.
+        auto readFacts=Bind<int(*)(int*,int,unsigned)>("PX_AchievementFactsV1");
+        int facts[102]={};
+        Require(!readFacts(facts,101,0),"accepted incompatible achievement layout");
+        Require(readFacts(facts,102,0)==1,"failed to read achievement facts");
+        Require(facts[70]>=1 && facts[70]<=550,"missing realm after slot selection");
+        Require(!facts[81]&&!facts[84]&&!facts[92]&&!facts[101],"unexpected prior game progress");
+        int again[102]={};
+        Require(readFacts(again,102,0)==1&&!memcmp(facts,again,sizeof facts),"unstable achievement facts");
+        auto readSteam=Bind<int(*)(int*,int,unsigned)>("PX_AchievementFactsV2");
+        int ext[108]={},repeat[108]={};
+        Require(!readSteam(ext,102,0)&&!readSteam(ext,109,0),"accepted wrong stats layout");
+        Require(readSteam(ext,108,0)==1&&!memcmp(facts,ext,sizeof facts),"incompatible Steam facts");
+        for(int i=102;i<=106;++i)Require(ext[i]==0,"stale stats in new slot");
+        Require(ext[107]>=0&&readSteam(repeat,108,0)==1&&!memcmp(ext,repeat,sizeof ext),"unstable Steam facts");
         return id;
     }
     void Save(const fs::path& path) {

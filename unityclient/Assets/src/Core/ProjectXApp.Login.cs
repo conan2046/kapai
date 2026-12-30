@@ -420,10 +420,7 @@ namespace ProjectX.Core
                 ShowLoginError("启动界面不存在，无法读取存档。");
                 yield break;
             }
-            startupPresenter?.Dispose();
-            startupPresenter = new StartupPresenter(
-                services.UiAssets.GetUnityOrCreate("StartupLayer", ResolveUiViewport(canvas)));
-            startupPresenter.ShowSlotPreparation(startNew ? "正在创建新的回忆…" : "正在读取旧的回忆…");
+            ShowSlotPreparation(canvas, startNew);
             try
             {
                 string databasePath = singlePlayerSaves.PrepareForPlay(slotId, startNew);
@@ -440,7 +437,12 @@ namespace ProjectX.Core
                 string schema = Path.Combine(root, Application.isEditor ? "sql/sqlite" : "sqlite", "001_initial_schema.sql");
                 uint expected = startNew ? 0u : singlePlayerSaves.ReadSlot(slotId).Metadata.roleId;
                 activeGameplay = new GameplaySession(Path.Combine(runtime, "ProjectXGameplay.dll"),
-                    Path.Combine(root, "config"), databasePath, schema, services.Config.LocalUserId, expected, startNew);
+                    Path.Combine(root, "config"), databasePath, schema, services.Config.LocalUserId, expected, startNew,
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                    trackAchievements: OfflineCheckRoot() == null);
+#else
+                    trackAchievements: true);
+#endif
             }
             catch (Exception exception)
             {
@@ -512,6 +514,7 @@ namespace ProjectX.Core
             openingSaveSlot = false;
             if (!singlePlayerStopTask.IsCompleted) return;
             GameplaySession supervisor = activeGameplay;
+            SteamAchievements.Observe(supervisor?.TakeAchievementFacts());
             activeGameplay = null;
             activeSaveSlotId = 0;
             singlePlayerStopTask = CloseGameplaySessionAsync(supervisor, singlePlayerSaves, singlePlayerSaveTask);

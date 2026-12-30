@@ -184,4 +184,5 @@ PX_API int PX_CheckCombatRules(const char* root) {
     });
 }
 #endif
+#include "achievements.inc"
 #undef PX_API

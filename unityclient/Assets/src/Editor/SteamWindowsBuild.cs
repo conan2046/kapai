@@ -34,6 +34,8 @@ namespace ProjectX.Editor
             public string target = "Windows x64";
             public string compression;
             public string clientEntry = "ProjectX.exe";
+            public uint steamAppId = ProjectX.Core.SteamPlatform.AppId;
+            public string steamSdk = "1.65";
             public string gameplayLibrary = "ProjectX_Data/StreamingAssets/ProjectXGameplay/ProjectXGameplay.dll";
             public string database = "Application.persistentDataPath/Saves/SlotNN/projectx.db";
             public List<PackageEntry> files = new List<PackageEntry>();
@@ -43,6 +45,13 @@ namespace ProjectX.Editor
         public static void BuildMenu() => Build(false);
 
         public static void BuildBatch() => Build(true);
+
+        public static void BuildForUpload(string directory)
+        {
+            if (!Path.IsPathRooted(directory) || Directory.Exists(directory))
+                throw new IOException("Steam uploads need a new absolute output directory.");
+            Build(false, Path.Combine(directory, "ProjectX.exe"));
+        }
 
         public static void BuildOfflineCheck(string scenario, string runId)
         {
@@ -65,19 +74,21 @@ namespace ProjectX.Editor
             try
             {
                 Environment.SetEnvironmentVariable(env, scenario + "|" + Guid.ParseExact(runId, "N").ToString("N"));
-                Build(false, Path.Combine(directory, "ProjectX.exe"));
+                Build(false, Path.Combine(directory, "ProjectX.exe"), offlineCheck: true);
             }
             finally { Environment.SetEnvironmentVariable(env, previous); }
         }
 
-        private static void Build(bool exitEditor, string checkOutput = null)
+        private static void Build(bool exitEditor, string outputExe = null, bool offlineCheck = false)
         {
             int exitCode = 1;
             try
             {
                 string repositoryRoot = Directory.GetParent(Application.dataPath)?.Parent?.FullName
                     ?? throw new InvalidOperationException("Repository root could not be resolved.");
-                string outputExe = checkOutput ?? ResolveOutputPath(repositoryRoot);
+                outputExe = outputExe ?? ResolveOutputPath(repositoryRoot);
+                if (!File.Exists(SteamLibrary(repositoryRoot)))
+                    throw new FileNotFoundException("Steamworks SDK 1.65 win64 runtime is missing.", SteamLibrary(repositoryRoot));
                 EnsurePackagedGameplayBuilt(repositoryRoot);
                 ValidatePreflight(repositoryRoot, outputExe);
                 Directory.CreateDirectory(Path.GetDirectoryName(outputExe));
@@ -91,13 +102,13 @@ namespace ProjectX.Editor
                     scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
                     locationPathName = outputExe,
                     target = BuildTarget.StandaloneWindows64,
-                    options = BuildOptions.CompressWithLz4HC | (checkOutput != null ? BuildOptions.AutoRunPlayer : BuildOptions.None)
+                    options = BuildOptions.CompressWithLz4HC | (offlineCheck ? BuildOptions.AutoRunPlayer : BuildOptions.None)
                 };
                 BuildReport report = BuildPipeline.BuildPlayer(options);
                 if (report.summary.result != BuildResult.Succeeded)
                     throw new InvalidOperationException($"Unity player build failed: {report.summary.result}");
 
-                if (checkOutput == null) FinishPackage(repositoryRoot, outputExe);
+                if (!offlineCheck) FinishPackage(repositoryRoot, outputExe);
                 else if (!File.Exists(Path.Combine(Path.GetDirectoryName(outputExe), "steam-package-manifest.json")))
                     throw new IOException("Check package was not assembled.");
                 exitCode = 0;
@@ -139,10 +150,15 @@ namespace ProjectX.Editor
 #endif
         }
 
+        private static string SteamLibrary(string root) =>
+            Path.Combine(root, "tools", "steamworks_sdk_165", "sdk", "redistributable_bin", "win64", "steam_api64.dll");
+
         private static void FinishPackage(string repositoryRoot, string outputExe)
         {
             string outputDirectory = Path.GetDirectoryName(outputExe);
             RemoveDoNotShipArtifacts(outputDirectory);
+            // Copy just the Valve redistributable next to the executable, before hashing the release tree.
+            File.Copy(SteamLibrary(repositoryRoot), Path.Combine(outputDirectory, "steam_api64.dll"), true);
             string dataDirectory = Path.Combine(outputDirectory, Path.GetFileNameWithoutExtension(outputExe) + "_Data");
             PackageGameplay(repositoryRoot, Path.Combine(dataDirectory, "StreamingAssets", "ProjectXGameplay"));
             ValidateReleaseTree(outputDirectory);
@@ -246,7 +262,7 @@ namespace ProjectX.Editor
 
             string[] forbiddenFiles = Directory.GetFiles(outputDirectory, "*", SearchOption.AllDirectories)
                 .Where(file => string.Equals(Path.GetExtension(file), ".pdb", StringComparison.OrdinalIgnoreCase)
-                    || new[] { "kapai.exe", "libmysql.dll", "mysqld.exe", "pwsh.exe", "powershell.exe" }.Contains(
+                    || new[] { "steam_appid.txt", "kapai.exe", "libmysql.dll", "mysqld.exe", "pwsh.exe", "powershell.exe" }.Contains(
                         Path.GetFileName(file), StringComparer.OrdinalIgnoreCase))
                 .ToArray();
             if (forbiddenFiles.Length != 0)

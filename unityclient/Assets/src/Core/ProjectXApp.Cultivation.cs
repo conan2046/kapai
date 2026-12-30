@@ -52,7 +52,11 @@ namespace ProjectX.Core
                 {
                     services.JingJie.FinishUpgrade();
                     if(cultivationLastResultHandled!=envelope.Result.Id)
-                    {cultivationLastResultHandled=envelope.Result.Id;CompleteJingJieUpgrade(envelope.State.Id,string.Empty);}
+                    {
+                        cultivationLastResultHandled=envelope.Result.Id;
+                        PresentDesktopBreakthrough(envelope.Result);
+                        CompleteJingJieUpgrade(envelope.State.Id,string.Empty);
+                    }
                 }
             }
         }
@@ -77,13 +81,15 @@ namespace ProjectX.Core
                     TimeSpan duration=TimeSpan.FromSeconds(notice.Seconds);
                     string elapsed=$"离线时长：{(int)duration.TotalHours}小时{duration.Minutes}分{duration.Seconds}秒";
                     ulong earned=ulong.Parse(notice.Experience,CultureInfo.InvariantCulture);
-                    errorPresenter.Show("离线收益",$"{elapsed}\n获得经验：{earned:N0}\n经验已自动到账");
+                    errorPresenter.Show("离线收益", GameLanguage.ById("TXT_000759", GameLanguage.Translate(elapsed),
+                        earned.ToString("N0", CultureInfo.InvariantCulture)));
                     cultivationOfflineShown=notice.Id;
                     AcknowledgeCultivation(notice.Id,true);
                 }
             }
             if(errorPresenter?.IsVisible==true || cultivationTrial?.Big!=true
                 || cultivationTrial.Id==cultivationLastResultHandled || cultivationPresenter?.IsRunning==true)return;
+            if(PresentDesktopBreakthrough(cultivationTrial))return;
             cultivationTrialView=cultivationTrialView??services.UiAssets.InstantiateUnity("DuJieLayer",GetDynamicUiRoot());
             cultivationPresenter=cultivationTrialView.GameObject.GetComponent<DuJiePresenter>()
                 ??cultivationTrialView.GameObject.AddComponent<DuJiePresenter>();
@@ -92,13 +98,18 @@ namespace ProjectX.Core
             JingJieTrial trial=cultivationTrial;
             cultivationPresenter.Begin(trial,CultivationRules,services.Player.Sex,services.Player.Name,()=>
             {
-                cultivationLastResultHandled=trial.Id;
                 cultivationTrialView.SetVisible(false);
-                AcknowledgeCultivation(trial.Id,false);
-                services.JingJie.FinishUpgrade();
-                if(trial.Success)CompleteJingJieUpgrade(services.JingJie.CurrentId,string.Empty);
-                else ShowToast("渡劫失败，继续修炼后可再次尝试",3f);
+                FinishCultivationTrial(trial);
             });
+        }
+
+        private void FinishCultivationTrial(JingJieTrial trial)
+        {
+            cultivationLastResultHandled=trial.Id;
+            AcknowledgeCultivation(trial.Id,false);
+            services.JingJie.FinishUpgrade();
+            if(trial.Success)CompleteJingJieUpgrade(services.JingJie.CurrentId,string.Empty);
+            else if(!DesktopActive)ShowToast("渡劫失败，继续修炼后可再次尝试",3f);
         }
 
         private void ResetCultivationPresentation()

@@ -60,7 +60,7 @@ namespace ProjectX.UI
             if (store.HasAuthoritativeResponse && recovery != null)
             {
                 uint seconds = store.RecoveryRemaining(now);
-                recovery.text = seconds > 0 ? $"恢复倒计时：{FormatTime(seconds)}" : store.RecoverySeconds > 0 ? "正在同步恢复次数" : "搜索次数已满";
+                recovery.text = seconds > 0 ? GameLanguage.ById("TXT_006150", FormatTime(seconds)) : store.RecoverySeconds > 0 ? "正在同步恢复次数" : "搜索次数已满";
             }
         }
 
@@ -174,10 +174,10 @@ namespace ProjectX.UI
                 return;
             }
             remaining.text = store.Remaining.ToString();
-            recovery.text = store.RecoverySeconds > 0 ? $"恢复倒计时：{FormatTime(store.RecoverySeconds)}" : "搜索次数已满";
+            recovery.text = store.RecoverySeconds > 0 ? GameLanguage.ById("TXT_006150", FormatTime(store.RecoverySeconds)) : "搜索次数已满";
             EquipmentDefinition definition = CurrentDefinition();
             if (definition == null) return;
-            if (name != null) name.text = definition.Name ?? $"法宝 #{definition.Id}";
+            if (name != null) name.text = definition.Name ?? GameLanguage.ById("TXT_008850", definition.Id);
             if (treasureIcon != null)
             {
                 treasureIcon.sprite = resources.LoadFaBaoIcon(definition.Picture, out _);
@@ -200,7 +200,10 @@ namespace ProjectX.UI
             SetText(view.GameObject.transform, "Panel/DescBg/Bg/jinglianshuxing/Atrribute_1/Value", FormatAttributes(definition.RefineAttributes));
             SetText(view.GameObject.transform, "Panel/DescBg/Bg/zhuangbeimiaoshu/Content", definition.Description ?? string.Empty);
             if (runtimeDescription != null)
-                runtimeDescription.text = $"基础属性\n{FormatAttribute(definition.BaseAttribute)}\n\n每级强化\n{FormatAttribute(definition.GetPrimaryStrengthAttribute())}\n\n每级精炼\n{FormatAttributes(definition.RefineAttributes)}" + (string.IsNullOrWhiteSpace(definition.Description) ? string.Empty : $"\n\n法宝描述\n{definition.Description}");
+                runtimeDescription.text = GameLanguage.ById("TXT_004279", FormatAttribute(definition.BaseAttribute),
+                    FormatAttribute(definition.GetPrimaryStrengthAttribute()), FormatAttributes(definition.RefineAttributes))
+                    + (string.IsNullOrWhiteSpace(definition.Description) ? string.Empty
+                        : "\n\n" + GameLanguage.ById("TXT_008874", GameLanguage.Translate(definition.Description)));
             RenderFragmentCounts();
             Button composeAllButton = GetButton("Xunbao/Btn_3");
             if (composeAllButton != null)
@@ -252,7 +255,8 @@ namespace ProjectX.UI
             => quality >= 6 ? "Red" : quality == 5 ? "Orange" : quality == 4 ? "Purple" : "Blue";
 
         private static string FormatAttribute(int[] value)
-            => value == null || value.Length < 2 ? string.Empty : $"{AttributeName(value[0])}：+{value[1]}";
+            => value == null || value.Length < 2 ? string.Empty : GameLanguage.Translate(AttributeName(value[0])) +
+                (GameLanguage.Current == GameLanguage.English ? ": +" : "：+") + value[1];
 
         private static string AttributeName(int type)
         {
@@ -265,7 +269,7 @@ namespace ProjectX.UI
             if (values == null || values.Length == 0) return string.Empty;
             List<string> lines = new List<string>();
             foreach (int[] value in values)
-                if (value != null && value.Length >= 2) lines.Add($"{AttributeName(value[0])}：+{value[1]}");
+                if (value != null && value.Length >= 2) lines.Add(FormatAttribute(value));
             return string.Join("\n", lines);
         }
 
@@ -508,7 +512,7 @@ namespace ProjectX.UI
                     frame.sprite = resources.LoadFirst($"Art/Hero/common_quality_{Mathf.Clamp(definition.Quality, 1, 7):00}");
                 Image icon = card.transform.Find("Big/Icon")?.GetComponent<Image>();
                 if (icon != null) { icon.sprite = resources.LoadFaBaoIcon(definition.Picture, out _); icon.preserveAspect = true; icon.color = Color.white; }
-                SetText(card.transform, "Big/Name", definition.Name ?? $"法宝 #{definition.Id}");
+                SetText(card.transform, "Big/Name", definition.Name ?? GameLanguage.ById("TXT_008850", definition.Id));
                 Button cardButton = card.GetComponent<Button>() ?? card.AddComponent<Button>();
                 Graphic cardGraphic = card.transform.Find("Big")?.GetComponent<Graphic>()
                     ?? card.GetComponentInChildren<Graphic>(true);
@@ -565,7 +569,7 @@ namespace ProjectX.UI
             if (panel == null) return null;
             Transform existing = panel.Find("RuntimeDescription");
             if (existing != null) return existing.GetComponent<Text>();
-            GameObject go = new GameObject("RuntimeDescription", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject go = new GameObject("RuntimeDescription", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = go.GetComponent<RectTransform>(); rect.SetParent(panel, false);
             rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f); rect.pivot = new Vector2(0f, 1f);
             rect.anchoredPosition = new Vector2(39f, -170f); rect.sizeDelta = new Vector2(300f, 340f);

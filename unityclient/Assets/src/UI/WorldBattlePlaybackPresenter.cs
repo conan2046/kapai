@@ -1832,7 +1832,7 @@ namespace ProjectX.UI
         private static Text CreateText(Transform parent, string name, Vector2 anchor, Vector2 size, int fontSize,
             Color color, TextAnchor alignment)
         {
-            GameObject value = new GameObject(name, typeof(RectTransform), typeof(Text));
+            GameObject value = new GameObject(name, typeof(RectTransform), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = value.GetComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = rect.anchorMax = anchor;

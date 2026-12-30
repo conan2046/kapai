@@ -293,7 +293,7 @@ namespace ProjectX.UI
         {
             if (index < historyRows.Count) return historyRows[index];
             GameObject node = new GameObject($"HappyWheelHistoryRow{index + 1}",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LayoutElement));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel), typeof(LayoutElement));
             node.transform.SetParent(personalRecordContent, false);
             Text row = node.GetComponent<Text>();
             if (personalRecordTemplate != null)

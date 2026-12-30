@@ -69,37 +69,22 @@ namespace ProjectX.Core
             "ProjectX.Check.Desktop.Realm");
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern int GetWindowLong(IntPtr hwnd,int index);
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern IntPtr FindWindowEx(IntPtr parent,IntPtr previous,string className,string title);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
-        static int checkedDesktopPopup;
-        static bool CheckDesktopPopup(bool tray)
+        static IntPtr CheckPanelWindow() => FindWindow("ProjectX.Island."+System.Diagnostics.Process.GetCurrentProcess().Id,
+            "ProjectX.Check.Desktop.QuickPanel");
+
+        static bool CheckDesktopButton(IntPtr window,string canvas,string path)
         {
-            IntPtr hwnd=CheckIslandWindow();
-            if(hwnd==IntPtr.Zero || !PostMessage(hwnd,tray?0x8001u:0x205u,IntPtr.Zero,tray?(IntPtr)0x205:IntPtr.Zero))return false;
-            int process=System.Diagnostics.Process.GetCurrentProcess().Id;
-            checkedDesktopPopup=0;
-            System.Threading.ThreadPool.QueueUserWorkItem(_=>{
-                for(int i=0;i<50;i++)
-                {
-                    System.Threading.Thread.Sleep(40);
-                    IntPtr menu=IntPtr.Zero;
-                    while((menu=FindWindowEx(IntPtr.Zero,menu,"#32768",null))!=IntPtr.Zero)
-                    {
-                        GetWindowThreadProcessId(menu,out uint pid);
-                        if(pid!=process || !IsWindowVisible(menu))continue;
-                        System.Threading.Interlocked.Exchange(ref checkedDesktopPopup,1);
-                        PostMessage(menu,0x102,(IntPtr)'p',IntPtr.Zero);
-                        System.Threading.Thread.Sleep(420);
-                        if(IsWindowVisible(menu))PostMessage(hwnd,0x1F,IntPtr.Zero,IntPtr.Zero);
-                        return;
-                    }
-                }
-                PostMessage(hwnd,0x1F,IntPtr.Zero,IntPtr.Zero);
-            });
-            return true;
+            var root=GameObject.Find("DesktopStage/"+canvas);
+            if(!root || !IsWindowVisible(window))return false;
+            var button=root.transform.Find(path) as RectTransform;
+            var camera=root.GetComponent<Canvas>().worldCamera;
+            if(!button || !button.gameObject.activeInHierarchy || !camera || !camera.targetTexture)return false;
+            Vector2 pos=RectTransformUtility.WorldToScreenPoint(camera,button.TransformPoint(button.rect.center));
+            int x=Mathf.RoundToInt(pos.x),y=camera.targetTexture.height-1-Mathf.RoundToInt(pos.y);
+            var at=(IntPtr)((y<<16)|(x&65535));
+            return PostMessage(window,0x201,(IntPtr)1,at) && PostMessage(window,0x202,IntPtr.Zero,at);
         }
+
         bool DesktopCheckKey(int key)
         {
             IntPtr hwnd=CheckIslandWindow();
@@ -189,13 +174,16 @@ namespace ProjectX.Core
                     if (desktop == null || !IsWindowVisible(CheckIslandWindow())) break;
                     yield return new WaitForSecondsRealtime(1.2f);
                     Debug.Log($"[DesktopCheck] active={DesktopActive} canStart={CanDesktopFight} world={services.World.CurrentChapterId} status={desktop?.BattleStatus}");
-                    if (!CheckDesktopFrame(desktop.IsIsland?"Island":"Meditation") || !DesktopCheckKey(0x5053)) break;
-                    phase="desktop-island";
-                }
-                else if (phase=="desktop-island")
-                {
+                    if (!CheckDesktopFrame("Meditation"))break;
+                    if (!CheckDesktopButton(CheckIslandWindow(),"Meditation","Lotus"))break;
+                    yield return new WaitForSecondsRealtime(.4f);
+                    if (!CheckDesktopButton(CheckIslandWindow(),"Meditation","Shortcuts/Residence"))break;
                     yield return new WaitForSecondsRealtime(.85f);
-                    if (desktop==null || !CheckDesktopFrame(desktop.IsIsland?"Island":"Meditation") || !DesktopCheckKey(0x5053)) break;
+                    if (desktop==null || !desktop.PageVisible || !IsDongFuOpen || !IsWindowVisible(CheckIslandWindow())
+                        || Screen.fullScreen || Screen.width!=1334 || Screen.height!=750
+                        || GameObject.Find("DesktopStage/Meditation/Shortcuts") || !CheckClick("CloseBtn"))break;
+                    yield return new WaitForSecondsRealtime(.5f);
+                    if (!DesktopActive || services.UiStack.Current!=mainView)break;
                     if(!DesktopCheckKey(0x5051))break;
                     phase="desktop-hide";
                 }
@@ -234,30 +222,41 @@ namespace ProjectX.Core
                     if(desktop==null)break;
                     if(DesktopBusy || desktopStop)continue;
                     Debug.Log("[DesktopCheck] stop "+DesktopReport());
-                    if(!CheckDesktopPopup(false))break;
+                    var hero=CheckIslandWindow();
+                    const string canvas="Meditation";
+                    if(!PostMessage(hero,0x205,IntPtr.Zero,IntPtr.Zero) || !PostMessage(hero,0x8001,IntPtr.Zero,(IntPtr)0x205))break;
+                    yield return new WaitForSecondsRealtime(.4f);
+                    if(IsWindowVisible(CheckPanelWindow()) || GameObject.Find("DesktopStage/"+canvas+"/Shortcuts"))break;
+                    if(!CheckDesktopButton(hero,canvas,"Lotus"))break;
+                    yield return new WaitForSecondsRealtime(.4f);
+                    if(!CheckDesktopButton(hero,canvas,"Shortcuts/Desktop"))break;
+                    yield return new WaitForSecondsRealtime(.85f);
+                    if(desktop==null || !desktop.PageVisible || !IsSettingsOpen || !IsWindowVisible(hero)
+                        || Screen.fullScreen || Screen.width!=1334 || Screen.height!=750
+                        || GameObject.Find("DesktopStage/Meditation/Shortcuts") || !CheckClick("DesktopMode"))break;
                     phase="desktop-popup";
                 }
                 else if (phase=="desktop-popup")
                 {
-                    yield return new WaitForSecondsRealtime(.8f);
+                    yield return new WaitForSecondsRealtime(.6f);
+                    if(desktop==null || !CheckDesktopButton(CheckPanelWindow(),"QuickPanel","Home/Pass"))break;
+                    yield return new WaitForSecondsRealtime(.5f);
                     bool locked=(GetWindowLong(CheckIslandWindow(),-20)&0x20)!=0;
-                    Debug.Log($"[DesktopCheck] nativePopup={checkedDesktopPopup} clickThrough={locked} {desktop?.Diagnostics}");
-                    if (checkedDesktopPopup==0 || desktop==null)break;
-                    if(locked)
-                    {
-                        if(!CheckDesktopPopup(true))break;
-                        yield return new WaitForSecondsRealtime(1);
-                        bool unlocked=(GetWindowLong(CheckIslandWindow(),-20)&0x20)==0;
-                        Debug.Log($"[DesktopCheck] trayPopup={checkedDesktopPopup} unlocked={unlocked}");
-                        if(!unlocked)break;
-                    }
+                    Debug.Log($"[DesktopCheck] panel clickThrough={locked} {desktop?.Diagnostics}");
+                    if(!locked || IsWindowVisible(CheckPanelWindow()) || !PostMessage(CheckIslandWindow(),0x8001,IntPtr.Zero,(IntPtr)0x202))break;
+                    yield return new WaitForSecondsRealtime(.6f);
+                    if(!CheckDesktopButton(CheckPanelWindow(),"QuickPanel","Home/Pass"))break;
+                    yield return new WaitForSecondsRealtime(.5f);
+                    bool unlocked=(GetWindowLong(CheckIslandWindow(),-20)&0x20)==0;
+                    Debug.Log($"[DesktopCheck] tray panel unlocked={unlocked}");
+                    if(!unlocked || IsWindowVisible(CheckPanelWindow()))break;
                     if(!DesktopCheckKey(0x5052))break;
                     phase="desktop-return";
                 }
                 else if (phase=="desktop-return")
                 {
                     yield return new WaitForSecondsRealtime(2);
-                    if(DesktopActive || CheckIslandWindow()!=IntPtr.Zero || services.UiStack.Current!=mainView || !EventSystem.current || !EventSystem.current.enabled || WorldChainRunning)break;
+                    if(DesktopActive || CheckIslandWindow()!=IntPtr.Zero || CheckPanelWindow()!=IntPtr.Zero || services.UiStack.Current!=mainView || !EventSystem.current || !EventSystem.current.enabled || WorldChainRunning)break;
                     if(!CheckClick("Head") && !CheckClick("btn_jingjie"))break;
                     phase="pass";
                 }

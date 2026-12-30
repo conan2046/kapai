@@ -209,6 +209,7 @@ namespace ProjectX.UI
                 if (prefab == null)
                     throw new InvalidOperationException("Unity-native Task claimable effect Prefab is missing.");
                 GameObject instance = UnityEngine.Object.Instantiate(prefab, host, false);
+                LocalizedLabel.Bind(instance);
                 instance.name = "RuntimeClaimableEffect";
                 RectTransform rect = instance.GetComponent<RectTransform>();
                 rect.anchoredPosition = Vector2.zero;
@@ -285,7 +286,7 @@ namespace ProjectX.UI
 
         private static Text CreateText(Transform parent, string name, int size, TextAnchor alignment)
         {
-            var gameObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            var gameObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             gameObject.transform.SetParent(parent, false);
             RectTransform rect = gameObject.GetComponent<RectTransform>();
             rect.anchorMin = Vector2.zero;

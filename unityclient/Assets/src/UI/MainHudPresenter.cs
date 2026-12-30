@@ -11,6 +11,8 @@ namespace ProjectX.UI
     {
         private const int StaminaLimit = 100;
         private readonly UnityUiView view;
+        private readonly List<Transform> englishBanners = new List<Transform>();
+        private readonly Text englishLevel;
         private readonly UnityUiView chatView;
         private readonly PlayerStore player;
         private readonly CurrencyStore currencies;
@@ -69,6 +71,10 @@ namespace ProjectX.UI
             stablePrompts = promptBindings.StablePrompts;
             nameText = RequireText(view, "Layer/Main_UI/Head/name_bg/name", "name");
             levelText = RequireText(view, "Layer/Main_UI/Head/bg_Level/Value", "level");
+            englishLevel = levelText.transform.parent.Find("EnglishLevel")?.GetComponent<Text>();
+            foreach (var child in view.GameObject.GetComponentsInChildren<RectTransform>(true))
+                if (child.name == "EnglishBanner") englishBanners.Add(child);
+            SetHudLanguage();
             vipText = RequireText(view, "Layer/Main_UI/Head/bg_VIP/Value", "VIP");
             powerText = RequireText(view, "Layer/Main_UI/Head/bg_CombatEffetiveness/Value", "power");
             goldText = RequireText(view, "Layer/Main_UI/ButtonGroup6/Icon_jinbi/NumBg/Num", "gold");
@@ -207,6 +213,7 @@ namespace ProjectX.UI
                 mainRole = anchor.GetComponent<RoleSpinePortrait>() ?? anchor.gameObject.AddComponent<RoleSpinePortrait>();
                 realm.Changed += Render;
             }
+            GameLanguage.Changed += SetHudLanguage;
             player.Changed += Render;
             currencies.Changed += Render;
             chat.Changed += RenderChatSummary;
@@ -222,9 +229,35 @@ namespace ProjectX.UI
         public string VisibleRedDotSummary => string.Join(",", stablePrompts
             .Where(prompt => prompt.activeInHierarchy).Select(prompt => prompt.transform.parent.name));
 
+        // The unlock refresh and the language switch must preserve the same visibility.
+        public static void SetBannerVisible(Transform root, bool visible)
+        {
+            Transform original = root.Find("bg");
+            Transform alt = root.Find("EnglishBanner");
+            bool useEnglish = alt != null && LanguageCatalog.Wide;
+            if (original != null) original.gameObject.SetActive(visible && !useEnglish);
+            if (alt != null) alt.gameObject.SetActive(visible && useEnglish);
+        }
+
+        private void SetHudLanguage()
+        {
+            bool english = LanguageCatalog.Wide;
+            foreach (var sign in englishBanners)
+            {
+                if (sign == null) continue;
+                var original = sign.parent.Find("bg");
+                SetBannerVisible(sign.parent, sign.gameObject.activeSelf || original.gameObject.activeSelf);
+            }
+            if (englishLevel == null) return;
+            levelText.gameObject.SetActive(!english);
+            englishLevel.gameObject.SetActive(english);
+        }
+
         public void Render()
         {
             nameText.text = player.Name ?? string.Empty;
+            if (englishLevel != null)
+                englishLevel.text = "Lv. " + (realm?.HasAuthoritativeState == true ? realm.CurrentId : player.Level);
             levelText.text = realm?.HasAuthoritativeState == true ? realmConfig.Get(realm.CurrentId).Name : CultivationDisplay.Name(player.Level);
             levelText.horizontalOverflow = HorizontalWrapMode.Overflow;
             vipText.text = "贵族" + player.VipLevel;
@@ -395,6 +428,7 @@ namespace ProjectX.UI
         {
             if (realm != null) realm.Changed -= Render;
             if (mainRole != null) mainRole.Clear();
+            GameLanguage.Changed -= SetHudLanguage;
             player.Changed -= Render;
             currencies.Changed -= Render;
             chat.Changed -= RenderChatSummary;

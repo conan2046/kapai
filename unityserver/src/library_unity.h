@@ -14,6 +14,7 @@ struct SUnityLibraryState {
 class CUnityLibraryService {
 public:
     static void Load(CUser* user);
+    static bool HasCompleteSet(CUser* user);
     static void Handle(CUser* user, unsigned char operation, const std::string& payload);
     static void Obtained(CUser* user, int itemId, int count);
     static void Sync(CUser* user);

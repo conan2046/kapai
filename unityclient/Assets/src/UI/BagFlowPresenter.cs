@@ -371,7 +371,7 @@ namespace ProjectX.UI
             if (importedValue != null) importedValue.gameObject.SetActive(false);
             if (importedPlaceholder != null) importedPlaceholder.gameObject.SetActive(false);
             GameObject display = new GameObject("RuntimeInputDisplay",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform displayRect = display.GetComponent<RectTransform>();
             RectTransform inputRect = inputNode.GetComponent<RectTransform>();
             displayRect.SetParent(inputNode.transform.parent, false);
@@ -828,7 +828,7 @@ namespace ProjectX.UI
 
             Transform oldEffects = section.transform.Find("RuntimeSuitEffects");
             GameObject effects = oldEffects != null ? oldEffects.gameObject
-                : new GameObject("RuntimeSuitEffects", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+                : new GameObject("RuntimeSuitEffects", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform effectsRect = effects.GetComponent<RectTransform>();
             effectsRect.SetParent(section.transform, false);
             effectsRect.anchorMin = new Vector2(0f, 0f);
@@ -887,7 +887,7 @@ namespace ProjectX.UI
             icon.sprite = resources.LoadEquipmentIcon(definition.Picture);
             icon.preserveAspect = true;
 
-            GameObject nameObject = new GameObject("Name", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject nameObject = new GameObject("Name", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform nameRect = nameObject.GetComponent<RectTransform>();
             nameRect.SetParent(parent, false);
             nameRect.anchorMin = nameRect.anchorMax = new Vector2(0.5f, 1f);

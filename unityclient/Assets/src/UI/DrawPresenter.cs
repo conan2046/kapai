@@ -161,6 +161,12 @@ namespace ProjectX.UI
         public int PreviewRenderedCount => previewContent == null ? 0 : previewContent.childCount;
         public byte PreviewPoolKind => previewPoolKind;
         public bool IsPreviewHeroDetailVisible => heroPreviewFrame != null && heroPreviewFrame.activeSelf;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        public Transform DesktopPreviewFrame => IsPreviewHeroDetailVisible ? heroPreviewFrame.transform
+            : previewFrame && previewFrame.activeSelf ? previewFrame.transform : null;
+        public Transform DesktopPreviewContent => IsPreviewHeroDetailVisible
+            ? heroPreviewView.GameObject.transform : previewView.GameObject.transform;
+#endif
         public bool ScrollPreviewToEnd()
         {
             ScrollRect scroll = previewNativeScroll ?? previewScroll;
@@ -706,13 +712,13 @@ namespace ProjectX.UI
                 Transform ten = FindNamed(popup, "Btn_Recruit_1");
                 bool isFree = pool.FreeTimes > 0 && cd == 0;
                 RenderPoolButton(pool, single, ten, isFree, cd);
-                SetNamedText(popup, "Description1", $"招募送{GiftSoul(pool.Kind)}{SoulName}");
+                SetNamedText(popup, "Description1", GameLanguage.ById("TXT_006863", GiftSoul(pool.Kind), GameLanguage.Translate(SoulName)));
                 SetNamedText(popup, "Description2", GuaranteeText(pool));
                 string next = pool.Chapter < 2 ? "" : pool.Chapter < 5 ? "通关第5章开启心愿" : pool.Chapter < 15 ? "通关第15章解锁红将" :
                     pool.Chapter < 37 ? "通关第37章解锁金将" : pool.Chapter < 73 ? "通关第73章提升金将概率" : pool.Chapter < 100 ? "通关第100章提升金将概率" : "全部神将已开放";
                 string quality = string.Join("  ", Enumerable.Range(4,4).Where(q => pool.Weight[q] > 0)
-                    .Select(q => $"{"紫橙红金"[q-4]}{pool.Weight[q]}%"));
-                SetNamedText(popup, "RecruitRates", $"整将20% · 其余为碎片\n{quality}\n{next}");
+                    .Select(q => GameLanguage.Translate("紫橙红金"[q-4].ToString()) + (GameLanguage.Current == GameLanguage.English ? " " : "") + pool.Weight[q] + "%"));
+                SetNamedText(popup, "RecruitRates", GameLanguage.ById("TXT_007412", quality, GameLanguage.Translate(next)).TrimEnd());
                 if (previewFrame.activeSelf && previewPoolKind == 2 && pool.Chapter >= 5 &&
                     previewWishKey != string.Join(",", pool.Wish))
                     SelectPreviewPool(2);
@@ -785,8 +791,8 @@ namespace ProjectX.UI
         private static string GuaranteeText(DrawPoolRecord pool)
         {
             if (pool.Chapter < 2) return "通关第2章解锁橙将";
-            return "保底  " + string.Join("  ", Enumerable.Range(5, 3).Where(q => pool.Weight[q] > 0)
-                .Select(q => $"{"紫橙红金"[q-4]}{pool.Remaining[q]}抽"));
+            return GameLanguage.Translate("保底") + "  " + string.Join("  ", Enumerable.Range(5, 3).Where(q => pool.Weight[q] > 0)
+                .Select(q => GameLanguage.ById("TXT_000776", GameLanguage.Translate("紫橙红金"[q-4].ToString()), pool.Remaining[q])));
         }
 
         private void HideResult()
@@ -1576,7 +1582,7 @@ namespace ProjectX.UI
 
         private static Text CreateText(Transform parent, string name, Vector2 min, Vector2 max, int size, TextAnchor alignment)
         {
-            var go = new GameObject(name, typeof(RectTransform), typeof(Text));
+            var go = new GameObject(name, typeof(RectTransform), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = go.GetComponent<RectTransform>();
             rect.SetParent(parent, false); rect.anchorMin = min; rect.anchorMax = max;
             rect.offsetMin = rect.offsetMax = Vector2.zero;

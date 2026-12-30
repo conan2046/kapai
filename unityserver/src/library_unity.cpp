@@ -84,6 +84,16 @@ void Package(CUser* u) { CNetMessage m;m.SetType(PRO_ROLE_PACKAGE);u->MakePack(m
 void Refresh(CUser* u) { for(uint8 i=1;i<=5;++i)u->UpdateZhenFaPetInfo(i); }
 }
 
+bool CUnityLibraryService::HasCompleteSet(CUser* u)
+{
+    if(!u->m_unityLibrary.ready)return false;
+    const auto& config=Definitions();
+    for(int reward:u->m_unityLibrary.rewards){
+        const auto it=config.rewards.find(reward);
+        if(it!=config.rewards.end()&&it->second.kind=="complete")return true;
+    }
+    return false;
+}
 void CUnityLibraryService::Load(CUser* u) {
     boost::recursive_mutex::scoped_lock lock(u->m_mutex);
     u->m_unityLibrary=SUnityLibraryState();CGetDbConnect connection;auto* db=connection.GetDbConnect();if(!db||!db->IsSqlite())return;bool transaction=false;

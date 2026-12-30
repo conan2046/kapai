@@ -232,7 +232,7 @@ namespace
 			char** changed = ok ? pDb->GetRow() : NULL;
 			ok = changed && changed[0] && atoi(changed[0]) == 1;
 		}
-		if(!ok || !GlobalEventJournal::EnqueueGenerated(pDb,roleId,"fish_catch",FishCatch,1,fishId) || !pDb->Query("COMMIT"))
+		if(!ok || !GlobalEventJournal::EnqueueGenerated(pDb,roleId,result.discarded?"fish_catch":"fish_landed",FishCatch,1,fishId) || !pDb->Query("COMMIT"))
 		{
 			pDb->Query("ROLLBACK");
 			return false;

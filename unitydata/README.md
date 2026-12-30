@@ -1,5 +1,18 @@
 # Unity 独立数据
 
+## 游戏多语言
+
+正式维护源为 `unitydata/excel/localization.xlsx`。在 Unity 的 Tools → ProjectX → 多语言菜单中，先提取新增文字，关闭 Excel 后再执行校验并导出。运行文件为 `Assets/Resources/ProjectXData/Localization/Catalog.txt`，请勿直接修改。语种设置独立于存档。
+
+- Texts 表保留四行表头。id 和 schinese 原文是查找键。翻译人员只需维护语言列，中文原文发生变化时先更新原业务表或 UI，再重新提取。相同原文共用一条，旧记录保留。手动定稿可将 origin 改成“已校对”。source 为提取时的来源样例，最多三处。
+- 新文案可使用 `GameLanguage.ById("TXT_011465")`。需要动态参数时使用编号占位符。翻译时保留所有花括号、百分号指令和颜色标记，不能把变量改成固定数值。
+- 在 Languages 追加语种，填写 Steam 语言代码、本地显示名称、逗号分隔的别名、Unity 系统语言、启用标志、是否横排。Texts 末尾追加同名列，前四行依次为语言代码、CLIENT、显示名、string。草稿语种可先填 0 停用。简中作为首个启用语种。新语种需检查字体、排版、组合文案与 Steam 支持。
+
+- 扫描覆盖 Unity 预制体、场景、运行时 C#、客户端 Lua、ProjectXData 配置、题库和指定服务端配置、脚本及提示。包含备用、旧界面和共用配置。扫描不决定玩法开放状态。图片内文字、玩家输入、未暴露为中文字符串的动态拼接不在静态覆盖保证内。菜单「检查未收录原文」比较当前扫描结果与 Excel，不改表。
+- “沿用”为原英文词典，“定译”为本次直接编写的英文，“术语”为规则生成或术语复用，“音译”为拼音，“初译”为离线机器草稿。繁中由 OpenCC 1.1.9 配合本项目词汇转换。开放新语种前需核对文本语义、标签、固定界面宽度与 Steam 客户端的实际选择。
+- 离线英译使用 Argos Translate 的中文到英文 1.9 包，源自 Jörg Tiedemann 和 Santhosh Thottingal 的 [OPUS-MT](https://huggingface.co/Helsinki-NLP/opus-mt-zh-en)（2020，CC BY 4.0）。项目只保留结果和人工调整，不携带模型。OpenCC 来源及许可证见客户端 Localization/OpenCC。
+
+
 本目录是 Unity 版本独立维护的数据根目录，不读取或反向覆盖 `concept/data/excel`、`client/ProjectX/src/ConfigData`、`server/config`。
 
 ## 当前客户端链路

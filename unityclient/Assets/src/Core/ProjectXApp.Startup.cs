@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.IO;
 using System.Linq;
 using ProjectX.Data;
@@ -252,7 +251,7 @@ namespace ProjectX.Core
                 onStaminaClaimRefresh = services.Lua.GetFunction("OnStaminaClaimRefresh");
                 onResourceRecoveryClicked = services.Lua.GetFunction("OnResourceRecoveryClicked");
                 onFundsClicked = services.Lua.GetFunction("OnFundsClicked");
-                StartCoroutine(RunUnityStartup());
+                using (LuaFunction begin = services.Lua.GetFunction("Begin")) CallLua(begin, "Bootstrap.Begin");
             }
             catch (Exception exception)
             {
@@ -283,7 +282,12 @@ namespace ProjectX.Core
                     () => services?.State.Change(AppState.ShuttingDown, "ProjectXApp destroyed"),
                     () => services?.Network.Dispose(),
                     () => services?.Dispose());
-                if (Instance == this) Instance = null;
+                if (Instance == this)
+                {
+                    GameLanguage.Shutdown();
+                    SteamPlatform.Shutdown();
+                    Instance = null;
+                }
                 foreach (Exception error in errors)
                     ClientLog.Error("Core", "Runtime shutdown step failed", error.ToString());
             }
@@ -538,7 +542,11 @@ namespace ProjectX.Core
             }
             Instance = this;
             DontDestroyOnLoad(gameObject);
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (OfflineCheckRoot() == null) SteamPlatform.Initialize();
+#endif
             ResourceLoader.Configure(new UnityResourceLoader());
+            GameLanguage.Initialize(SteamPlatform.Language);
             AppLaunchOptions launchOptions = AppLaunchOptions.Current();
             singlePlayerSaves = new SinglePlayerSaveService(ResolveSinglePlayerSaveRoot());
             InitializeApplication(launchOptions);
@@ -584,6 +592,10 @@ namespace ProjectX.Core
 
         private void Update()
         {
+            string warning = activeGameplay?.TakeAchievementWarning();
+            if (warning != null) UnityEngine.Debug.LogWarning(warning);
+            SteamAchievements.Observe(activeGameplay?.TakeAchievementFacts());
+            SteamPlatform.Tick();
             services?.Tick();
             TickUiVisits();
             TickStory();
@@ -605,15 +617,12 @@ namespace ProjectX.Core
             if (!DesktopActive && Input.GetKeyDown(KeyCode.Escape)) HandleBack();
         }
 
-        private IEnumerator RunUnityStartup()
+        private void ShowSlotPreparation(Canvas canvas, bool startNew)
         {
-            Canvas canvas = FindObjectOfType<Canvas>();
-            if (canvas == null) { Fail("Startup Canvas was not found."); yield break; }
-            UnityUiView startupView = services.UiAssets.GetUnityOrCreate("StartupLayer", ResolveUiViewport(canvas));
-            startupPresenter = new StartupPresenter(startupView);
-            SetStatus("LogoScene -> GameScene preload sequence.");
-            yield return startupPresenter.Play();
-            using (LuaFunction begin = services.Lua.GetFunction("Begin")) CallLua(begin, "Bootstrap.Begin");
+            startupPresenter?.Dispose();
+            startupPresenter = new StartupPresenter(
+                services.UiAssets.GetUnityOrCreate("StartupLayer", ResolveUiViewport(canvas)));
+            startupPresenter.ShowSlotPreparation(startNew ? "正在创建新的回忆…" : "正在读取旧的回忆…");
         }
 
         private void HandleGameplayFailure(string detail)

@@ -9,6 +9,8 @@
 - 编辑器检查 `.local/gameplay-build/Debug/ProjectXGameplay.dll`。逻辑库缺失或源文件更新时，由 `EditorLocalServerBuildGuard` 调用 `unityserver/tools/Build-UnityServer.ps1 -Embedded`。可在「Tools → ProjectX 应用 → 验证单机存档隔离」执行临时数据库测试。
 - 「Tools → ProjectX 应用 → 构建 Steam Windows 包」生成 `.local/steam-build/ProjectX/ProjectX.exe`，并将 Release 逻辑库、依赖、游戏配置、脚本和 SQLite 初始结构放到 `ProjectX_Data/StreamingAssets/ProjectXGameplay/`。运行时保留完整目录。
 - 每个档位在 `Application.persistentDataPath/Saves/Slot01` 至 `Slot10` 下单独维护 `metadata.json` 和 `projectx.db`。另存会复制当前角色和进度。首次创角完成前的草稿不会成为可选存档。
+- Windows 包使用 AppID `4951990`，构建前需在 `tools/steamworks_sdk_165/sdk/` 放置 Steamworks 1.65。构建器将签发的 Win64 `steam_api64.dll` 放到 `ProjectX.exe` 旁。编辑器和隔离离线检查不初始化 Steam。平台不可用时仍走单机存档。
+- 本地联调时先登录拥有开发者许可的 Steam 客户端。在独立测试目录中用仅含数字 `4951990` 的 `steam_appid.txt` 提供 AppID，以该目录为工作目录启动 `ProjectX.exe`，检查 Player 日志中的 `[Steam] Ready`。Steam 客户端启动的正式包由平台提供 AppID，禁止上传这个文本文件。上传时以可执行文件所在目录为根，使用 Windows Depot `4951992`。
 - 单机验证从「新的开始」或「旧的回忆」进入。发布依赖可通过 `SinglePlayerAsyncLifecycleTests.BeginPackaged()` 单独检查，使用临时目录，不发布游戏。
 
 ## 历史迁移验收的固定账号夹具

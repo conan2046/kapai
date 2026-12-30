@@ -293,7 +293,7 @@ namespace ProjectX.UI
         {
             if (root.Find("RuntimeTitle") != null) return;
             Text source = root.Find("Item/Item/Namebg/Name")?.GetComponent<Text>();
-            GameObject go = new GameObject("RuntimeTitle", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            GameObject go = new GameObject("RuntimeTitle", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             RectTransform rect = go.GetComponent<RectTransform>(); rect.SetParent(root, false);
             rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f); rect.pivot = new Vector2(0f, 1f);
             rect.anchoredPosition = new Vector2(150f, -10f); rect.sizeDelta = new Vector2(260f, 54f);

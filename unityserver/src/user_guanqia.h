@@ -258,6 +258,7 @@ public:
 
 	int GetShiLianCnt(uint8 type, bool part);
 	int GetLieZhuanCnt(bool part);
+	bool FirstBiographyCleared() const { return m_lzGuanQia.curMapIdx > 0; }
 #ifdef _DEBUG
 	void GuanQiaGM(CUser* pUser, uint8 type, uint16 num);
 #endif // _DEBUG

@@ -975,7 +975,8 @@ namespace ProjectX.UI
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/Name", item.Definition.Name);
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/Name/addnum", $"+{currentLevel}");
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/level_text", "等级：");
-            SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/level_text/levelnum", $"{currentLevel}级");
+            SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/level_text/levelnum",
+                GameLanguage.Current == GameLanguage.English ? currentLevel.ToString() : $"{currentLevel}级");
             GameObject cultivateIconObject = HeroEquipmentNodeIds.Get(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/equip");
             ApplyIcon(cultivateIconObject?.GetComponent<Image>(), item);
             if (cultivateIconObject != null)
@@ -1241,7 +1242,8 @@ namespace ProjectX.UI
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/Name", item.Definition.Name);
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/Name/addnum", $"+{item.RefineLevel}");
             SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/level_text", "等级：");
-            SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/level_text/levelnum", $"{item.StrengthLevel}级");
+            SetBoundText(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/level_text/levelnum",
+                GameLanguage.Current == GameLanguage.English ? item.StrengthLevel.ToString() : $"{item.StrengthLevel}级");
             GameObject mainIconObject = HeroEquipmentNodeIds.Get(cultivateView, "Layer/zhuangbeiyangchengUI/zhuangbei/equip");
             ApplyIcon(mainIconObject?.GetComponent<Image>(), item);
             if (mainIconObject != null)
@@ -2170,7 +2172,7 @@ namespace ProjectX.UI
             if (label == null)
             {
                 GameObject labelObject = new GameObject("RuntimeLabel",
-                    typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+                    typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
                 RectTransform rect = labelObject.GetComponent<RectTransform>();
                 rect.SetParent(target.transform, false);
                 rect.anchorMin = Vector2.zero;

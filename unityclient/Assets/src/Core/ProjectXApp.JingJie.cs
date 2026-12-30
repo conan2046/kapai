@@ -360,6 +360,9 @@ namespace ProjectX.Core
 
         public bool BeginJingJieUpgrade()
         {
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if(DesktopActive)return CanDesktopUpgrade && services.JingJie.BeginUpgrade();
+#endif
             EnsureJingJieBridge();
             return jingJieRenderBridge.TryBeginUpgrade();
         }
@@ -367,16 +370,24 @@ namespace ProjectX.Core
         public void CompleteJingJieUpgrade(int id, string serverMessage)
         {
             services.JingJie.FinishUpgrade();
-            if (jingJieConfig.TryGet(id, out JingJieDefinition definition))
-                ShowToast($"恭喜，境界提升至{definition.Name}", 3f);
-            else if (!string.IsNullOrWhiteSpace(serverMessage)) ShowToast(serverMessage, 3f);
+            if (!DesktopActive)
+            {
+                if (jingJieConfig.TryGet(id, out JingJieDefinition definition))
+                    ShowToast(GameLanguage.ById("TXT_006173", GameLanguage.Translate(definition.Name)), 3f);
+                else if (!string.IsNullOrWhiteSpace(serverMessage)) ShowToast(serverMessage, 3f);
+            }
             SetStatus($"JingJie /306 op=4 completed: id={id}.");
         }
 
         public void FailJingJieUpgrade(string message)
         {
             services.JingJie.FinishUpgrade();
-            ShowToast(string.IsNullOrWhiteSpace(message) ? "境界突破失败" : message, 3f);
+            string reason=string.IsNullOrWhiteSpace(message) ? "境界突破失败" : message;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if(DesktopActive)desktop.Note(reason);
+            else
+#endif
+                ShowToast(reason, 3f);
             SetStatus("JingJie /306 op=4 rejected by server.");
         }
 
@@ -476,6 +487,9 @@ namespace ProjectX.Core
         {
             Transform frame = oneLevelFrameView?.GameObject.transform;
             if (frame == null) return;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            desktopFrame?.HideSheets(preserved?.GameObject, preservedPreview?.GameObject);
+#endif
             foreach (Transform child in frame)
                 if (child.name.StartsWith("DynamicUi_", StringComparison.Ordinal)
                     && child.gameObject != preserved?.GameObject

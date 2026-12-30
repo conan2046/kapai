@@ -16,6 +16,7 @@ namespace ProjectX.UI
         public const string ResolutionWidthKey = "ProjectX.Settings.ResolutionWidth";
         public const string ResolutionHeightKey = "ProjectX.Settings.ResolutionHeight";
         public const string FullScreenKey = "ProjectX.Settings.FullScreen";
+        private const string DisplayVersionKey = "ProjectX.Settings.DisplayVersion";
 
         private readonly UnityUiView view;
         private readonly OneLevelFrameCoordinator oneLevelFrame;
@@ -30,6 +31,7 @@ namespace ProjectX.UI
         private readonly Toggle effectsMuted;
         private readonly Slider effectsSlider;
         private readonly Dropdown resolutionDropdown;
+        private readonly Dropdown languageDropdown;
         private readonly Toggle fullScreenToggle;
         private readonly List<Vector2Int> resolutionOptions = new List<Vector2Int>();
         private readonly Button saveDisplayButton;
@@ -44,14 +46,16 @@ namespace ProjectX.UI
         private Button goldAddButton;
         private Button premiumAddButton;
         private bool refreshing;
-        private bool refreshingDisplay;
+        private readonly MonoBehaviour displayHost;
+        private readonly List<Vector2Int> configuredResolutions = new List<Vector2Int>();
+        private bool displayPending;
         private bool simulatePersistenceUnavailable;
         private bool simulateAudioUnavailable;
 
         public SettingsPresenter(UnityUiView view, OneLevelFrameCoordinator oneLevelFrame,
             PlayerStore player,
             CurrencyStore currencies, IUiResourceProvider resources, Action close, Action returnToLogin,
-            Action<string> setStatus, bool singlePlayerMode = false, Action saveGame = null,
+            Action<string> setStatus, MonoBehaviour displayHost, bool singlePlayerMode = false, Action saveGame = null,
             Action exitGame = null, Action desktopMode = null)
         {
             this.view = view ?? throw new ArgumentNullException(nameof(view));
@@ -61,6 +65,7 @@ namespace ProjectX.UI
             this.currencies = currencies ?? throw new ArgumentNullException(nameof(currencies));
             this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
             this.setStatus = setStatus ?? (_ => { });
+            this.displayHost = displayHost ?? throw new ArgumentNullException(nameof(displayHost));
             this.singlePlayerMode = singlePlayerMode;
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             if (singlePlayerMode && desktopMode != null)
@@ -79,6 +84,8 @@ namespace ProjectX.UI
 
             resolutionDropdown = Require<Dropdown>(view, "Layer/Panel/SystemBg/Resolution/Dropdown");
             fullScreenToggle = Require<Toggle>(view, "Layer/Panel/SystemBg/Resolution/FullScreen");
+            languageDropdown = Require<Dropdown>(view, "Layer/Panel/SystemBg/Resolution/Language");
+            languageDropdown.onValueChanged.AddListener(ChangeLanguage);
             BindDisplayControls();
             const string saveDisplayPath = "Layer/Panel/BtnList/Btn_6";
             saveDisplayButton = view.BindClickNode(ResolveNode(view, saveDisplayPath),
@@ -119,7 +126,7 @@ namespace ProjectX.UI
         public bool HasAllControls => closeButton != null && infoTabButton != null && settingsTabButton != null
             && staminaAddButton != null && goldAddButton != null && premiumAddButton != null
             && announcementButton != null && activationButton != null && returnToLoginButton != null
-            && resolutionDropdown != null && fullScreenToggle != null && saveDisplayButton != null
+            && resolutionDropdown != null && languageDropdown != null && fullScreenToggle != null && saveDisplayButton != null
             && resolutionOptions.Count > 0;
         public bool PremiumAddDisabled => premiumAddButton != null && !premiumAddButton.interactable;
 
@@ -141,13 +148,6 @@ namespace ProjectX.UI
             SetText(view, "Layer/Panel/SystemBg/ImageBg/Name", $"角色：{player.Name}");
             SetText(view, "Layer/Panel/SystemBg/ImageBg/ServerName", "存档：本地");
             SetText(view, "Layer/Panel/SystemBg/ImageBg/HeadIcon/Text_1", CultivationDisplay.Name(player.Level));
-            Text realmLabel = ResolveNode(view, "Layer/Panel/SystemBg/ImageBg/HeadIcon/Text_1")?.GetComponent<Text>();
-            if (realmLabel != null)
-            {
-                realmLabel.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 160f);
-                realmLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
-                realmLabel.verticalOverflow = VerticalWrapMode.Overflow;
-            }
             GameObject headObject = ResolveNode(view, "Layer/Panel/SystemBg/ImageBg/HeadIcon/HeadImage");
             Image head = headObject != null ? headObject.GetComponent<Image>() : null;
             if (head != null) head.sprite = resources.LoadPlayerRoundPortrait(player.Head);
@@ -279,114 +279,138 @@ namespace ProjectX.UI
 
         private void BindDisplayControls()
         {
-            resolutionOptions.Clear();
-            for (int index = 0; index < resolutionDropdown.options.Count; index++)
+            foreach (Dropdown.OptionData option in resolutionDropdown.options)
             {
-                string label = resolutionDropdown.options[index].text;
-                if (!TryParseResolution(label, out Vector2Int resolution))
-                    throw new InvalidOperationException($"Settings resolution option is invalid: {label}");
-                resolutionOptions.Add(resolution);
+                if (!TryParseResolution(option.text, out Vector2Int size))
+                    throw new InvalidOperationException($"Settings resolution option is invalid: {option.text}");
+                configuredResolutions.Add(size);
             }
-            if (resolutionOptions.Count == 0)
-                throw new InvalidOperationException("Settings resolution dropdown has no options.");
-
             resolutionDropdown.onValueChanged.RemoveAllListeners();
             fullScreenToggle.onValueChanged.RemoveAllListeners();
-            resolutionDropdown.onValueChanged.AddListener(NormalizePendingResolutionSelection);
-            fullScreenToggle.onValueChanged.AddListener(_ =>
-            {
-                if (!refreshingDisplay) setStatus("显示模式已修改，应用后生效。");
-            });
+            resolutionDropdown.onValueChanged.AddListener(_ => DisplaySelectionChanged());
+            fullScreenToggle.onValueChanged.AddListener(_ => DisplaySelectionChanged());
             RefreshDisplayControls();
+        }
+
+        private void DisplaySelectionChanged()
+        {
+            setStatus("点击“应用显示”使更改生效");
         }
 
         private void RefreshDisplayControls()
         {
-            bool hasSavedResolution = TryReadSavedDisplayPreferences(out Vector2Int savedResolution,
-                out bool savedFullScreen);
-            Vector2Int requested = hasSavedResolution
-                ? savedResolution
-                : new Vector2Int(Screen.width, Screen.height);
-            int selectedIndex = FindClosestResolutionIndex(requested, GetCurrentDisplayResolution());
-            refreshingDisplay = true;
-            resolutionDropdown.SetValueWithoutNotify(selectedIndex);
-            resolutionDropdown.RefreshShownValue();
-            fullScreenToggle.SetIsOnWithoutNotify(hasSavedResolution ? savedFullScreen : Screen.fullScreen);
-            refreshingDisplay = false;
+            Vector2Int display = GetCurrentDisplayResolution();
+            Vector2Int selected = ReadDisplayPreferences(display, out bool fullScreen);
+            PopulateResolutions(display, selected);
+            fullScreenToggle.SetIsOnWithoutNotify(fullScreen);
         }
 
-        private void NormalizePendingResolutionSelection(int requestedIndex)
+        private void PopulateResolutions(Vector2Int display, Vector2Int selected)
         {
-            if (refreshingDisplay) return;
-            if (requestedIndex < 0 || requestedIndex >= resolutionOptions.Count) return;
-
-            Vector2Int displayLimit = GetCurrentDisplayResolution();
-            int resolvedIndex = FindClosestResolutionIndex(resolutionOptions[requestedIndex], displayLimit);
-            Vector2Int requested = resolutionOptions[requestedIndex];
-            Vector2Int resolved = resolutionOptions[resolvedIndex];
-            if (resolvedIndex != requestedIndex)
+            // The desktop size is also a valid borderless render size on non-standard monitors.
+            var sizes = new HashSet<Vector2Int> { display, selected };
+            foreach (Vector2Int size in configuredResolutions)
+                if (size.x <= display.x && size.y <= display.y) sizes.Add(size);
+            foreach (Resolution mode in Screen.resolutions)
             {
-                refreshingDisplay = true;
-                resolutionDropdown.SetValueWithoutNotify(resolvedIndex);
-                resolutionDropdown.RefreshShownValue();
-                refreshingDisplay = false;
-                setStatus($"{requested.x} x {requested.y} 超过当前屏幕 {displayLimit.x} x {displayLimit.y}，已重置为 {resolved.x} x {resolved.y}，应用后生效。");
-                return;
+                if (mode.width >= 1280 && mode.width <= display.x && mode.height <= display.y
+                    && mode.width * 9 == mode.height * 16)
+                    sizes.Add(new Vector2Int(mode.width, mode.height));
             }
-            setStatus($"已选择 {resolved.x} x {resolved.y}，应用后生效。");
+
+            resolutionOptions.Clear();
+            resolutionOptions.AddRange(sizes);
+            resolutionOptions.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+            resolutionDropdown.ClearOptions();
+            resolutionDropdown.AddOptions(resolutionOptions.ConvertAll(size => $"{size.x} x {size.y}"));
+            resolutionDropdown.SetValueWithoutNotify(resolutionOptions.IndexOf(selected));
+            resolutionDropdown.RefreshShownValue();
         }
 
         private void SaveDisplaySelection()
         {
-            int requestedIndex = resolutionDropdown.value;
-            if (requestedIndex < 0 || requestedIndex >= resolutionOptions.Count) return;
+            if (displayPending || resolutionDropdown.value < 0 || resolutionDropdown.value >= resolutionOptions.Count)
+                return;
 
-            Vector2Int displayLimit = GetCurrentDisplayResolution();
-            int resolvedIndex = FindClosestResolutionIndex(resolutionOptions[requestedIndex], displayLimit);
-            Vector2Int resolved = resolutionOptions[resolvedIndex];
-            if (resolvedIndex != requestedIndex)
+            Vector2Int display = GetCurrentDisplayResolution();
+            Vector2Int size = SelectedResolution;
+            if (size.x > display.x || size.y > display.y)
             {
-                refreshingDisplay = true;
-                resolutionDropdown.SetValueWithoutNotify(resolvedIndex);
-                resolutionDropdown.RefreshShownValue();
-                refreshingDisplay = false;
+                // The window may have moved to a smaller monitor while the menu was open.
+                PopulateResolutions(display, display);
+                setStatus("屏幕已更换，请确认分辨率后重新应用");
+                return;
             }
-
+            bool fullScreen = fullScreenToggle.isOn;
             try
             {
                 if (simulatePersistenceUnavailable)
                     throw new InvalidOperationException("simulated persistence unavailable");
-                PlayerPrefs.SetInt(ResolutionWidthKey, resolved.x);
-                PlayerPrefs.SetInt(ResolutionHeightKey, resolved.y);
-                PlayerPrefs.SetInt(FullScreenKey, fullScreenToggle.isOn ? 1 : 0);
+                ApplyDisplay(size, fullScreen);
+                displayPending = true;
+                displayHost.StartCoroutine(ConfirmDisplay(size, fullScreen));
+            }
+            catch (Exception exception)
+            {
+                displayPending = false;
+                LastFailure = "显示设置应用失败：" + exception.Message;
+                setStatus(LastFailure);
+            }
+        }
+
+        private System.Collections.IEnumerator ConfirmDisplay(Vector2Int size, bool fullScreen)
+        {
+            // SetResolution takes effect after the frame. Never persist a mode Windows rejected.
+            float deadline = Time.realtimeSinceStartup + 2f;
+            bool applied;
+            do
+            {
+                yield return null;
+                applied = Screen.width == size.x && Screen.height == size.y
+                    && (Application.isEditor || Screen.fullScreen == fullScreen);
+            } while (!applied && Time.realtimeSinceStartup < deadline);
+
+            displayPending = false;
+            if (!applied)
+            {
+                LastFailure = $"切换失败，当前为 {Screen.width} x {Screen.height}，请尝试其他分辨率";
+                setStatus(LastFailure);
+                yield break;
+            }
+
+            try
+            {
+                PlayerPrefs.SetInt(ResolutionWidthKey, size.x);
+                PlayerPrefs.SetInt(ResolutionHeightKey, size.y);
+                PlayerPrefs.SetInt(FullScreenKey, fullScreen ? 1 : 0);
+                PlayerPrefs.SetInt(DisplayVersionKey, 1);
                 PlayerPrefs.Save();
-                FullScreenMode mode = fullScreenToggle.isOn
-                    ? FullScreenMode.FullScreenWindow
-                    : FullScreenMode.Windowed;
-                Screen.SetResolution(resolved.x, resolved.y, mode);
-                ApplyEditorGameViewResolution(resolved.x, resolved.y);
                 LastFailure = string.Empty;
-                setStatus($"显示设置已保存并生效：{resolved.x} x {resolved.y}（{(fullScreenToggle.isOn ? "全屏" : "窗口")}）。");
             }
             catch (Exception exception)
             {
                 LastFailure = "显示设置保存失败：" + exception.Message;
-                setStatus(LastFailure);
             }
+            setStatus(LastFailure.Length == 0
+                ? $"已应用 {size.x} x {size.y}（{(fullScreen ? "全屏" : "窗口")}）"
+                : LastFailure);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void ApplySavedDisplayPreferencesOnLaunch()
         {
-            if (Application.isBatchMode
-                || !TryReadSavedDisplayPreferences(out Vector2Int savedResolution, out bool savedFullScreen)) return;
-            Vector2Int displayLimit = GetCurrentDisplayResolution();
-            int width = Mathf.Min(savedResolution.x, displayLimit.x);
-            int height = Mathf.Min(savedResolution.y, displayLimit.y);
-            FullScreenMode mode = savedFullScreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
-            if (!Application.isEditor)
-                Screen.SetResolution(width, height, mode);
-            ApplyEditorGameViewResolution(width, height);
+            if (Application.isBatchMode) return;
+            if (Application.isEditor && !PlayerPrefs.HasKey(DisplayVersionKey)) return;
+            Vector2Int size = ReadDisplayPreferences(GetCurrentDisplayResolution(), out bool fullScreen);
+            ApplyDisplay(size, fullScreen);
+        }
+
+        private static void ApplyDisplay(Vector2Int size, bool fullScreen)
+        {
+            if (Application.isEditor)
+                ApplyEditorGameViewResolution(size.x, size.y);
+            else
+                Screen.SetResolution(size.x, size.y, fullScreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed);
         }
 
         private static void ApplyEditorGameViewResolution(int width, int height)
@@ -401,60 +425,28 @@ namespace ProjectX.UI
 #endif
         }
 
-        private static bool TryReadSavedDisplayPreferences(out Vector2Int resolution, out bool fullScreen)
+        private static Vector2Int ReadDisplayPreferences(Vector2Int display, out bool fullScreen)
         {
-            resolution = default;
-            fullScreen = Screen.fullScreen;
-            if (!PlayerPrefs.HasKey(ResolutionWidthKey) || !PlayerPrefs.HasKey(ResolutionHeightKey))
-                return false;
+            // Legacy settings persisted the window-derived size, even when a switch failed.
+            fullScreen = true;
+            if (PlayerPrefs.GetInt(DisplayVersionKey, 0) != 1) return display;
             int width = PlayerPrefs.GetInt(ResolutionWidthKey, 0);
             int height = PlayerPrefs.GetInt(ResolutionHeightKey, 0);
-            if (width <= 0 || height <= 0) return false;
-            resolution = new Vector2Int(width, height);
-            fullScreen = PlayerPrefs.GetInt(FullScreenKey, Screen.fullScreen ? 1 : 0) != 0;
-            return true;
-        }
-
-        private int FindClosestResolutionIndex(Vector2Int requested, Vector2Int displayLimit)
-        {
-            int bestIndex = -1;
-            long bestDistance = long.MaxValue;
-            for (int index = 0; index < resolutionOptions.Count; index++)
-            {
-                Vector2Int option = resolutionOptions[index];
-                if (option.x > displayLimit.x || option.y > displayLimit.y) continue;
-                long distance = ResolutionDistance(option, requested);
-                if (distance >= bestDistance) continue;
-                bestDistance = distance;
-                bestIndex = index;
-            }
-            if (bestIndex >= 0) return bestIndex;
-
-            // Extremely small displays may not fit even the smallest configured option.
-            // Keep the selection inside the configured list and choose the nearest one.
-            for (int index = 0; index < resolutionOptions.Count; index++)
-            {
-                long distance = ResolutionDistance(resolutionOptions[index], displayLimit);
-                if (distance >= bestDistance) continue;
-                bestDistance = distance;
-                bestIndex = index;
-            }
-            return Mathf.Max(0, bestIndex);
+            if (width < Mathf.Min(1280, display.x) || height < Mathf.Min(720, display.y)
+                || width > display.x || height > display.y) return display;
+            fullScreen = PlayerPrefs.GetInt(FullScreenKey, 1) != 0;
+            return new Vector2Int(width, height);
         }
 
         private static Vector2Int GetCurrentDisplayResolution()
         {
+            DisplayInfo monitor = Screen.mainWindowDisplayInfo;
+            if (monitor.width > 0 && monitor.height > 0)
+                return new Vector2Int(monitor.width, monitor.height);
             Resolution current = Screen.currentResolution;
-            int width = current.width > 0 ? current.width : Screen.width;
-            int height = current.height > 0 ? current.height : Screen.height;
-            return new Vector2Int(Mathf.Max(1, width), Mathf.Max(1, height));
-        }
-
-        private static long ResolutionDistance(Vector2Int left, Vector2Int right)
-        {
-            long width = left.x - right.x;
-            long height = left.y - right.y;
-            return width * width + height * height;
+            if (current.width > 0 && current.height > 0)
+                return new Vector2Int(current.width, current.height);
+            return new Vector2Int(Mathf.Max(1, Screen.width), Mathf.Max(1, Screen.height));
         }
 
         private static bool TryParseResolution(string value, out Vector2Int resolution)
@@ -470,9 +462,37 @@ namespace ProjectX.UI
             return true;
         }
 
+        private void RefreshLanguage()
+        {
+            int count=LanguageCatalog.Modes.Length;
+            if (languageDropdown.options.Count != count)
+            {
+                languageDropdown.ClearOptions();
+                var names=new List<string>(count);
+                for (int i=0;i<count;i++) names.Add(LanguageCatalog.Option(i));
+                languageDropdown.AddOptions(names);
+            }
+            else for (int i=0;i<count;i++) languageDropdown.options[i].text=LanguageCatalog.Option(i);
+            languageDropdown.SetValueWithoutNotify(GameLanguage.Selection);
+            languageDropdown.RefreshShownValue();
+        }
+
+        private void ChangeLanguage(int index)
+        {
+            if (refreshing) return;
+            try { GameLanguage.Select(index); }
+            catch (PlayerPrefsException exception)
+            {
+                LastFailure = "语言设置保存失败：" + exception.Message;
+                setStatus(LastFailure);
+            }
+            RefreshLanguage();
+        }
+
         private void LoadValues()
         {
             refreshing = true;
+            RefreshLanguage();
             bool musicClosed = PlayerPrefs.GetInt(MusicClosedKey, 0) != 0;
             bool effectsClosed = PlayerPrefs.GetInt(EffectsClosedKey, 0) != 0;
             float music = NormalizeVolume(PlayerPrefs.GetFloat(MusicVolumeKey, 1f));

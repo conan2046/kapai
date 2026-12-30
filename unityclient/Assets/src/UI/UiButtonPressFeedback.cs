@@ -119,6 +119,7 @@ namespace ProjectX.UI
             foreach (Button target in GetComponentsInChildren<Button>(true))
             {
                 if (target == null || !known.Add(target)) continue;
+                UiTextFit.BindControls(target.gameObject);
                 UiButtonPressFeedback.Ensure(target);
             }
         }

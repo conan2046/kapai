@@ -19,8 +19,13 @@ namespace ProjectX.Core
             foreach (string key in new[] { LoginButtonPath, LoginServerButtonPath, "Layer/Login/Btn_Login" })
                 if (loginView.FindNode(key)?.activeInHierarchy == true)
                 { detail = "Unexpected login entry " + key; return false; }
-            detail = "StartupPresenter is missing";
-            return startupPresenter != null && startupPresenter.Validate(out detail);
+            if (startupPresenter != null)
+            { detail = "Unexpected slot preparation at the title screen"; return false; }
+            Image logo = loginBackgroundView?.FindNode("UI_Login/Image_1")?.GetComponent<Image>();
+            if (logo == null || !logo.isActiveAndEnabled || logo.overrideSprite == null)
+            { detail = "Title logo is missing"; return false; }
+            detail = "Single-player title ready: " + logo.overrideSprite.name;
+            return true;
         }
 
         public bool ValidateRoleCreateUi(out string detail)

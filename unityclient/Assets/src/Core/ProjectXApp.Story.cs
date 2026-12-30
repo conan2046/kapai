@@ -156,6 +156,11 @@ namespace ProjectX.Core
                 if(prefab==null)throw new InvalidOperationException("剧情预制体缺失："+key);
                 view=new UnityUiView(Instantiate(prefab,GetDynamicUiRoot(),false));
                 view.GameObject.name=prefab.name;
+                // These two buttons contain the entire portrait and dialogue. Keep
+                // their authored scale on pointer down/up, including the last line.
+                var surface = view.FindNode(key == "UI/StoryDialog" ? "DialogUI" : "GuideBg");
+                if (surface != null && surface.TryGetComponent<Button>(out var tapArea))
+                    UiButtonPressFeedback.Ensure(tapArea).enabled = false;
                 // Story guidance and dialogue always render above ordinary UI,
                 // even when their configured anchor belongs to a nested panel.
                 ConfigureStoryOverlay(view.GameObject);
@@ -201,13 +206,14 @@ namespace ProjectX.Core
         }
         void ShowStoryLine()
         {
-            var line=storyLines[storyLineIndex];storyText=line.Value<string>("dialog");storyLineStarted=Time.realtimeSinceStartup;
+            var line=storyLines[storyLineIndex];storyText=GameLanguage.Translate(line.Value<string>("dialog"));storyLineStarted=Time.realtimeSinceStartup;
             var name=storyDialog.FindNode("DialogUI/bg_Name/Name").GetComponent<Text>();
             var portrait=storyDialog.FindNode("DialogUI/NPC").GetComponent<Image>();
             bool hero=line.Value<int>("actor_type")==3;
             HeroDefinition actor=default;
             if(hero&&!HeroCatalog.TryGet(line.Value<int>("actor_id"),out actor))throw new InvalidOperationException("剧情神将配置缺失");
-            name.text=hero?actor.Name:services.Player.Name;
+            // Speaker names are player input except for catalog actors.
+            name.text=hero?GameLanguage.Translate(actor.Name):services.Player.Name;
             portrait.gameObject.SetActive(hero);
             if(hero)portrait.sprite=services.Resources.LoadHeroBodyPortrait(actor.Picture);
             storyDialog.FindNode("DialogUI/Image_1/btn_Skip").SetActive(line.Value<int>("showskip")==1);
@@ -236,7 +242,7 @@ namespace ProjectX.Core
         {
             if(storyFinishing||storyPending)return;
             storyFinishing=true;RequestStory(1,storySteps[CurrentStoryStep].Value<int>("complete_event_id"));
-            storyDialog.FindNode("DialogUI/Content").GetComponent<Text>().text="正在继续……";
+            storyDialog.FindNode("DialogUI/Content").GetComponent<Text>().text=GameLanguage.Translate("正在继续……");
         }
         readonly HashSet<string> storyPlacementErrors=new HashSet<string>();
         readonly Dictionary<UnityUiView,string> storyAppliedLayouts=new Dictionary<UnityUiView,string>();
@@ -344,7 +350,7 @@ namespace ProjectX.Core
         }
         void ShowStoryGuide(JObject step)
         {
-            if(IsErrorVisible){storyGuide?.SetVisible(false);return;}
+            if(IsErrorVisible || IsGameplayOpen){storyGuide?.SetVisible(false);return;}
             bool forced=step.Value<int>("force_click")==1 && storyState.Value<bool>("started");
             GameObject required=forced?FindStoryRequiredTarget(step.Value<string>("target_node")):null;
             if(forced && (required==null || !required.activeInHierarchy))
@@ -421,7 +427,9 @@ namespace ProjectX.Core
             var button=bg.GetComponent<Button>();
             button.onClick.RemoveAllListeners();
             button.enabled=!forced;
-            foreach(var graphic in bg.GetComponentsInChildren<Graphic>(true))graphic.raycastTarget=!forced;
+            // Only the hint panel handles taps. Transparent portrait margins extend far beyond it.
+            foreach(var graphic in bg.GetComponentsInChildren<Graphic>(true))
+                graphic.raycastTarget=!forced && graphic.gameObject==bg;
             foreach(var graphic in effect.GetComponentsInChildren<Graphic>(true))graphic.raycastTarget=false;
             if(!forced)button.onClick.AddListener(()=>NavigateStory(step));
 

@@ -1,6 +1,5 @@
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
 using System;
-using System.Collections.Generic;
 using ProjectX.Data;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -10,64 +9,90 @@ namespace ProjectX.UI
 {
     public sealed class DesktopSession : IDisposable
     {
-        public enum Route { Return, Realm, World, Home, Garden, Alchemy, Library, Spirit, Gear, Start, Loop, Pause, Chapter }
+        public enum Route { Return, Upgrade, World, Gear, Start, Loop, Pause, Chapter }
         internal static readonly string Prefix=string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PROJECTX_OFFLINE_CHECK"))
             ?"ProjectX.Desktop.":"ProjectX.Check.Desktop.";
         public Action<Route,uint> Requested;
         public Func<string> GetReport;
-        public string BattleStatus="右键开始推图";
-        public bool Busy, CanStart, CanResumeResult, AutoNext, Retry, AlertHerbs, AlertPills, AlertBooks;
+        public string BattleStatus="点击战场打开推图面板";
+        public bool Busy, CanStart, CanResumeResult, AutoNext, Retry;
         public uint Selected;
         public string RealmName;
         public JingJieDefinition Realm;
         public JingJieViewState State;
+        readonly DesktopCultivation effects;
+        public bool BreakingThrough => effects.Playing;
+        public void ShowExperience(ulong gain) => effects.Gain(gain);
+        public void PlayBreakthrough(int strikes,float spacing,Action finished) => effects.Play(strikes,spacing,finished);
+        public bool CanUpgrade;
         public byte Sex;
         public WorldStore World;
-        public HeroStore Heroes;
-        int weather,scenery,companionId,companionPicture,companionSlot=-1,companionCount=-1;
-        string companionName;
-        bool GateUnlocked => World!=null && World.Chapters.Count>0 && World.CurrentChapterId>World.Chapters[0].Id;
         public void Treasure()=>army?.Treasure();
-        void UpdateCompanion()
-        {
-            if(Heroes==null || !Heroes.HasAuthoritativeState)return;
-            int follow=Heroes.FollowHeroId;
-            if(companionCount==Heroes.Count && companionSlot==follow && companionPicture>=0)return;
-            companionSlot=follow;companionCount=Heroes.Count;
-            companionName=null;
-            companionPicture=0;
-            if(companionId<0 || Heroes.Count==0)return;
-            if(!Heroes.TryGet(companionId==0?follow:companionId,out var member))
-                member=Heroes.Items[0];
-            if(!HeroCatalog.TryGet(member.Id,out var def))return;
-            companionName=member.Name;companionPicture=def.Picture;
-        }
         public WorldBattlePlaybackPresenter Playback;
-        public GardenEnvelope Garden;
-        public AlchemyEnvelope Alchemy;
         public int Quality {get;private set;}
         public int FailureLimit {get;private set;}
         public bool Hidden => hidden;
-        public bool IsIsland => island;
         public bool Compact => compact;
         public bool Quiet => quiet;
-        public string Diagnostics => $"hero={heroWindow?.Shown} {heroWindow?.Width}x{heroWindow?.Height} battle={armyWindow?.Shown} {armyWindow?.Width}x{armyWindow?.Height} units={army?.LiveUnits} tray={heroWindow?.HasTray} switches={heroWindow?.IslandShortcut}/{heroWindow?.BattleShortcut} shortcuts={heroWindow?.HideShortcut}/{heroWindow?.RestoreShortcut} locked={locked} hidden={hidden} island={island}";
+        public string Diagnostics => $"hero={heroWindow?.Shown} {heroWindow?.Width}x{heroWindow?.Height} battle={armyWindow?.Shown} {armyWindow?.Width}x{armyWindow?.Height} units={army?.LiveUnits} terrain={terrainWindow?.Shown} {terrainWindow?.Width}x{terrainWindow?.Height} tray={heroWindow?.HasTray} battleShortcut={heroWindow?.BattleShortcut} shortcuts={heroWindow?.HideShortcut}/{heroWindow?.RestoreShortcut} locked={locked} hidden={hidden} page={PageVisible}";
 
         readonly GameObject layout;
         readonly IntPtr player;
-        readonly DesktopWindow heroWindow,armyWindow;
-        readonly DesktopProjection hero,home,army;
+        readonly DesktopWindow heroWindow,armyWindow,terrainWindow;
+        readonly DesktopProjection hero,army,terrain;
+        RectInt battleArea;
+        bool redrawTerrain;
         readonly bool wasBackground,wasMuted;
         readonly int oldRate,oldSync;
         readonly EventSystem input;
         readonly bool inputEnabled;
-        bool hidden,locked,quiet,muted,pin,island,compact,showRole,showBattle,avoid,privacy;
+        bool hidden,locked,quiet,muted,pin,compact,showRole,showBattle,avoid,privacy;
         bool heroCovered,battleCovered,ready,disposed;
-        float heroScale,battleScale,nextFullCheck,nextRole,nextBattle,nextHome;
+        float heroScale,battleScale,nextFullCheck,nextRole,nextBattle;
         int opacity;
-        readonly List<string> menu=new List<string>();
-        readonly List<Action> actions=new List<Action>();
-        int page;
+        readonly DesktopQuickPanel panel;
+        readonly RectTransform entries;
+        readonly DesktopPointer heroPointer;
+        public bool PageActive {get;private set;}
+        public bool PageVisible {get;private set;}
+        const int PageWidth=1334, PageHeight=750;
+#if UNITY_EDITOR_WIN
+        UnityEditor.EditorWindow pageWindow;
+        public bool PageWindowClosed => PageVisible && !pageWindow;
+        public void ReopenPageWindow() { if(PageWindowClosed)ShowEditorPage(); }
+
+        // An Editor has no Unity player HWND. Give the running game a separate, borderless
+        // native host, leaving the user's docked Game view and editor layout untouched.
+        void ShowEditorPage()
+        {
+            pageClip.Dispose();
+            var type=typeof(UnityEditor.EditorWindow).Assembly.GetType("UnityEditor.GameView",true);
+            var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic;
+            var area=heroWindow.WorkArea();
+            float dpi=UnityEditor.EditorGUIUtility.pixelsPerPoint;
+            int x=area.x+Math.Max(0,(area.width-PageWidth)/2);
+            int y=area.y+Math.Max(0,(area.height-PageHeight)/2);
+            // Leave space above or below the role when the monitor has room.
+            if(heroWindow.Y-PageHeight-12>=area.y)y=Math.Min(y,heroWindow.Y-PageHeight-12);
+            else if(heroWindow.Y+heroWindow.Height+12+PageHeight<=area.yMax)
+                y=Math.Max(y,heroWindow.Y+heroWindow.Height+12);
+            var rect=new Rect(x/dpi,y/dpi,PageWidth/dpi,PageHeight/dpi);
+            pageWindow=(UnityEditor.EditorWindow)ScriptableObject.CreateInstance(type);
+            pageWindow.position=rect;
+            pageWindow.ShowPopup();
+            // Free Aspect fills this exact client rectangle without a toolbar or letterboxing.
+            type.GetProperty("selectedSizeIndex",flags).SetValue(pageWindow,0);
+            type.GetProperty("showToolbar",flags).SetValue(pageWindow,false);
+            type.GetProperty("showGizmos",flags).SetValue(pageWindow,false);
+            pageWindow.titleContent=new GUIContent("桌面版 · 功能窗口");
+            pageWindow.position=rect;
+            pageWindow.Focus();
+            pageWindow.Repaint();
+        }
+#endif
+        readonly int originalWidth=Screen.width,originalHeight=Screen.height;
+        readonly FullScreenMode originalMode=Screen.fullScreenMode;
+        bool resized;
         string notice;
         float noticeUntil;
         public DesktopSession(GameObject prefab)
@@ -81,19 +106,31 @@ namespace ProjectX.UI
             inputEnabled=input && input.enabled;
             try
             {
-                heroWindow=new DesktopWindow("Realm",true,player);
-                armyWindow=new DesktopWindow("World",false,player);
+                heroWindow=new DesktopWindow(DesktopWindow.View.Realm,player);
+                armyWindow=new DesktopWindow(DesktopWindow.View.World,player);
+                terrainWindow=new DesktopWindow(DesktopWindow.View.Terrain,player);
                 layout=Object.Instantiate(prefab);
                 layout.name="DesktopStage";
+                LocalizedLabel.Bind(layout);
                 hero=new DesktopProjection(layout.transform.Find("Meditation"),0);
-                home=new DesktopProjection(layout.transform.Find("Island"),1);
                 army=new DesktopProjection(layout.transform.Find("Battle"),2);
+                terrain=new DesktopProjection(layout.transform.Find("Terrain"),4);
+                effects=new DesktopCultivation(layout.transform,input,()=>Request(Route.Upgrade));
+                panel=new DesktopQuickPanel(layout.transform,player,input);
+                entries=(RectTransform)layout.transform.Find("Shortcuts");
+                heroPointer=new DesktopPointer(layout.transform.Find("Meditation"),input);
                 layout.SetActive(true);
                 Load();
                 Apply();
                 Application.runInBackground=true;
-                if(!Application.isEditor && input)input.enabled=false;
-                Note("右键菜单  ·  拖动移动",4);
+                // The docked Game view still renders in Play mode. It must not accept HUD
+                // clicks behind the desktop overlay while the feature host is closed.
+                if(input)input.enabled=false;
+                Note("点击角色展开入口",4);
+#if UNITY_EDITOR
+                // Destroy HWNDs before the managed window procedure is unloaded during a Play recompile.
+                UnityEditor.AssemblyReloadEvents.beforeAssemblyReload+=Dispose;
+#endif
             }
             catch { Dispose();throw; }
         }
@@ -101,10 +138,6 @@ namespace ProjectX.UI
         static bool Read(string key,bool initial)=>PlayerPrefs.GetInt(Prefix+key,initial?1:0)==1;
         void Load()
         {
-            island=Read("Island",false);
-            scenery=Mathf.Clamp(PlayerPrefs.GetInt(Prefix+"Scenery",0),0,1);
-            weather=Mathf.Clamp(PlayerPrefs.GetInt(Prefix+"Weather",1),0,2);
-            companionId=PlayerPrefs.GetInt(Prefix+"Companion",0);
             compact=Read("Compact",true);
             showRole=Read("Role",true);
             showBattle=Read("Battle",true);
@@ -125,18 +158,18 @@ namespace ProjectX.UI
         void Apply()
         {
             if(!showRole&&!showBattle)showRole=true;
-            bool allowed=heroWindow.Configure(locked,pin,privacy) & armyWindow.Configure(locked,pin,privacy);
+            redrawTerrain=true;
+            bool allowed=terrainWindow.Configure(true,pin,privacy) & armyWindow.Configure(locked,pin,privacy)
+                & heroWindow.Configure(locked,pin,privacy);
             if(privacy && !allowed)
             {
                 privacy=false;
-                heroWindow.Configure(locked,pin,false);
+                terrainWindow.Configure(true,pin,false);
                 armyWindow.Configure(locked,pin,false);
+                heroWindow.Configure(locked,pin,false);
                 Note("当前系统不支持会议保护");
             }
-            Remember("Island",island);Remember("Compact",compact);Remember("Role",showRole);
-            PlayerPrefs.SetInt(Prefix+"Scenery",scenery);
-            PlayerPrefs.SetInt(Prefix+"Weather",weather);
-            PlayerPrefs.SetInt(Prefix+"Companion",companionId);
+            Remember("Compact",compact);Remember("Role",showRole);
             Remember("Battle",showBattle);Remember("Pinned",pin);Remember("Avoid",avoid);
             Remember("Quiet",quiet);Remember("Mute",muted);Remember("Privacy",privacy);
             PlayerPrefs.SetFloat(Prefix+"RoleScale",heroScale);
@@ -145,7 +178,7 @@ namespace ProjectX.UI
             PlayerPrefs.SetInt(Prefix+"Quality",Quality);
             PlayerPrefs.SetInt(Prefix+"Fail",FailureLimit);
             AudioListener.pause=muted||wasMuted;
-            nextFullCheck=nextRole=nextBattle=nextHome=0;
+            nextFullCheck=nextRole=nextBattle=0;
         }
 
         public void Note(string value,float duration=3)
@@ -160,140 +193,269 @@ namespace ProjectX.UI
         }
 
         void Request(Route route,uint value=0) => Requested?.Invoke(route,value);
-        void Add(string label,Action act=null,bool check=false)
+        enum Page { Home, Battle, Chapter, Rewards, Quality, Settings, Layout, Display }
+        Page page;
+        bool wasBusy,wasReady,wasResult;
+        float inspectBattleUntil;
+        string Cultivation => State==null?RealmName??"修行中":State.NextId==0?RealmName+"  已圆满":
+            $"{RealmName}   {State.Experience:N0} / {State.RequiredExperience:N0}";
+
+        void Change(Action action,bool stay=false)
         {
-            menu.Add(string.IsNullOrEmpty(label)?"":(act==null?"#":check?"+":"")+label);
-            actions.Add(act);
+            if(!stay)panel.Close();
+            action();
+            if(disposed)return;
+            Apply();
+            if(stay)OpenPage(page);
         }
-        void BuildMenu(bool right)
+
+        void OpenPage(Page target)
         {
-            menu.Clear();actions.Clear();
-            if(page>1)Add("‹  返回上级",()=>page=1);
-            if(page==2)
+            page=target;
+            wasBusy=Busy;wasReady=CanStart;wasResult=CanResumeResult;
+            void Begin(string title,string status,Page parent=Page.Home) =>
+                panel.Begin(title,status,privacy,()=>OpenPage(parent));
+            void Option(string label,Action action,bool selected=false)=>panel.Add(label,action,selected);
+            void Setting(string label,Action action,bool selected=false)=>
+                Option(label,()=>Change(action,true),selected);
+            string Toggle(string name,bool on)=>name+(on?" · 开":" · 关");
+            switch(target)
             {
-                Add("仅显示打坐",()=>{showRole=true;showBattle=false;island=false;},showRole&&!showBattle&&!island);
-                Add("仅显示战斗",()=>{showRole=false;showBattle=true;},!showRole&&showBattle);
-                Add("打坐与战斗",()=>{showBattle=showRole=true;island=false;},showRole&&showBattle&&!island);
-                Add("悬浮洞府与战斗",()=>{showBattle=showRole=island=true;},showRole&&showBattle&&island);
-                Add("只显示洞府",()=>{showRole=island=true;showBattle=false;},island&&!showBattle);
-                Add("");
-                Add("主角与洞府  "+heroScale.ToString("P0"));
-                Add("放大主角",()=>Zoom(true,1)); Add("缩小主角",()=>Zoom(true,-1));
-                Add("战场  "+battleScale.ToString("P0"));
-                Add("放大战场",()=>Zoom(false,1));Add("缩小战场",()=>Zoom(false,-1));
-                Add("不透明度  "+(opacity*100/255)+"%   ·   切换",()=>opacity=opacity==255?191:opacity==191?128:255);
-                Add("移到鼠标所在屏幕并贴边",()=>{heroWindow.ResetPosition();armyWindow.ResetPosition();});
-                Add("始终置顶",()=>pin=!pin,pin);
-                Add("其他程序全屏时避让",()=>avoid=!avoid,avoid);
-                Add("会议保护（依赖系统支持）",()=>privacy=!privacy,privacy);
-                return;
-            }
-            if(page==3)
-            {
-                Add("本次桌面挂机  ·  已自动结算");
-                foreach(string line in (GetReport?.Invoke()??"").Split('\n'))Add(line);
-                Add("");
-                Add("掉落提醒  ·  "+(Quality==0?"全部":"品质 ≥ "+Quality),()=>page=4);
-                Add("前往背包",()=>Request(Route.Gear));
-                return;
-            }
-            if(page==4)
-            {
-                Add("只筛选收获提示，保留全部物品");
-                for(int n=0;n<=9;n++)
-                {
-                    int q=n;
-                    Add(q==0?"全部掉落":"品质 ≥ "+q,()=>Quality=q,q==Quality);
-                }
-                return;
-            }
-            if(page==5)
-            {
-                Add("仅在空闲时开始已解锁的章节");
-                if(World!=null)
-                {
-                    foreach(var row in World.Chapters)
+                case Page.Home:
+                    panel.Begin("桌面仙境",locked?"已开启鼠标穿透，点击下方解除":hidden?"已隐藏，正在后台挂机":Cultivation,privacy);
+                    panel.Shortcut("Settings",()=>OpenPage(Page.Settings));
+                    panel.Shortcut("Home/Battle",()=>OpenPage(Page.Battle),CanResumeResult?"结算":"推图");
+                    panel.Shortcut("Home/Rewards",()=>OpenPage(Page.Rewards));
+                    panel.Shortcut("Home/Return",()=>Request(Route.Return));
+                    if(heroWindow.HasTray)panel.Shortcut("Home/Pass",()=>Change(()=>locked=!locked),locked?"解除穿透":"鼠标穿透");
+                    else panel.Shortcut("Home/Pass",null);
+                    if(heroWindow.HasTray || heroWindow.HideShortcut)
+                        panel.Shortcut("Home/Hide",()=>Change(()=>hidden=!hidden),hidden?"显示游戏":"隐藏挂机");
+                    else panel.Shortcut("Home/Hide",null);
+                    break;
+                case Page.Battle:
+                    Begin("推图",!Busy && CanStart && !CanResumeResult?"选择推图方式或进入副本":BattleStatus);
+                    Option(CanResumeResult?"查看战斗结算":"进入副本",()=>Request(Route.World));
+                    Option(compact?"切换完整战场":"切换迷你战场",()=>Change(()=>{compact=!compact;showBattle=true;}));
+                    if(!CanResumeResult && (CanStart || Busy))
+                    {
+                        Option("自动推图",()=>Change(()=>{showBattle=true;Request(Route.Start);}),Busy&&AutoNext);
+                        Option("循环刷本章",()=>Change(()=>{showBattle=true;Request(Route.Loop);}),Busy&&Retry&&!AutoNext);
+                        if(Busy)Option("本场结束后停战",()=>Change(()=>Request(Route.Pause)));
+                        else Option("选择循环章节",()=>OpenPage(Page.Chapter));
+                        Setting(FailureLimit==0?"卡关 · 持续重试":$"失败 {FailureLimit} 次暂停",
+                            ()=>FailureLimit=FailureLimit==0?3:FailureLimit==3?5:0);
+                    }
+                    break;
+                case Page.Chapter:
+                    Begin("选择章节","选择已解锁的章节开始循环",Page.Battle);
+                    if(World!=null)foreach(var row in World.Chapters)
                     {
                         if(row.Id>World.CurrentChapterId)break;
                         uint id=row.Id;
-                        Add(row.Name,()=>{showBattle=true;Request(Route.Chapter,id);},id==Selected);
+                        Option(row.Name,()=>Change(()=>{showBattle=true;Request(Route.Chapter,id);}),id==Selected);
                     }
-                }
+                    break;
+                case Page.Rewards:
+                    Begin("挂机收获","本次桌面挂机收益已自动结算");
+                    panel.Report(GetReport?.Invoke()??"暂无收获");
+                    Option("提醒 · "+(Quality==0?"全部":"品质 ≥ "+Quality),()=>OpenPage(Page.Quality));
+                    Option("前往背包",()=>Request(Route.Gear));
+                    break;
+                case Page.Quality:
+                    Begin("掉落提醒","仅筛选提示，所有掉落都会保留",Page.Rewards);
+                    for(int n=0;n<=9;n++)
+                    {
+                        int q=n;
+                        Option(q==0?"全部掉落":"品质 ≥ "+q,()=>{Quality=q;Apply();OpenPage(Page.Rewards);},q==Quality);
+                    }
+                    break;
+                case Page.Settings:
+                    Begin("桌面设置","神将左右拖动，滚轮缩放，双击返回游戏");
+                    Option("桌面布局",()=>OpenPage(Page.Layout));
+                    Option("大小与显示",()=>OpenPage(Page.Display));
+                    Setting(Toggle("专注模式",quiet),()=>quiet=!quiet,quiet);
+                    Setting(Toggle("桌面静音",muted),()=>muted=!muted,muted);
+                    Setting(Toggle("全屏时避让",avoid),()=>avoid=!avoid,avoid);
+                    Setting(Toggle("会议保护",privacy),()=>privacy=!privacy,privacy);
+                    break;
+                case Page.Layout:
+                    Begin("桌面布局","选择要在桌面显示的内容",Page.Settings);
+                    Setting("仅显示打坐",()=>{showRole=true;showBattle=false;},showRole&&!showBattle);
+                    Setting("仅显示战斗",()=>{showRole=false;showBattle=true;},!showRole&&showBattle);
+                    Setting("打坐与战斗",()=>{showBattle=showRole=true;},showRole&&showBattle);
+                    Option("移到本屏贴边",()=>Change(()=>{heroWindow.ResetPosition();armyWindow.ResetPosition();}));
+                    break;
+                case Page.Display:
+                    Begin("大小与显示",$"打坐角色 {heroScale:P0}     战场 {battleScale:P0}",Page.Settings);
+                    Setting("放大主角",()=>Zoom(true,1));Setting("缩小主角",()=>Zoom(true,-1));
+                    Setting("放大战场",()=>Zoom(false,1));Setting("缩小战场",()=>Zoom(false,-1));
+                    Setting("不透明度 "+(opacity*100/255)+"%",()=>opacity=opacity==255?191:opacity==191?128:255);
+                    Setting(Toggle("始终置顶",pin),()=>pin=!pin,pin);
+                    break;
+            }
+            panel.Finish();
+        }
+
+        public void BindEntry(string name,Action open,string panelPath=null)
+        {
+            void Enter()
+            {
+                CloseEntries();
+                panel.Close();
+                open();
+            }
+            entries.Find(name).GetComponent<UnityEngine.UI.Button>().onClick.AddListener(Enter);
+            if(panelPath!=null)panel.Shortcut(panelPath,Enter);
+        }
+
+        void CloseEntries()
+        {
+            if(!entries.gameObject.activeSelf)return;
+            entries.gameObject.SetActive(false);
+            nextRole=0;
+        }
+
+        void ClickRole(Vector2 position)
+        {
+            nextRole=0;
+            if(entries.gameObject.activeSelf)
+            {
+                var button=heroPointer.Hit(position);
+                if(button && button.transform.IsChildOf(entries)){heroPointer.Click(button);return;}
+                CloseEntries();
+                effects.Click(position);
                 return;
             }
-            if(page==6)
+            if(effects.Click(position) || State.UpgradePending || effects.Playing)return;
+            hero.AttachEntries(entries);
+            entries.gameObject.SetActive(true);
+            noticeUntil=0;
+            Canvas.ForceUpdateCanvases();
+        }
+
+        public void OpenControls() => OpenPage(Page.Home);
+
+        // Keep the role interactive while the destination loads and while its window is open.
+        public void BeginPage()
+        {
+            PageActive=true;
+            CloseEntries();
+            panel.Close();
+            heroWindow.ClearInput();
+            armyWindow.ClearInput();
+            nextRole=0;
+            TickPage(false);
+            armyWindow.Visible(false);
+            terrainWindow.Visible(false);
+            if(!Application.isEditor)
             {
-                Add("灵园"+(AlertHerbs?"   ·   可收获":""),()=>Request(Route.Garden));
-                Add("炼丹房"+(AlertPills?"   ·   可收丹":""),()=>Request(Route.Alchemy));
-                Add("聚灵阵",()=>Request(Route.Spirit));
-                Add("藏书阁"+(AlertBooks?"   ·   可激活":""),()=>Request(Route.Library));
-                Add("进入完整洞府",()=>Request(Route.Home));
-                return;
-            }
-            if(page==7)
-            {
-                UpdateCompanion();
-                Add("洞府景观");
-                Add("云中仙宫",()=>{showRole=island=true;scenery=0;},scenery==0 || !GateUnlocked);
-                if(GateUnlocked)Add("星河天门",()=>{showRole=island=true;scenery=1;},scenery==1);
-                else Add("星河天门   ·   通关第一章后解锁");
-                Add("");
-                Add("晴空",()=>{showRole=island=true;weather=0;},weather==0);
-                Add("流云",()=>{showRole=island=true;weather=1;},weather==1);
-                Add("飞雪",()=>{showRole=island=true;weather=2;},weather==2);
-                Add("");
-                Add("护法    "+(companionName??"无")+"    ›",()=>page=8);
-                return;
-            }
-            if(page==8)
-            {
-                Add("关闭护法",()=>{companionId=-1;companionSlot=-2;},companionId<0);
-                Add("自动跟随",()=>{companionId=0;companionSlot=-2;showRole=island=true;},companionId==0);
-                if(Heroes!=null)foreach(var member in Heroes.Items)
+                QualitySettings.vSyncCount=oldSync;
+                Application.targetFrameRate=oldRate;
+                if(Screen.fullScreenMode!=FullScreenMode.Windowed || Screen.width!=PageWidth || Screen.height!=PageHeight)
                 {
-                    int id=member.Id;
-                    Add(member.Name,()=>{companionId=id;companionSlot=-2;showRole=island=true;},companionId==id);
+                    Screen.SetResolution(PageWidth,PageHeight,FullScreenMode.Windowed);
+                    resized=true;
                 }
+            }
+        }
+
+        public void PollPageInput()
+        {
+            InputEvent(heroWindow,true);
+            if(!disposed && PageActive)CheckEntries(heroWindow.Shown);
+        }
+
+        public void TickPage(bool reveal)
+        {
+            if(heroWindow.Shown)TickRole(true,Time.unscaledTime);
+#if UNITY_EDITOR_WIN
+            if(PageVisible && input && inputEnabled)
+                input.enabled=pageWindow && UnityEditor.EditorWindow.focusedWindow==pageWindow;
+#endif
+            if(!reveal || PageVisible)return;
+            PageVisible=true;
+            if(input)input.enabled=inputEnabled;
+            AudioListener.pause=wasMuted;
+#if UNITY_EDITOR_WIN
+            ShowEditorPage();
+#else
+            DesktopWindow.SetPlayerVisible(player,true);
+#endif
+            if(heroWindow.Shown)heroWindow.Configure(locked,pin,privacy);
+        }
+
+        readonly DesktopWindow.PageClip pageClip = new DesktopWindow.PageClip();
+
+        public void FitPage(DesktopWindowOutline outline)
+        {
+            if (!PageVisible || !outline)
+            {
+                if (pageClip.Applied) pageClip.Dispose();
                 return;
             }
-            Add("返回完整游戏"+(heroWindow.RestoreShortcut?"\tCtrl+Alt+F10":""),()=>Request(Route.Return));
-            if(State!=null)
-                Add($"{RealmName}   {State.Experience:N0} / {State.RequiredExperience:N0}    进入境界",()=>Request(Route.Realm));
-            Add("洞府管理    ›",()=>page=6);
-            Add("洞府景观、天气与护法    ›",()=>page=7);
-            Add("查看挂机收获    ›",()=>page=3);
-            Add("");
-            Add(BattleStatus);
-            if(!CanResumeResult && (CanStart || Busy))
-            {
-                Add("自动推图   ·   推进下一章"+(!Busy&&heroWindow.BattleShortcut?"\tCtrl+Alt+F8":""),()=>{showBattle=true;Request(Route.Start);},Busy&&AutoNext);
-                Add("循环刷本章",()=>{showBattle=true;Request(Route.Loop);},Busy&&Retry&&!AutoNext);
-                if(!Busy)Add("选择章节循环    ›",()=>page=5);
-                if(Busy)Add("本场结束后停战"+(heroWindow.BattleShortcut?"\tCtrl+Alt+F8":""),()=>Request(Route.Pause));
-                Add("卡关保护   ·   "+(FailureLimit==0?"持续重试":"同一关失败 "+FailureLimit+" 次暂停"),
-                    ()=>FailureLimit=FailureLimit==0?3:FailureLimit==3?5:0);
-            }
-            Add(CanResumeResult?"查看战斗结算":"进入副本",()=>Request(Route.World));
-            Add("");
-            Add((island?"收起洞府，切回打坐":"展开悬浮洞府")+(heroWindow.IslandShortcut?"\tCtrl+Alt+F7":""),()=>{island=!island;showRole=true;});
-            Add(compact?"切换完整战场":"切换迷你战场",()=>{compact=!compact;showBattle=true;});
-            Add("布局、缩放与显示    ›",()=>page=2);
-            Add("专注模式   ·   精简特效和提示",()=>quiet=!quiet,quiet);
-            Add("桌面版静音",()=>muted=!muted,muted);
-            if(heroWindow.HasTray)Add("鼠标完全穿透(&P)   ·   托盘可解锁",()=>locked=!locked,locked);
-            if(heroWindow.HasTray || heroWindow.HideShortcut)
-                Add((hidden?"显示桌面版":"隐藏并继续挂机")+(heroWindow.HideShortcut?"\tCtrl+Alt+F9":""),()=>hidden=!hidden);
+#if UNITY_EDITOR_WIN
+            if (!pageWindow || pageWindow.docked) return;
+            var popup = pageClip.Applied ? IntPtr.Zero :
+                DesktopWindow.FindPagePopup(pageWindow.position, UnityEditor.EditorGUIUtility.pixelsPerPoint);
+            pageClip.Fit(popup, outline);
+#else
+            if (Screen.fullScreenMode == FullScreenMode.Windowed) pageClip.Fit(player, outline);
+            else pageClip.Dispose();
+#endif
+        }
+
+        void HidePageWindow()
+        {
+            pageClip.Dispose();
+#if UNITY_EDITOR_WIN
+            if(pageWindow)pageWindow.Close();
+            pageWindow=null;
+#else
+            if(PageVisible)DesktopWindow.SetPlayerVisible(player,false);
+#endif
+        }
+
+        public void EndPage()
+        {
+            HidePageWindow();
+            CloseEntries();
+            PageVisible=PageActive=false;
+            if(input)input.enabled=false;
+            AudioListener.pause=wasMuted || muted;
+            heroWindow.ClearInput();
+            armyWindow.ClearInput();
+            if(heroWindow.Shown)heroWindow.Configure(locked,pin,privacy);
+            redrawTerrain=true;
+            nextRole=nextBattle=nextFullCheck=0;
+        }
+
+        void TickRole(bool actor,float now)
+        {
+            hero.Show(actor);
+            effects.Tick(actor,!PageActive && CanUpgrade && !State.UpgradePending);
+            if(!actor || now<nextRole)return;
+            hero.State(State,Realm,Sex,quiet);
+            if(effects.Playing)hero.Hint(string.Empty,0);
+            else if(now<noticeUntil && !quiet)hero.Hint(notice,.3f);
+            hero.Draw(heroWindow,heroScale,(byte)opacity,entries.gameObject.activeSelf?entries:null);
+            nextRole=now+(effects.Playing?.03f:quiet?.1f:.064f);
         }
 
         void InputEvent(DesktopWindow window,bool right)
         {
             var cmd=window.Poll();
             if(cmd==DesktopWindow.Command.None)return;
+            if(PageActive && cmd!=DesktopWindow.Command.Click && cmd!=DesktopWindow.Command.ZoomIn &&
+                cmd!=DesktopWindow.Command.ZoomOut && cmd!=DesktopWindow.Command.Restore)return;
+            if(!right || cmd!=DesktopWindow.Command.Click)CloseEntries();
             switch(cmd)
             {
+                case DesktopWindow.Command.DoubleClick:
+                    if(right && (State.UpgradePending || effects.Playing))return;
+                    goto case DesktopWindow.Command.Restore;
                 case DesktopWindow.Command.Restore:Request(Route.Return);return;
                 case DesktopWindow.Command.Hide:hidden=!hidden;break;
-                case DesktopWindow.Command.ToggleIsland:island=!island;showRole=true;break;
                 case DesktopWindow.Command.ToggleBattle:
                     if(Busy)Request(Route.Pause);
                     else if(CanStart){showBattle=true;Request(Route.Start);}
@@ -302,69 +464,81 @@ namespace ProjectX.UI
                 case DesktopWindow.Command.ZoomIn:Zoom(right,1);break;
                 case DesktopWindow.Command.ZoomOut:Zoom(right,-1);break;
                 case DesktopWindow.Command.Click:
-                case DesktopWindow.Command.Menu:
-                    page=0;
-                    do
-                    {
-                        BuildMenu(right);
-                        page=0;
-                        int picked=window.Menu(menu);
-                        if(picked<0||picked>=actions.Count)return;
-                        actions[picked]?.Invoke();
-                        if(disposed)return;
-                        if(page==1)page=-1;
-                    }while(page!=0);
-                    break;
+                    if(right){panel.Close();ClickRole(window.TakeTap());}
+                    else if(panel.Open)panel.Close();
+                    else {inspectBattleUntil=Time.unscaledTime+3;nextBattle=0;OpenPage(Page.Battle);}
+                    return;
+                case DesktopWindow.Command.TrayClick:
+                    if(!locked && !hidden && showRole)goto case DesktopWindow.Command.Restore;
+                    if(panel.Open)panel.Close();
+                    else OpenPage(Page.Home);
+                    return;
             }
-            if(!disposed)Apply();
+            if(!disposed){panel.Close();Apply();}
+        }
+
+        void CheckEntries(bool actor)
+        {
+            if(!entries.gameObject.activeSelf)return;
+            heroWindow.Pointer(out bool outside);
+            if(!actor || outside || State.UpgradePending || effects.Playing)CloseEntries();
         }
 
         public void Tick()
         {
             InputEvent(heroWindow,true);
-            if(disposed)return;
+            if(disposed || PageActive)return;
             InputEvent(armyWindow,false);
             if(disposed)return;
             if(!heroWindow.Recovery){Request(Route.Return);return;}
+            if(panel.Open)
+            {
+                if((page==Page.Battle || page==Page.Chapter || page==Page.Home) &&
+                   (Busy!=wasBusy || CanStart!=wasReady || CanResumeResult!=wasResult))
+                    OpenPage(page==Page.Home?Page.Home:Page.Battle);
+                panel.Tick();
+                if(disposed || PageActive)return;
+            }
             float now=Time.unscaledTime;
             if(now>=nextFullCheck)
             {
                 nextFullCheck=now+.4f;
                 heroCovered=avoid&&heroWindow.CoveredByFullscreen();
                 battleCovered=avoid&&armyWindow.CoveredByFullscreen();
+                var area=armyWindow.WorkArea();
+                if(!area.Equals(battleArea)){battleArea=area;redrawTerrain=true;nextBattle=0;}
             }
             bool fight=showBattle&&!hidden&&!battleCovered && (Busy||CanResumeResult||!showRole);
             bool actor=showRole&&!hidden&&!heroCovered;
+            CheckEntries(actor);
             if(!Application.isEditor)
             {
-                int target=fight && Busy?(quiet?20:30):actor?15:10;
+                int target=actor && effects.Playing?30:fight && Busy?(quiet?20:30):actor?15:10;
                 if(QualitySettings.vSyncCount!=0) QualitySettings.vSyncCount=0;
                 if(Application.targetFrameRate!=target)Application.targetFrameRate=target;
             }
-            hero.Show(actor&&!island);home.Show(actor&&island);army.Show(fight);
-            var current=island?home:hero;
-            if(actor && now>=nextRole)
-            {
-                current.State(State,Realm,Sex,quiet);
-                if(island && now>=nextHome)
-                {
-                    home.Home(Garden,Alchemy,!quiet&&AlertHerbs,!quiet&&AlertPills);
-                    nextHome=now+.5f;
-                    UpdateCompanion();
-                }
-                if(island)home.Decorate(GateUnlocked?scenery:0,quiet?0:weather,quiet?0:companionPicture);
-                if(now<noticeUntil && !quiet) current.Hint(notice,.3f);
-                current.Draw(heroWindow,heroScale,(byte)opacity);
-                nextRole=now+(quiet?.1f:.064f);
-            }
+            TickRole(actor,now);
+            if(fight!=army.Active){nextBattle=0;redrawTerrain=true;}
+            army.Show(fight);terrain.Show(fight);
             if(fight && now>=nextBattle)
             {
-                army.Battle(Playback,quiet);
-                if(!quiet||army.LiveUnits==0)army.Hint(!actor && !quiet && now<noticeUntil?notice:BattleStatus,.5f);
-                army.Draw(armyWindow,battleScale*(compact?.57f:1),(byte)opacity);
+                float scale=Mathf.Min(battleScale*(compact?.57f:1f),battleArea.width/(float)army.Width);
+                int lift=Mathf.RoundToInt(terrain.StandingHeight-army.FootCenter*Mathf.Min(1f,scale));
+                armyWindow.Dock(battleArea,lift);
+                if(redrawTerrain)terrain.DrawGround(terrainWindow,battleArea,(byte)opacity);
+                army.Battle(Playback,quiet,scale);
+                if(now<inspectBattleUntil)army.Hint((Busy?(AutoNext?"自动推图":"本章循环"):"战场")+" · "+BattleStatus,.5f);
+                else if(!quiet||army.LiveUnits==0)army.Hint(!actor && !quiet && now<noticeUntil?notice:BattleStatus,.5f);
+                army.Draw(armyWindow,scale,(byte)opacity);
                 nextBattle=now+(quiet?.05f:.032f);
             }
-            heroWindow.Visible(actor);armyWindow.Visible(fight);
+            terrainWindow.Visible(fight);
+            armyWindow.Visible(fight);heroWindow.Visible(actor);
+            if(fight && redrawTerrain)
+            {
+                terrainWindow.Behind(armyWindow);
+                redrawTerrain=false;
+            }
             if(!ready && (actor || fight))
             {
                 ready=true;
@@ -376,13 +550,19 @@ namespace ProjectX.UI
         {
             if(disposed)return;
             disposed=true;
+            pageClip.Dispose();
+#if UNITY_EDITOR
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload-=Dispose;
+            HidePageWindow();
+#endif
+            if(resized)Screen.SetResolution(originalWidth,originalHeight,originalMode);
             if(ready)DesktopWindow.SetPlayerVisible(player,true);
-            if(input && !Application.isEditor)input.enabled=inputEnabled;
+            if(input)input.enabled=inputEnabled;
             AudioListener.pause=wasMuted;
             Application.runInBackground=wasBackground;
             if(!Application.isEditor){QualitySettings.vSyncCount=oldSync;Application.targetFrameRate=oldRate;}
-            armyWindow?.Dispose();heroWindow?.Dispose();
-            hero?.Dispose();home?.Dispose();army?.Dispose();
+            panel?.Dispose();terrainWindow?.Dispose();armyWindow?.Dispose();heroWindow?.Dispose();
+            hero?.Dispose();army?.Dispose();terrain?.Dispose();
             if(layout)Object.Destroy(layout);
             PlayerPrefs.Save();
         }

@@ -260,6 +260,11 @@ public:
 	void SendTuJianHotPointStatus(CUser* pUser);
 
 	uint32 GetBookScore() { return m_bookScore; }
+	int ActivatedCount() const {
+		int count = 0;
+		for (const auto& row : m_heroScores) if (row.second.star > 0) ++count;
+		return count;
+	}
 private:
 	MultiAttr m_bookAttrs;
 	MultiAttr m_bookScoreAttrs;

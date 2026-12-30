@@ -49,7 +49,7 @@ bool CGlobalEventManager::AcceptQuizAnswer(CUser* user,int answer,int roundSize,
         if(awards.empty()||!db->Query(daily.c_str()))return false;
         if(!tx.ApplyAwards(awards,"答题奖励：背包已满"))return false;
     }
-    if(!tx.Queue("quiz_answer",AnswerSubmit,1,0)
+    if(!tx.Queue(user->GetExtData8(ED8_35)==1?"quiz_first":"quiz_answer",AnswerSubmit,1,0)
         ||(correct&&!tx.Queue("quiz_correct",AnswerCorrect,1,0))
         ||(roundComplete&&!tx.Queue("quiz_complete",AnswerRoundComplete,1,0))
         ||!tx.Commit("quiz_reward",roundComplete?AnswerRewardClaim:0,roundComplete?1:0,0))return false;

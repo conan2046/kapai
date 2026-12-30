@@ -138,6 +138,15 @@ void Refresh(CUser* u){for(uint8 i=1;i<=5;++i)u->UpdateZhenFaPetInfo(i);}
 void CheckMaterials(CUser* u,const Costs& costs){int64 yuanbao=0;for(const auto& x:costs){if(x.first==HDAT_YB||x.first==HDAT_BANG_YB)yuanbao+=x.second;else if((x.first==60054?u->m_unitySpiritWallet.amount:static_cast<int64>(u->GetMaterial(x.first)))<x.second)throw std::runtime_error("升级材料不足");}if(yuanbao>u->GetTongBao())throw std::runtime_error("元宝不足");}
 void Spend(CUser* u,const Costs& costs){for(const auto& x:costs){if(x.first==HDAT_MONEY)u->SetMoney(static_cast<uint32>(u->GetMoney()-x.second));else if(x.first==HDAT_YB||x.first==HDAT_BANG_YB)u->SetTongBao(u->GetTongBao()-static_cast<int>(x.second));else if(x.first==60054)u->m_unitySpiritWallet.amount-=x.second;else if(!u->DelPackageById(x.first,static_cast<int>(x.second)))throw std::runtime_error("升级材料扣除失败");}}
 }
+bool CUnitySpiritService::HasAllRoots(CUser* u)
+{
+    const auto& config=Definitions();
+    for(int type=1;type<=5;++type){
+        const auto it=config.roots.find(u->m_unitySpiritRoots[type]);
+        if(it==config.roots.end()||it->second.type!=type||it->second.level<1)return false;
+    }
+    return true;
+}
 void CUnitySpiritService::Load(CUser* u)
 {
     u->m_unitySpiritBonus=SUnitySpiritBonus();u->m_unitySpiritRoots.fill(0);u->m_unitySpiritWallet=spirit::Wallet();u->m_unitySpiritRecord=0;u->m_unitySpiritRevision=0;u->m_unitySpiritOpenLevel=0;

@@ -106,14 +106,14 @@ namespace ProjectX.UI
             foreach (var pair in realmGroups)
             {
                 var realm = catalog.Realms.First(r => r.Id == pair.Key);
-                pair.Value.transform.Find("Name").GetComponent<Text>().text = realm.Name + (state != null && realm.Id > state.Realm ? "·未达" : "");
+                pair.Value.transform.Find("Name").GetComponent<Text>().text = GameLanguage.Translate(realm.Name) + (state != null && realm.Id > state.Realm ? GameLanguage.Translate("·未达") : "");
                 groupedList.SetGroupPrompt(pair.Key, catalog.InRealm(pair.Key).Any(s => DongFuReminderRules.LibrarySet(catalog, state, s.Id)));
             }
             foreach (var pair in setButtons)
             {
                 var text = pair.Value.transform.Find("zhangjie").GetComponent<Text>();
                 var set = catalog.Sets[pair.Key]; int active = state == null ? 0 : set.Books.Count(state.Activated);
-                text.text = set.Name + (active > 0 ? " " + active + "/" + set.Books.Length : "");
+                text.text = GameLanguage.Translate(set.Name) + (active > 0 ? " " + active + "/" + set.Books.Length : "");
                 text.color = pair.Key == selectedSet ? new Color(0.65f, 0.25f, 0.13f) : new Color(0.26f, 0.16f, 0.12f);
                 pair.Value.interactable = !pending;
                 RedDotVisual.SetAuthored(pair.Value.transform, DongFuReminderRules.LibrarySet(catalog, state, pair.Key));
@@ -136,7 +136,8 @@ namespace ProjectX.UI
                 icon.color = obtained ? Color.white : new Color(0.45f, 0.45f, 0.45f, 1f);
                 row.transform.Find("Not")?.gameObject.SetActive(!obtained);
                 var title = row.transform.Find("RewardsTitle").GetComponent<Text>();
-                title.text = book.Name.Contains("·") ? book.Name.Substring(book.Name.IndexOf('·') + 1) : book.Name;
+                string fullName = GameLanguage.Translate(book.Name);
+                title.text = fullName.Substring(fullName.IndexOf('·') + 1).Trim();
                 title.color = state.Activated(id) ? new Color(0.18f, 0.53f, 0.22f) : Color.white;
                 var button = row.GetComponent<Button>(); button.interactable = !pending;
                 button.onClick.RemoveAllListeners(); button.onClick.AddListener(() => BookRequested?.Invoke(id));
@@ -149,7 +150,15 @@ namespace ProjectX.UI
                 var row = rebuild ? Instantiate(rewardTemplate.gameObject, rewardTemplate.parent, false) : rewardRows[rewardIndex];
                 if (rebuild) { row.name = "Reward_" + id; rewardRows.Add(row); }
                 var condition = row.transform.Find("Condition").GetComponent<Text>();
-                condition.text = reward.Kind == "book" ? "第" + (Array.IndexOf(selected.Books, reward.Required[0]) + 1) + "本:" : reward.Kind == "count" ? reward.Count + "本奖励:" : reward.Kind == "complete" ? "整套奖励:" : "组合奖励:";
+                if (reward.Kind == "book")
+                {
+                    int number = Array.IndexOf(selected.Books, reward.Required[0]) + 1;
+                    condition.text = GameLanguage.Current == GameLanguage.English
+                        ? GameLanguage.Translate("本:") + " " + number + ":" : "第" + number + "本:";
+                }
+                else if (reward.Kind == "count")
+                    condition.text = reward.Count + (GameLanguage.Current == GameLanguage.English ? " " : "") + GameLanguage.Translate("本奖励:");
+                else condition.text = reward.Kind == "complete" ? "整套奖励:" : "组合奖励:";
                 row.transform.Find("Attributes").GetComponent<Text>().text = LibraryCatalogData.AttributeText(reward.Attributes);
                 bool claimed = state.Rewards.Contains(id);
                 row.transform.Find("Activated").gameObject.SetActive(claimed);

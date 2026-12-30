@@ -87,7 +87,7 @@ namespace ProjectX.UI
             Transform old = list.transform.Find("GameplayShopSoulInformation");
             if (old != null) UnityEngine.Object.Destroy(old.gameObject);
             GameObject node = new GameObject("GameplayShopSoulInformation",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(LocalizedLabel));
             node.transform.SetParent(list.transform, false);
             RectTransform rect = (RectTransform)node.transform;
             rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);

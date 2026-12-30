@@ -180,7 +180,7 @@ namespace ProjectX.UI
             }
             duration = Mathf.Max(0.25f, visibleSeconds);
             remaining = duration;
-            label.text = CocosRichText.ToUnity(pending.Dequeue());
+            label.text = GameLanguage.Translate(CocosRichText.ToUnity(pending.Dequeue()));
             view.ResizeToText();
             group.alpha = authoredAlpha;
             root.SetActive(true);
