@@ -47,7 +47,7 @@ namespace ProjectX.UI
         public void ShowSinglePlayerTitle()
         {
             background.SetVisible(true);
-            SetText(background, "Layer/UI_Login/Versions", "Steam 单机版");
+            ShowVersion();
             login.SetVisible(true);
             roleCreate?.SetVisible(false);
             foreach (string path in new[]
@@ -182,10 +182,42 @@ namespace ProjectX.UI
             if (node != null) node.SetActive(active);
         }
 
-        private void SetText(UnityUiView view, string path, string value)
+        [Serializable]
+        private sealed class ReleaseInfo
         {
-            Text text = ResolveNode(view, path)?.GetComponent<Text>();
-            if (text != null) text.text = value ?? string.Empty;
+            public string productVersion = "";
+            public int contentRevision = 0;
+        }
+
+        private static string DisplayVersion()
+        {
+            string version = "V" + Application.version;
+#if PROJECTX_SPLIT_CONTENT && !UNITY_EDITOR
+            string path = System.IO.Path.Combine(Application.dataPath, "..", "steam-package-manifest.json");
+            try
+            {
+                if (System.IO.File.Exists(path))
+                {
+                    var info = JsonUtility.FromJson<ReleaseInfo>(System.IO.File.ReadAllText(path));
+                    if (info != null && info.productVersion == Application.version && info.contentRevision > 0)
+                        return version + "-r" + info.contentRevision;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[Version] Cannot read installed revision: " + ex.Message);
+            }
+#endif
+            return version;
+        }
+
+        private void ShowVersion()
+        {
+            var label = ResolveNode(background, "Layer/UI_Login/Versions")?.GetComponent<Text>();
+            if (!label) return;
+            label.resizeTextMaxSize = label.fontSize;
+            label.resizeTextForBestFit = true;
+            label.text = DisplayVersion();
         }
 
         private InputField ConfigureInputField(UnityUiView view, string path, bool password)

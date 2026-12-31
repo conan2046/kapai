@@ -13,6 +13,17 @@
 - 本地联调时先登录拥有开发者许可的 Steam 客户端。在独立测试目录中用仅含数字 `4951990` 的 `steam_appid.txt` 提供 AppID，以该目录为工作目录启动 `ProjectX.exe`，检查 Player 日志中的 `[Steam] Ready`。Steam 客户端启动的正式包由平台提供 AppID，禁止上传这个文本文件。上传时以可执行文件所在目录为根，使用 Windows Depot `4951992`。
 - 单机验证从「新的开始」或「旧的回忆」进入。发布依赖可通过 `SinglePlayerAsyncLifecycleTests.BeginPackaged()` 单独检查，使用临时目录，不发布游戏。
 
+### Steam 资源分包和增量更新
+
+- Windows 完整构建从 `V1.0.1` 起，构建输入发生变化且打包成功时末位加一。离线验证构建、失败和相同输入不升版。保留 `ProjectSettings/ProjectSettings.asset` 和 `ProjectSettings/ProjectXSteamVersion.json` 的配套改动。编译版本由 `Application.version` 提供，Steam Build ID 另由 Steam 生成。
+- 每次完整包从资源修订号 0 开始。有变化的补丁按所选清单的 `contentRevision` 递增。例如从 `V1.0.1` 得到 `V1.0.1-r1`，再基于 r1 得到 r2。重用旧基线会产生同一修订号的其他候选包，不能用于给已更新的分支继续叠加。登录界面从安装根目录的清单读取匹配的修订号。每次覆盖都必须包含新的完整清单。
+
+- 首次切换分包格式要构建一次完整 Windows 客户端。旧版没有分包加载器，不能直接套用补丁。Steam 构建会临时把 `Assets/Resources` 整目录移到 `Assets/ProjectXPlayerBuildInputs` 避免内嵌两份，退出构建时按 GUID 恢复。构建过程中不要编辑、同步或导出资源。编辑器和普通构建仍使用原 Resources。
+- 按 `unitydata/README.md` 维护并导出 Excel。图集及动态资源键仍按 `docs/unityclient/ASSET_MAINTENANCE.md` 维护。补丁从已导出的正式运行数据生成，不直接读 Excel 或改生成表。
+- 选择「Tools → ProjectX 应用 → 导出 Steam 资源补丁」，选取**目标分支上次实际使用的** `steam-package-manifest.json`。语言包含三语主表和繁体字典，配置包含客户端各表与过滤后的单机玩法配置，美术及界面包含图集、背景、动画、字体、音频和预制体。全部资源额外包括客户端 Lua 和资源索引。语言与配置不重打美术。玩法脚本、DLL、SQLite 初始化结构及 C# 变化需要走完整构建流程。
+- 输出到 `.local/steam-patches/`，只含变化文件和下一版的完整文件清单。无差异时不生成目录。先把补丁覆盖到对应基线的本地副本，退出游戏后重启验证。清单只在对应版本实际切换后用作新基线。构建与导出均不会自动上传、切分支或发行游戏。SteamPipe 完整目录上传时，将补丁叠加到对应分支的完整部署副本，先验证再传目录，SteamPipe 自动计算差分。
+- 有上传授权时，Steamworks 网页只传差量需使用「与基准合并」，保持相对目录。「标准」会替换整个 Depot，只能用于完整文件树。增加键或改变依赖时用「全部资源」，删除旧分包、改脚本类型、升级 Unity 或更换资源格式时重建完整版本。游戏在下一次启动时读取本地分包，不在运行中覆盖已加载的文件。
+
 ## 历史迁移验收的固定账号夹具
 
 以下仅供原固定账号迁移流程追溯。单机游戏不读取该数据库。

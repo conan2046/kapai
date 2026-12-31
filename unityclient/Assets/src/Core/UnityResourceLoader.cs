@@ -9,7 +9,7 @@ namespace ProjectX.Core
         public T Load<T>(string resourcePath) where T : class
         {
             Object asset = UnityAssetReference.Load(resourcePath, typeof(T))
-                ?? Resources.Load(resourcePath, typeof(T));
+                ?? ProjectX.Data.PlayerContent.Load(resourcePath, typeof(T));
             return asset as T;
         }
 

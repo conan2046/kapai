@@ -111,6 +111,21 @@ namespace ProjectX.Core
         {
             Application.runInBackground = true;
             string mode = Environment.GetEnvironmentVariable("PROJECTX_OFFLINE_CHECK").Split('|')[0];
+            if (mode == "content")
+            {
+                yield return new WaitForSecondsRealtime(1f);
+                try
+                {
+                    ProjectX.UI.SteamContentCheck.Run();
+                    Application.Quit();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError("[ContentCheck] FAIL " + ex);
+                    Application.Quit(2);
+                }
+                yield break;
+            }
             bool retry = mode == "retry";
             bool final = mode == "last" || mode == "both";
             bool progression = final || mode == "frontier";

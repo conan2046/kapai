@@ -94,7 +94,7 @@ namespace ProjectX.Data
 
         private static T[] Read<T>(string name)
         {
-            var asset = Resources.Load<TextAsset>("ProjectXData/Configs/" + name);
+            var asset = PlayerContent.Load<TextAsset>("ProjectXData/Configs/" + name);
             if (asset == null) throw new InvalidOperationException("藏书阁配置缺失：" + name);
             return JsonConvert.DeserializeObject<T[]>(asset.text) ?? Array.Empty<T>();
         }

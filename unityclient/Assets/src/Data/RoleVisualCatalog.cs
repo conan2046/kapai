@@ -33,7 +33,7 @@ namespace ProjectX.Data
 
         private RoleVisualCatalog()
         {
-            TextAsset asset = Resources.Load<TextAsset>("ProjectXData/Configs/role-visuals");
+            TextAsset asset = PlayerContent.Load<TextAsset>("ProjectXData/Configs/role-visuals");
             if (asset == null) throw new InvalidOperationException("role_visual Excel export is missing.");
             var rows = JsonConvert.DeserializeObject<RoleVisualDefinition[]>(asset.text);
             if (rows == null || rows.Length == 0) throw new InvalidOperationException("role_visual has no rows.");

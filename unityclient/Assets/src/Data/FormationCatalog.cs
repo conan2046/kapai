@@ -18,7 +18,7 @@ namespace ProjectX.Data
         public static FormationCatalog Shared => shared ?? (shared = new FormationCatalog());
         private FormationCatalog()
         {
-            var asset = Resources.Load<TextAsset>("ProjectXData/Configs/formation-level");
+            var asset = PlayerContent.Load<TextAsset>("ProjectXData/Configs/formation-level");
             if (asset == null) throw new InvalidOperationException("Formal formation costs are missing.");
             rows = JsonConvert.DeserializeObject<Row[]>(asset.text);
         }

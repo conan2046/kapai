@@ -18,6 +18,12 @@ static void AddScript(int scriptId,CCallScript *pScript)
 	sScriptHash.Insert(scriptId,pScript);
 }
 
+// A Steam library can live under a long path, including multibyte folder names.
+static string ScriptFile(int scriptId)
+{
+	return string(GetScriptDir()) + to_string(scriptId) + ".lua";
+}
+
 CCallScript *FindScript(int scriptId)
 {
 	CCallScript *pScript = NULL;
@@ -27,9 +33,8 @@ CCallScript *FindScript(int scriptId)
 	}
 	if(pScript == NULL)
 	{
-		char buf[256];
-		snprintf(buf,sizeof(buf),"%s%d.lua",GetScriptDir(),scriptId);
-		if(access(buf,R_OK) == 0)
+		const string script = ScriptFile(scriptId);
+		if(access(script.c_str(),R_OK) == 0)
 		{
 			pScript = new CCallScript(scriptId);
 		}
@@ -49,14 +54,12 @@ CCallScript::CCallScript(int scriptId)
 	const char *pScriptDir = GetScriptDir();
 	if(pScriptDir != NULL && strlen(pScriptDir) > 0)
 	{
-		char path[128];
-		snprintf(path,sizeof(path),"%s/?.lua",GetScriptDir());
-		AddPath("path",path);
+		const string path = string(pScriptDir) + "?.lua";
+		AddPath("path",path.c_str());
 	}
 	
-	char script[256];
-	snprintf(script,sizeof(script),"%s%d.lua",GetScriptDir(),scriptId);
-	if((luaL_loadfile(m_pLuaState,script) != 0)
+	const string script = ScriptFile(scriptId);
+	if((luaL_loadfile(m_pLuaState,script.c_str()) != 0)
 		|| (lua_pcall(m_pLuaState,0,0,0) != 0))
 	{
 		cout << lua_tostring(m_pLuaState, -1)<<endl; 
@@ -66,10 +69,9 @@ CCallScript::CCallScript(int scriptId)
 
 void CCallScript::ReLoad()
 {
-	char script[256];
-	snprintf(script,sizeof(script),"%s%d.lua",GetScriptDir(),m_scriptId);
+	const string script = ScriptFile(m_scriptId);
 	boost::recursive_mutex::scoped_lock lk(m_mutex);
-	if((luaL_loadfile(m_pLuaState,script) != 0)
+	if((luaL_loadfile(m_pLuaState,script.c_str()) != 0)
 		|| (lua_pcall(m_pLuaState,0,0,0) != 0))
 	{
 		cout << lua_tostring(m_pLuaState, -1)<<endl; 

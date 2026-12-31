@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace ProjectX.Editor
 {
-    public static class SteamWindowsBuild
+    public static partial class SteamWindowsBuild
     {
         private static readonly HashSet<string> GameplayBuildExtensions = new HashSet<string>(
             new[] { ".c", ".cc", ".cpp", ".h", ".hpp", ".inc" }, StringComparer.OrdinalIgnoreCase);
@@ -27,12 +27,14 @@ namespace ProjectX.Editor
         [Serializable]
         private sealed class PackageManifest
         {
-            public int schemaVersion = 1;
+            public int schemaVersion = 2;
             public string generatedAt;
             public string productVersion;
+            public int contentRevision;
             public string unityVersion;
             public string target = "Windows x64";
             public string compression;
+            public string tableLayout;
             public string clientEntry = "ProjectX.exe";
             public uint steamAppId = ProjectX.Core.SteamPlatform.AppId;
             public string steamSdk = "1.65";
@@ -82,6 +84,8 @@ namespace ProjectX.Editor
         private static void Build(bool exitEditor, string outputExe = null, bool offlineCheck = false)
         {
             int exitCode = 1;
+            string original = PlayerSettings.bundleVersion;
+            BuildStamp next = null;
             try
             {
                 string repositoryRoot = Directory.GetParent(Application.dataPath)?.Parent?.FullName
@@ -102,15 +106,21 @@ namespace ProjectX.Editor
                     scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
                     locationPathName = outputExe,
                     target = BuildTarget.StandaloneWindows64,
-                    options = BuildOptions.CompressWithLz4HC | (offlineCheck ? BuildOptions.AutoRunPlayer : BuildOptions.None)
+                    options = offlineCheck ? BuildOptions.AutoRunPlayer : BuildOptions.None
                 };
-                BuildReport report = BuildPipeline.BuildPlayer(options);
+                BuildReport report = SteamContentBuild.BuildPlayer(options, packs =>
+                {
+                    if (offlineCheck) return;
+                    next = NextVersion(original, BuildFingerprint(repositoryRoot, packs, options.scenes));
+                    PlayerSettings.bundleVersion = next.version;
+                });
                 if (report.summary.result != BuildResult.Succeeded)
                     throw new InvalidOperationException($"Unity player build failed: {report.summary.result}");
 
                 if (!offlineCheck) FinishPackage(repositoryRoot, outputExe);
                 else if (!File.Exists(Path.Combine(Path.GetDirectoryName(outputExe), "steam-package-manifest.json")))
                     throw new IOException("Check package was not assembled.");
+                if (!offlineCheck) SaveStamp(next);
                 exitCode = 0;
             }
             catch (Exception exception)
@@ -120,6 +130,7 @@ namespace ProjectX.Editor
             }
             finally
             {
+                if (exitCode != 0 && PlayerSettings.bundleVersion != original) PlayerSettings.bundleVersion = original;
                 EditorUtility.ClearProgressBar();
                 if (exitEditor) EditorApplication.Exit(exitCode);
             }
@@ -163,7 +174,7 @@ namespace ProjectX.Editor
             PackageGameplay(repositoryRoot, Path.Combine(dataDirectory, "StreamingAssets", "ProjectXGameplay"));
             ValidateReleaseTree(outputDirectory);
             string packageManifest = WritePackageManifest(outputDirectory);
-            UnityEngine.Debug.Log($"[SteamWindowsBuild:LZ4HC] Passed: {outputExe} manifest={packageManifest}");
+            UnityEngine.Debug.Log($"[SteamWindowsBuild:Split] Passed: {outputExe} manifest={packageManifest}");
         }
 
         internal static void PrepareGameplayCheck(string repositoryRoot, string destination)
@@ -198,16 +209,7 @@ namespace ProjectX.Editor
                     File.Copy(dll, Path.Combine(serverRoot, fileName), true);
             }
             string installedConfig = Path.Combine(serverRoot, "config");
-            CopyDirectory(config, installedConfig, "config");
-            // Keep gameplay settings only. Never ship database credentials or service endpoints.
-            var keys = new HashSet<string>(StringComparer.Ordinal)
-                { "server_id", "server_type", "script_dir", "client_version", "local_test", "local_test_fight_seed" };
-            var settings = File.ReadLines(Path.Combine(config, "config"))
-                .SkipWhile(line => line.Trim() != "[server]").Skip(1)
-                .TakeWhile(line => !line.TrimStart().StartsWith("[", StringComparison.Ordinal))
-                .Where(line => line.Contains("=") && keys.Contains(line.Split('=')[0].Trim()));
-            File.WriteAllLines(Path.Combine(installedConfig, "config"),
-                new[] { "[server]" }.Concat(settings), new UTF8Encoding(false));
+            PackageConfig(config, installedConfig);
             CopyDirectory(scripts, Path.Combine(serverRoot, "script"));
             Directory.CreateDirectory(Path.Combine(serverRoot, "sqlite"));
             File.Copy(schema, Path.Combine(serverRoot, "sqlite", Path.GetFileName(schema)), true);
@@ -218,6 +220,20 @@ namespace ProjectX.Editor
                 throw new InvalidOperationException("Steam gameplay package must not contain a MySQL server process.");
         }
 
+        private static void PackageConfig(string config, string installedConfig)
+        {
+            CopyDirectory(config, installedConfig, "config");
+            // Keep gameplay settings only. Never ship database credentials or service endpoints.
+            var keys = new HashSet<string>(StringComparer.Ordinal)
+                { "server_id", "server_type", "script_dir", "client_version", "local_test", "local_test_fight_seed" };
+            var settings = File.ReadLines(Path.Combine(config, "config"))
+                .SkipWhile(line => line.Trim() != "[server]").Skip(1)
+                .TakeWhile(line => !line.TrimStart().StartsWith("[", StringComparison.Ordinal))
+                .Where(line => line.Contains("=") && keys.Contains(line.Split('=')[0].Trim()));
+            File.WriteAllLines(Path.Combine(installedConfig, "config"),
+                new[] { "[server]" }.Concat(settings), new UTF8Encoding(false));
+        }
+
         private static string WritePackageManifest(string outputDirectory)
         {
             var manifest = new PackageManifest
@@ -225,7 +241,8 @@ namespace ProjectX.Editor
                 generatedAt = DateTime.UtcNow.ToString("o"),
                 productVersion = PlayerSettings.bundleVersion,
                 unityVersion = Application.unityVersion,
-                compression = "LZ4HC"
+                tableLayout = TableLayout(Path.Combine(outputDirectory, ContentRoot, ProjectX.Data.PlayerContent.IndexName)),
+                compression = "Player Default, content LZ4"
             };
             string manifestPath = Path.Combine(outputDirectory, "steam-package-manifest.json");
             IEnumerable<string> files = Directory.GetFiles(outputDirectory, "*", SearchOption.AllDirectories)

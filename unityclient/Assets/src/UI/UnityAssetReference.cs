@@ -20,12 +20,12 @@ namespace ProjectX.UI
 
         public static UnityEngine.Object Load(string key, Type type)
         {
-            UnityAssetReference reference = Resources.Load<UnityAssetReference>("AssetReferences/" + key);
+            UnityAssetReference reference = ProjectX.Data.PlayerContent.Load<UnityAssetReference>("AssetReferences/" + key);
             if (reference == null) return null;
             if (reference.assets.Length == 0 || reference.assets.Any(value => value == null))
             {
                 Resources.UnloadAsset(reference);
-                reference = Resources.Load<UnityAssetReference>("AssetReferences/" + key);
+                reference = ProjectX.Data.PlayerContent.Load<UnityAssetReference>("AssetReferences/" + key);
                 if (reference == null) return null;
             }
             if (type == typeof(Sprite)) return reference.primarySprite;
@@ -33,11 +33,11 @@ namespace ProjectX.UI
         }
 
         public static T LoadAsset<T>(string key) where T : UnityEngine.Object =>
-            Load(key, typeof(T)) as T ?? Resources.Load<T>(key);
+            Load(key, typeof(T)) as T ?? ProjectX.Data.PlayerContent.Load<T>(key);
 
         public static T[] LoadAll<T>(string key) where T : UnityEngine.Object
         {
-            UnityAssetReference reference = Resources.Load<UnityAssetReference>("AssetReferences/" + key);
+            UnityAssetReference reference = ProjectX.Data.PlayerContent.Load<UnityAssetReference>("AssetReferences/" + key);
             if (reference == null) return Resources.LoadAll<T>(key);
             if (typeof(T) == typeof(Sprite)) return reference.sprites.OfType<T>().ToArray();
             return reference.assets.OfType<T>().ToArray();
