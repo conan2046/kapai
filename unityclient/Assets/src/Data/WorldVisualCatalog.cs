@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace ProjectX.Data
@@ -114,6 +115,7 @@ namespace ProjectX.Data
             new Dictionary<int, List<WorldAchievementDefinition>>();
         private static readonly Dictionary<int, int> PlayerExperienceLimits = new Dictionary<int, int>();
         private static bool loaded;
+        private static bool experienceLoaded;
 
         public static IEnumerable<WorldStageVisualDefinition> MainGearStages
         {
@@ -132,15 +134,38 @@ namespace ProjectX.Data
             return Maps.TryGetValue(id, out value);
         }
 
+        // Chapter lengths vary, and a player can be replaying a different chapter.
+        public static bool TryGetMainStagePosition(uint id, out uint chapter, out int step)
+        {
+            chapter = 0;
+            step = 0;
+            if (id == 0 || !TryGetStage(id, out var stage) || stage.MapId <= 1000 || stage.MapId >= 2000)
+                return false;
+            chapter = stage.MapId - 1000;
+            step = Stages.Values.Count(s => s.MapId == stage.MapId && s.Id <= id);
+            return true;
+        }
+
         public static bool TryGetStage(uint id, out WorldStageVisualDefinition value)
         {
             EnsureLoaded();
             return Stages.TryGetValue(id, out value);
         }
 
+        public static void PreloadPlayerExperience()
+        {
+            // The first HUD refresh can precede the realm snapshot. It only needs this small table.
+            if (!experienceLoaded)
+            {
+                string experience = Load("exp_dat");
+                if (!string.IsNullOrEmpty(experience)) ParseExperience(experience);
+                experienceLoaded = true;
+            }
+        }
+
         public static int GetPlayerExperienceLimit(int level)
         {
-            EnsureLoaded();
+            PreloadPlayerExperience();
             return PlayerExperienceLimits.TryGetValue(level, out int value) ? value : 0;
         }
 
@@ -157,33 +182,64 @@ namespace ProjectX.Data
                 ? values : Array.Empty<WorldAchievementDefinition>();
         }
 
+        private static readonly string[] WorldTables =
+        {
+            "monster_boss_basic_dat", "maplist_dat", "fight_config_dat", "bigmap_dat", "map_res_dat",
+            "main_dungeon_fight_dat", "main_dungeon_monster_dat", "reward_fixed_dat", "map_achievement_dat"
+        };
+        private static Task loading;
+
+        // Read Unity assets on the main thread, then parse only immutable text.
+        // The catalog is shared by every slot. Never publish partial dictionaries.
+        public static System.Collections.IEnumerator Preload(Func<bool> stillCurrent)
+        {
+            if (loaded || loading != null) yield break;
+            var tables = new Dictionary<string, string>();
+            foreach (string name in WorldTables)
+            {
+                yield return PlayerContent.Preload<TextAsset>("ProjectXData/World/" + name);
+                if (loaded || loading != null || !stillCurrent()) yield break;
+                tables.Add(name, Load(name));
+                yield return null;
+                if (loaded || loading != null || !stillCurrent()) yield break;
+            }
+            loading = Task.Run(() => ParseWorld(tables));
+            while (!loaded && !loading.IsCompleted) yield return null;
+            EnsureLoaded();
+        }
+
         private static void EnsureLoaded()
         {
             if (loaded) return;
+            // A direct entry before warmup must use the same parser and wait for
+            // any in-flight parse instead of racing it or parsing a second copy.
+            if (loading == null) ParseWorld(WorldTables.ToDictionary(name => name, Load));
+            else loading.GetAwaiter().GetResult();
             loaded = true;
+            loading = null;
+        }
 
-            string bigMap = Load("bigmap_dat");
-            string mapRes = Load("map_res_dat");
-            string mapList = Load("maplist_dat");
-            string fightConfig = Load("fight_config_dat");
-            string monsters = Load("monster_boss_basic_dat");
-            string mainFights = Load("main_dungeon_fight_dat");
-            string mainMonsters = Load("main_dungeon_monster_dat");
-            string experience = Load("exp_dat");
-            string boxRewards = Load("reward_fixed_dat");
-            string achievements = Load("map_achievement_dat");
+        private static void ParseWorld(Dictionary<string, string> tables)
+        {
+            string bigMap = tables["bigmap_dat"];
+            string mapRes = tables["map_res_dat"];
+            string mapList = tables["maplist_dat"];
+            string fightConfig = tables["fight_config_dat"];
+            string monsters = tables["monster_boss_basic_dat"];
+            string mainFights = tables["main_dungeon_fight_dat"];
+            string mainMonsters = tables["main_dungeon_monster_dat"];
+            string boxRewards = tables["reward_fixed_dat"];
+            string achievements = tables["map_achievement_dat"];
             if (string.IsNullOrEmpty(bigMap) || string.IsNullOrEmpty(mapRes)
                 || string.IsNullOrEmpty(mapList) || string.IsNullOrEmpty(fightConfig)
                 || string.IsNullOrEmpty(monsters) || string.IsNullOrEmpty(mainFights)
                 || string.IsNullOrEmpty(mainMonsters))
             {
-                Debug.LogError("[World] Unity world visual configuration is missing from Resources/ProjectXData/World.");
-                return;
+                throw new InvalidOperationException("[World] Unity world visual configuration is missing from Resources/ProjectXData/World.");
             }
 
             ParseChapters(bigMap);
             ParseMaps(mapRes);
-            if (!string.IsNullOrEmpty(experience)) ParseExperience(experience);
             if (!string.IsNullOrEmpty(boxRewards)) ParseBoxRewards(boxRewards);
             if (!string.IsNullOrEmpty(achievements)) ParseAchievements(achievements);
 
@@ -392,9 +448,14 @@ namespace ProjectX.Data
             }
         }
 
+        // The map has more integer fields than the shared regex cache holds.
+        // Reuse each pattern across rows, including concurrent HUD experience reads.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> IntegerFields =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, Regex>();
+
         private static bool TryGetInt(string entry, string name, out int value)
         {
-            Match match = Regex.Match(entry, @"\b" + Regex.Escape(name) + @"\s*=\s*(-?\d+)");
+            Match match = IntegerFields.GetOrAdd(name, key => new Regex(@"\b" + Regex.Escape(key) + @"\s*=\s*(-?\d+)")).Match(entry);
             value = match.Success ? ParseInt(match.Groups[1].Value) : 0;
             return match.Success;
         }

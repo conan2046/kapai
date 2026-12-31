@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -14,6 +15,7 @@ namespace ProjectX.UI
         private Animator backgroundAnimation;
         private Animator roleBackgroundAnimation;
         private RoleSpinePortrait rolePortrait;
+        private bool roleAvatarsReady;
         private int selectedSex = 1;
         private InputField roleNameInput;
         private Action roleCreateAction;
@@ -99,7 +101,19 @@ namespace ProjectX.UI
                 if (value.Length > 6) { validationError("所填写账号超过6位"); return; }
                 roleCreateAction();
             }, true);
+            SetRoleSubmissionPending(false);
             if (autoInvoke) button.onClick.Invoke();
+        }
+
+        // Lock only the submitted choices. The back button can still cancel preparation.
+        public void SetRoleSubmissionPending(bool pending)
+        {
+            if (roleNameInput != null) roleNameInput.interactable = !pending;
+            foreach (string path in new[] { "man", "woman", "btn_Start", "Role_Layout/btn_Random" })
+            {
+                var control = ResolveNode(roleCreate, "Layer/RoleCreateUI/" + path)?.GetComponent<Selectable>();
+                if (control != null) control.interactable = !pending;
+            }
         }
 
         public void ApplyRandomNames(IReadOnlyList<string> values)
@@ -316,12 +330,36 @@ namespace ProjectX.UI
             button.onClick.AddListener(() => ShowRole(sex));
         }
 
-        private void ShowRole(int sex)
+        // Reuse the hidden form and its real Spine anchor. A click at any stage
+        // takes priority and finishes just the pieces still missing.
+        public IEnumerator WarmRolePreview()
         {
-            selectedSex = sex == 2 ? 2 : 1;
+            yield return null;
+            if (!CanWarmRolePreview()) yield break;
+            _ = ProjectX.Data.RoleVisualCatalog.Current;
+            yield return null;
+            if (!CanWarmRolePreview()) yield break;
+            EnsureRoleAvatars();
+            yield return null;
+            if (CanWarmRolePreview()) ShowRole(1);
+        }
+
+        private bool CanWarmRolePreview() => rolePortrait == null && login.GameObject != null
+            && login.GameObject.activeInHierarchy && roleCreate?.IsAlive == true && !IsRoleCreateVisible;
+
+        private void EnsureRoleAvatars()
+        {
+            if (roleAvatarsReady) return;
             var visual = ProjectX.Data.RoleVisualCatalog.Current.CreationDefault;
             ApplyRoleAvatar("Layer/RoleCreateUI/man", visual.AvatarKey(0));
             ApplyRoleAvatar("Layer/RoleCreateUI/woman", visual.AvatarKey(1));
+            roleAvatarsReady = true;
+        }
+
+        private void ShowRole(int sex)
+        {
+            selectedSex = sex == 2 ? 2 : 1;
+            EnsureRoleAvatars();
             Toggle man = ResolveNode(roleCreate, "Layer/RoleCreateUI/man")?.GetComponent<Toggle>();
             Toggle woman = ResolveNode(roleCreate, "Layer/RoleCreateUI/woman")?.GetComponent<Toggle>();
             if (man != null) man.SetIsOnWithoutNotify(selectedSex == 1);

@@ -617,12 +617,12 @@ namespace ProjectX.Core
             if (!DesktopActive && Input.GetKeyDown(KeyCode.Escape)) HandleBack();
         }
 
-        private void ShowSlotPreparation(Canvas canvas, bool startNew)
+        private void ShowSlotPreparation(Canvas canvas)
         {
             startupPresenter?.Dispose();
             startupPresenter = new StartupPresenter(
                 services.UiAssets.GetUnityOrCreate("StartupLayer", ResolveUiViewport(canvas)));
-            startupPresenter.ShowSlotPreparation(startNew ? "正在创建新的回忆…" : "正在读取旧的回忆…");
+            startupPresenter.ShowSlotPreparation("正在读取旧的回忆…");
         }
 
         private void HandleGameplayFailure(string detail)

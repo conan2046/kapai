@@ -17,6 +17,8 @@ namespace ProjectX.Network
         private GameplaySession slot;
         private bool disposing;
         private int connectionVersion;
+        private bool awaitingRole;
+        private bool drainingLogin;
 
         public event Action<ushort, LegacyTcpMessage> PacketReceived;
         public event Action<ProtocolPacketTrace> PacketObserved;
@@ -35,6 +37,8 @@ namespace ProjectX.Network
             if (slot != null) throw new InvalidOperationException("仍有其他存档在使用。");
             ++connectionVersion;
             slot = session;
+            awaitingRole = true;
+            drainingLogin = false;
             SetState(NetworkState.Connected);
         }
 
@@ -55,7 +59,11 @@ namespace ProjectX.Network
                 Disconnect(current.Failure.Message);
                 return;
             }
-            // Limit per-frame UI work while preserving the order of all local effects.
+            // The role snapshot can enqueue many more responses while it is being
+            // handled. Present it first, then drain the initial burst in FIFO order.
+            long deadline = awaitingRole || drainingLogin
+                ? System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency / 250
+                : long.MaxValue;
             for (int i = 0; i < 128 && current == slot && current.Read(out var update); ++i)
             {
                 ushort command = BitConverter.ToUInt16(update, 0);
@@ -63,7 +71,16 @@ namespace ProjectX.Network
                 Buffer.BlockCopy(update, 2, body, 0, body.Length);
                 PacketObserved?.Invoke(new ProtocolPacketTrace(ProtocolPacketDirection.Received, command, body, FrameIncoming(command, body), DateTime.UtcNow));
                 if (slot == current) PacketReceived?.Invoke(command, new LegacyTcpMessage(body));
+                if (slot != current) return;
+                if (awaitingRole && command == 1004)
+                {
+                    awaitingRole = false;
+                    drainingLogin = true;
+                    return;
+                }
+                if (deadline != long.MaxValue && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) return;
             }
+            drainingLogin = false;
         }
 
         public void Disconnect(string reason = "存档已关闭。")

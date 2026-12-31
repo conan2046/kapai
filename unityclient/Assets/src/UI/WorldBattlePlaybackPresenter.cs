@@ -103,6 +103,8 @@ namespace ProjectX.UI
         private readonly List<ScheduledClip> activeClips = new List<ScheduledClip>();
         private readonly List<ScheduledShake> activeShakes = new List<ScheduledShake>();
         private readonly List<GameObject> activeEffects = new List<GameObject>();
+        internal readonly List<DesktopBattleEffect> DesktopEffects = new List<DesktopBattleEffect>();
+        private int effectSequence;
         private readonly Dictionary<string, Stack<GameObject>> pooledSkillEffects =
             new Dictionary<string, Stack<GameObject>>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<GameObject, string> skillEffectPaths =
@@ -176,6 +178,7 @@ namespace ProjectX.UI
                     Health = (float)(v.CurrentHp / (double)Math.Max(1UL, v.Data.MaxHp)),
                     Approach = v == activeSource ? approach : 0f,
                     Model = v.Model, Portrait = v.Portrait == null ? null : v.Portrait.sprite,
+                    Number = v.NumberRoot, HealthOffset = v.HealthRoot ? v.HealthRoot.anchoredPosition : Vector2.zero,
                     Scale = v.Data.ScaleRatio
                 });
             }
@@ -189,8 +192,7 @@ namespace ProjectX.UI
         public bool IsCameraShaking { get; private set; }
 
         // Exact FightLayer.csb Position/Image_1..18 coordinates, normalized from
-        // the authoritative 1334x750 Cocos layout. The legacy World battle flips
-        // positions 1..9 to the right when the local formation owns that half.
+        // the 1334x750 layout. Slots 1..9 are on the left, 10..18 on the right.
         private static readonly Vector2[] CocosUnitAnchors =
         {
             Vector2.zero,
@@ -212,6 +214,9 @@ namespace ProjectX.UI
             .Concat(new (int Label, float Factor)[] { (5, 3.5f), (10, 4f), (15, 4.5f) }).ToArray();
 #endif
         internal static int MaxPlayerSpeed => PlayerSpeeds[PlayerSpeeds.Length - 1].Label;
+        public static int PlayerSpeedLabel(int step) => PlayerSpeeds[ClampPlayerSpeedStep(step)].Label;
+        public static int NextPlayerSpeedStep(int step, bool previous = false) =>
+            (step + (previous ? PlayerSpeeds.Length - 1 : 1)) % PlayerSpeeds.Length;
         public static int ClampPlayerSpeedStep(int step) => Mathf.Clamp(step, 0, PlayerSpeeds.Length - 1);
         private readonly (int Label, float Factor)[] speeds = PlayerSpeeds;
         private int speedStep;
@@ -447,8 +452,9 @@ namespace ProjectX.UI
             if (importedView == null) return;
             HideImportedButtonBackground("Layer/FightUI/btn_Formation_Enemy");
             HideImportedButtonBackground("Layer/FightUI/btn_Formation_Oneself");
-            SetFormationIcon("Layer/FightUI/btn_Formation_Enemy/Image", store.Group2FormationId);
-            SetFormationIcon("Layer/FightUI/btn_Formation_Oneself/Image", store.Group1FormationId);
+            // The imported HUD keeps its legacy names: Enemy is the left button.
+            SetFormationIcon("Layer/FightUI/btn_Formation_Enemy/Image", store.Group1FormationId);
+            SetFormationIcon("Layer/FightUI/btn_Formation_Oneself/Image", store.Group2FormationId);
         }
 
         private void HideImportedButtonBackground(string path)
@@ -480,15 +486,9 @@ namespace ProjectX.UI
             var occupied = new HashSet<int>(units.Keys.Select(value => (int)value));
             for (int original = 1; original <= 18; original++)
             {
-                int displayed = ResolveDisplayedPosition(original);
-                GameObject marker = WorldBattleNodeIds.Get(importedView, $"Layer/FightUI/Position/Image_{displayed}");
+                GameObject marker = WorldBattleNodeIds.Get(importedView, $"Layer/FightUI/Position/Image_{original}");
                 if (marker == null) continue;
                 bool hasUnit = occupied.Contains(original);
-                // This presenter uses the current Cocos flipped layout: source
-                // positions 1..9 render at imported markers 10..18. Cocos
-                // LBattleLogic also swaps formation ownership when deciding
-                // which empty slots are valid. The unflipped association here
-                // exposed phantom empty rings on both sides.
                 ushort formationId = original <= 9 ? store.Group1FormationId : store.Group2FormationId;
                 int localPosition = original <= 9 ? original : original - 9;
                 bool validEmpty = presentationCatalog.TryGetFormation(formationId, out BattleFormationDefinition formation)
@@ -570,10 +570,8 @@ namespace ProjectX.UI
             QueueBattleAssetsForPrewarm();
             ConfigureFormationHud();
             ConfigureFormationMarkers();
-            // FightLayer renders positions 10..18 on the left and the local
-            // positions 1..9 on the right, matching BattleUI.lua.
-            if (friendlyLabel != null) friendlyLabel.text = ResolveSideLabel(true, store.EnemyName);
-            if (enemyLabel != null) enemyLabel.text = ResolveSideLabel(false, store.FriendlyName);
+            if (friendlyLabel != null) friendlyLabel.text = ResolveSideLabel(false, store.FriendlyName);
+            if (enemyLabel != null) enemyLabel.text = ResolveSideLabel(true, store.EnemyName);
             foreach (UnitView unit in units.Values.OrderByDescending(value => value.Root.anchoredPosition.y))
                 unit.Root.SetAsLastSibling();
             roundLabel.transform.SetAsLastSibling();
@@ -1357,6 +1355,19 @@ namespace ProjectX.UI
             value.SetActive(true);
             value.transform.SetAsLastSibling();
             activeEffects.Add(value);
+            // The desktop uses the same scheduled cue, but resolves it on its single row.
+            var anchor = effect.MoveEndType switch
+            {
+                6 or 9 => null,
+                1 or 7 or 8 => activeSource,
+                _ => activeTarget ?? activeSource
+            };
+            DesktopEffects.Add(new DesktopBattleEffect
+            {
+                Id = ++effectSequence, Path = path, Position = anchor?.Data.Position ?? 0,
+                Flip = effect.ResourceType == 2 && rightSide, Scale = rect.localScale.x,
+                Offset = attachedUnit == null ? Vector2.zero : (Vector2)rect.localPosition
+            });
         }
 
         private GameObject AcquireSkillEffect(string path, uint effectId, out UnityNativeBattleEffectPlayer player)
@@ -1548,7 +1559,7 @@ namespace ProjectX.UI
 
         private Vector3 ResolveFormationPoint(int originalPosition)
         {
-            int displayed = ResolveDisplayedPosition(originalPosition);
+            int displayed = originalPosition;
                 RectTransform marker = WorldBattleNodeIds.Get(importedView,
                 $"Layer/FightUI/Position/Image_{displayed}")?.GetComponent<RectTransform>();
             if (marker != null && marker.parent == unitLayer) return marker.localPosition;
@@ -1579,9 +1590,7 @@ namespace ProjectX.UI
 
         private static bool IsInRightSide(int originalPosition)
         {
-            // Current World input has m_bIsFlipPos=true: original slots 1..9
-            // are displayed on the right half.
-            return originalPosition >= 1 && originalPosition <= 9;
+            return originalPosition > 9;
         }
 
         private void ClearActionEffects()
@@ -1604,6 +1613,7 @@ namespace ProjectX.UI
                 pool.Push(effect);
             }
             activeEffects.Clear();
+            DesktopEffects.Clear();
         }
 
         private void ApplyImpact()
@@ -1808,25 +1818,18 @@ namespace ProjectX.UI
 
         private static int ResolveDisplayedPosition(WorldBattleUnitRecord unit)
         {
-            return ResolveDisplayedPosition(Mathf.Clamp(unit.Position, 1, 18));
+            return Mathf.Clamp(unit.Position, 1, 18);
         }
 
         private static int ResolveUnitActionIndex(UnitView unit)
         {
-            // BattleUnitNode.lua uses action group 0 for the left side and
-            // action group 1 plus horizontal flip for the local/right side.
-            return unit?.Data != null && !unit.Data.IsEnemy ? 1 : 0;
+            // The right-hand side uses the reverse view as well as an X flip.
+            return ResolveUnitFlipX(unit) ? 1 : 0;
         }
 
         private static bool ResolveUnitFlipX(UnitView unit)
         {
-            return unit?.Data != null && !unit.Data.IsEnemy;
-        }
-
-        private static int ResolveDisplayedPosition(int source)
-        {
-            int displayed = source <= 9 ? source + 9 : source - 9;
-            return displayed >= 1 && displayed < CocosUnitAnchors.Length ? displayed : source;
+            return unit?.Data?.IsEnemy == true;
         }
 
         private static Text CreateText(Transform parent, string name, Vector2 anchor, Vector2 size, int fontSize,
@@ -1865,9 +1868,11 @@ namespace ProjectX.UI
             return button;
         }
 
-        private void ToggleSpeed()
+        private void ToggleSpeed() => CycleSpeed(false);
+
+        public void CycleSpeed(bool previous)
         {
-            speedStep = (speedStep + 1) % speeds.Length;
+            speedStep = speeds == PlayerSpeeds ? NextPlayerSpeedStep(speedStep, previous) : (speedStep + 1) % speeds.Length;
             ApplySpeedStep(true);
         }
 
@@ -2102,7 +2107,7 @@ namespace ProjectX.UI
             }
         }
 
-        private static void EnsureBattleNumberCapacity(RectTransform rootRect, int capacity)
+        internal static void EnsureBattleNumberCapacity(RectTransform rootRect, int capacity)
         {
             while (rootRect.childCount < capacity)
             {

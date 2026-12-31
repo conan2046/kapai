@@ -27,6 +27,7 @@ namespace ProjectX.UI
             foreach (var text in root.GetComponentsInChildren<Text>(true))
             {
                 if (text.TryGetComponent<LocalizedLabel>(out _) || text.name == "RoleName" ||
+                    (text.transform.parent?.name == "GuideBg" && text.transform.parent.parent?.name == "StoryGuide") ||
                     (text.name == "Content" && text.transform.parent?.name == "DialogUI") ||
                     (text.name == "Name" && text.transform.parent?.name == "bg_Name" && text.transform.parent.parent?.name == "DialogUI") ||
                     (text.name == "name" && text.transform.parent?.name == "name_bg") ||

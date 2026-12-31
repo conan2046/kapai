@@ -2,6 +2,7 @@
 #include "monster.h"
 #include "singleton.h"
 #include "init.h"
+#include "json_config_reader.h"
 #include <iostream>
 
 void SUnitBasicAttr::AddAttrValue(vector<SAttrData> &attrList)
@@ -599,7 +600,8 @@ bool CMonsterBossManager::Init()
 			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // 0-int 1-string 2-array
 		rapidjson::Document d;
 		rapidjson::Value _para;
-		if (!LoadJosnValue(file, titleArrs, typeArrs, sizeof(typeArrs) / sizeof(int), d, _para))
+		vector<rapidjson::SizeType> columns;
+		if (!LoadIndexedConfig(file, titleArrs, typeArrs, sizeof(typeArrs) / sizeof(int), d, _para, columns))
 		{
 			cout << "CMonsterBossManager::Init >> LoadJosnValue error " << endl;
 			return false;
@@ -608,56 +610,59 @@ bool CMonsterBossManager::Init()
 		for (uint32 i = 0; i < _para.Size(); i++)
 		{
 			const rapidjson::Value &data = _para[i];
+			auto field = [&](int col) -> const rapidjson::Value& {
+				return columns.empty() ? data[titleArrs[col]] : data.MemberBegin()[columns[col]].value;
+			};
 			SMonsterBossCfg t;
-			t.id = data[titleArrs[0]].GetInt();
-			t.name = data[titleArrs[1]].GetString();
-			t.pic = data[titleArrs[3]].GetInt();
-			t.scale = data[titleArrs[4]].GetInt();
-			t.quality = data[titleArrs[5]].GetInt();
-			t.type = data[titleArrs[6]].GetInt();
-			t.attackType = data[titleArrs[7]].GetInt();
-			t.strength_type = data[titleArrs[8]].GetInt();
-			ReadMultiSkill(data[titleArrs[9]], t.skills);
-			t.level = data[titleArrs[10]].GetInt();
+			t.id = field(0).GetInt();
+			t.name = field(1).GetString();
+			t.pic = field(3).GetInt();
+			t.scale = field(4).GetInt();
+			t.quality = field(5).GetInt();
+			t.type = field(6).GetInt();
+			t.attackType = field(7).GetInt();
+			t.strength_type = field(8).GetInt();
+			ReadMultiSkill(field(9), t.skills);
+			t.level = field(10).GetInt();
 			uint16 pos = 28;
 			if(t.strength_type == 0)
 				pos = 0;
-			t.attr.attackEx = data[titleArrs[11+pos]].GetInt();
+			t.attr.attackEx = field(11+pos).GetInt();
 			t.attr.attack = t.attr.attackEx;
 			t.attr.attackRatio = 10000;
-			t.attr.wufangEx = data[titleArrs[12+pos]].GetInt();
+			t.attr.wufangEx = field(12+pos).GetInt();
 			t.attr.wufang = t.attr.wufangEx;
 			t.attr.wufangRatio = 10000;
-			t.attr.fafangEx = data[titleArrs[13+pos]].GetInt();
+			t.attr.fafangEx = field(13+pos).GetInt();
 			t.attr.fafang = t.attr.fafangEx;
 			t.attr.fafangRatio = 10000;
-			t.attr.maxHpEx = data[titleArrs[14+pos]].GetInt64();
+			t.attr.maxHpEx = field(14+pos).GetInt64();
 			t.attr.maxHp = t.attr.maxHpEx;
 			t.attr.maxHpRatio = 10000;
-			t.attr.speed = data[titleArrs[15+pos]].GetInt();
-			t.attr.mingzhong = data[titleArrs[16+pos]].GetInt();
-			t.attr.shanbi = data[titleArrs[17+pos]].GetInt();
-			t.attr.baoji = data[titleArrs[18+pos]].GetInt();
-			t.attr.baojikang = data[titleArrs[19+pos]].GetInt();
-			t.attr.mingzhongLv = data[titleArrs[20+pos]].GetInt();
-			t.attr.shanbiLv = data[titleArrs[21+pos]].GetInt();
-			t.attr.baojiLv = data[titleArrs[22+pos]].GetInt();
-			t.attr.baojikangLv = data[titleArrs[23+pos]].GetInt();
-			t.attr.baojiAdd = data[titleArrs[24+pos]].GetInt();
-			t.attr.zengshangLv = data[titleArrs[25+pos]].GetInt();
-			t.attr.wumianLv = data[titleArrs[26+pos]].GetInt();
-			t.attr.famianLv = data[titleArrs[27+pos]].GetInt();
-			t.attr.lianjiLv = data[titleArrs[28+pos]].GetInt();
-			t.attr.lianjikangLv = data[titleArrs[29+pos]].GetInt();
-			t.attr.lianjiAdd = data[titleArrs[30+pos]].GetInt();
-			t.attr.fanjiLv = data[titleArrs[31+pos]].GetInt();
-			t.attr.fanjikangLv = data[titleArrs[32+pos]].GetInt();
-			t.attr.fanjiAdd = data[titleArrs[33+pos]].GetInt();
-			t.attr.fanzhenLv = data[titleArrs[34+pos]].GetInt();
-			t.attr.fanzhenkangLv = data[titleArrs[35+pos]].GetInt();
-			t.attr.fanzhenAdd = data[titleArrs[36+pos]].GetInt();
-			t.attr.fumianAdd = data[titleArrs[37+pos]].GetInt();
-			t.attr.fumianKangAdd = data[titleArrs[38+pos]].GetInt();
+			t.attr.speed = field(15+pos).GetInt();
+			t.attr.mingzhong = field(16+pos).GetInt();
+			t.attr.shanbi = field(17+pos).GetInt();
+			t.attr.baoji = field(18+pos).GetInt();
+			t.attr.baojikang = field(19+pos).GetInt();
+			t.attr.mingzhongLv = field(20+pos).GetInt();
+			t.attr.shanbiLv = field(21+pos).GetInt();
+			t.attr.baojiLv = field(22+pos).GetInt();
+			t.attr.baojikangLv = field(23+pos).GetInt();
+			t.attr.baojiAdd = field(24+pos).GetInt();
+			t.attr.zengshangLv = field(25+pos).GetInt();
+			t.attr.wumianLv = field(26+pos).GetInt();
+			t.attr.famianLv = field(27+pos).GetInt();
+			t.attr.lianjiLv = field(28+pos).GetInt();
+			t.attr.lianjikangLv = field(29+pos).GetInt();
+			t.attr.lianjiAdd = field(30+pos).GetInt();
+			t.attr.fanjiLv = field(31+pos).GetInt();
+			t.attr.fanjikangLv = field(32+pos).GetInt();
+			t.attr.fanjiAdd = field(33+pos).GetInt();
+			t.attr.fanzhenLv = field(34+pos).GetInt();
+			t.attr.fanzhenkangLv = field(35+pos).GetInt();
+			t.attr.fanzhenAdd = field(36+pos).GetInt();
+			t.attr.fumianAdd = field(37+pos).GetInt();
+			t.attr.fumianKangAdd = field(38+pos).GetInt();
 			m_basicBoss.insert(make_pair(t.id,t));
 		}
 	}

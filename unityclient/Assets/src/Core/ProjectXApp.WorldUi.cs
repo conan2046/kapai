@@ -825,7 +825,14 @@ namespace ProjectX.Core
         }
 
         private string WorldBattleSpeedPreferenceKey()
-            => $"ProjectX.WorldBattle.SpeedStep.{services.Player.RoleId}";
+        {
+            // Each local SQLite file can assign the same role ID. A reused slot is a new game.
+            // A role-only preference has no unambiguous local owner, so never inherit it here.
+            string key = $"ProjectX.WorldBattle.SpeedStep.{services.Player.RoleId}";
+            return activeSaveSlotId > 0
+                ? $"{key}.Slot{activeSaveSlotId}.{singlePlayerSaves.SlotCreatedUtc}"
+                : key;
+        }
 
         private int LoadWorldBattleSpeedStep()
         {

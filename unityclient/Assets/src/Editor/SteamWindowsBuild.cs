@@ -335,7 +335,7 @@ namespace ProjectX.Editor
                     throw new DirectoryNotFoundException("Steam Release input directory is missing: " + requiredDirectory);
         }
 
-        private static void EnsurePackagedGameplayBuilt(string repositoryRoot)
+        internal static void EnsurePackagedGameplayBuilt(string repositoryRoot)
         {
             string buildDirectory = Path.Combine(repositoryRoot, ".local", "unity-steam-gameplay-build");
             string executable = Path.Combine(buildDirectory, "Release", "ProjectXGameplay.dll");

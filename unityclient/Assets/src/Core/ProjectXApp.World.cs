@@ -163,10 +163,14 @@ namespace ProjectX.Core
         private IEnumerator RequestWorldRewardPreviewChapter(uint chapterId)
         {
             yield return null;
-            if (chapterId == 0) yield break;
-            if (services.World.Chapters.All(value => value.Id != chapterId)) yield break;
+            RequestRewardPreview(chapterId);
+        }
+
+        private void RequestRewardPreview(uint chapterId)
+        {
+            if (chapterId == 0 || services.World.Chapters.All(value => value.Id != chapterId)) return;
             // 已有该章节的关卡数据就不重复请求（例如从别处返回章节列表）。
-            if (services.World.SelectedChapterId == chapterId && services.World.StageCount > 0) yield break;
+            if (services.World.SelectedChapterId == chapterId && services.World.StageCount > 0) return;
             // Validation must enter the actual stage-map state before starting
             // its capture coroutine. The normal UI keeps this request as a
             // chapter-list reward preview; the validation route requests the
@@ -474,6 +478,15 @@ namespace ProjectX.Core
             {
                 // 后台战斗不能跳过原有节奏，也不能把章节地图重新显示出来。
                 // 保留同等等待时间后再发起下一场，避免退出即瞬间结算/连战。
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                if (desktop != null)
+                {
+                    if (services.WorldBattleReplay.Won)
+                        desktop.BattleRoute.Advance(nextStageId, WorldChainWalkSeconds);
+                    else
+                        desktop.BattleRoute.Clear();
+                }
+#endif
                 yield return new WaitForSecondsRealtime(WorldChainWalkSeconds);
             }
             if (token != worldChainContinueToken || battlePlaybackContext != BattlePlaybackContext.World)

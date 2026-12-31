@@ -27,6 +27,7 @@ namespace ProjectX.UI
         private readonly Action<string> showError;
         private readonly Action<string> setStatus;
         private readonly ScrollRect slotScroll;
+        private JingJieConfigData realmConfig;
         private IReadOnlyList<SinglePlayerSaveSlot> slots = Array.Empty<SinglePlayerSaveSlot>();
         private SinglePlayerSaveMenuMode mode;
         private int selectedSlotId;
@@ -105,7 +106,7 @@ namespace ProjectX.UI
             string filled = root + "/FilledState";
             SetText(filled + "/RoleName", string.IsNullOrWhiteSpace(metadata.roleName)
                 ? "未记录角色" : metadata.roleName);
-            var realmConfig = new JingJieConfigData();
+            realmConfig = realmConfig ?? new JingJieConfigData();
             string realmName = realmConfig.TryGet(metadata.level, out JingJieDefinition realm) ? realm.Name : "--";
             SetText(filled + "/Realm", slot.IsCorrupt ? "存档损坏，无法读取" : "境界：" + realmName);
             SetText(filled + "/Level", metadata.level > 0 ? $"第{metadata.level}阶" : "未修炼");

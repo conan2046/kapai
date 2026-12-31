@@ -18,6 +18,7 @@ namespace ProjectX.Core
         Dictionary<int,JObject> storySteps;
         JObject[] storyLines;
         UnityUiView storyDialog,storyGuide;
+        StoryBubble storyBubble;
         uint storyRole; int storySession,storyShownStep,storyLineIndex;
         float storyNextRead,storyPendingUntil,storyLineStarted;
         bool storyPending,storyFinishing,storyWasWorld,storySuppressOfflineNotice;
@@ -76,6 +77,12 @@ namespace ProjectX.Core
             if(atMain && (step.Value<int>("force_click")==1 || realmDialogue))
             {
                 int action=step.Value<int>("action_type");
+                if(action==5)
+                {
+                    // On a restored save the map's close button does not exist yet.
+                    var worldEntry=storySteps.Values.FirstOrDefault(s=>s.Value<int>("action_type")==2);
+                    if(worldEntry!=null){ShowStoryGuide(worldEntry);return;}
+                }
                 int page=(realmDialogue || action==9 || action==10)?22:action==6?1030:0;
                 if(page!=0)
                 {
@@ -92,7 +99,18 @@ namespace ProjectX.Core
                 if(storyShownStep!=CurrentStoryStep||storyDialog==null||!storyDialog.IsAlive)BeginStoryDialogue(step);
                 if(storyLines==null||storyLineIndex<0||storyLineIndex>=storyLines.Length)return;
                 PlaceStoryView(storyDialog,storyLines[storyLineIndex],false);
-                TickStoryText();return;
+                TickStoryText();
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                // Only the floating role needs a bubble. Feature windows keep the original
+                // full portrait, nameplate and bottom dialogue bar, just like normal play.
+                if(DesktopActive && atMain && IsStoryDialogueOpen)
+                {
+                    var face=storyDialog.FindNode("DialogUI/NPC").GetComponent<Image>();
+                    desktop.Story.Dialogue(storyText,storyDialog.FindNode("DialogUI/Content").GetComponent<Text>().text,
+                        face.gameObject.activeSelf?face.sprite:null,NextStoryLine);
+                }
+#endif
+                return;
             }
             storyDialog?.SetVisible(false);ShowStoryGuide(step);
         }
@@ -154,8 +172,10 @@ namespace ProjectX.Core
             {
                 var prefab=ResourceLoader.Load<GameObject>(key);
                 if(prefab==null)throw new InvalidOperationException("剧情预制体缺失："+key);
-                view=new UnityUiView(Instantiate(prefab,GetDynamicUiRoot(),false));
-                view.GameObject.name=prefab.name;
+                // BindControls and localization inspect the root name during UnityUiView construction.
+                var instance=Instantiate(prefab,GetDynamicUiRoot(),false);
+                instance.name=prefab.name;
+                view=new UnityUiView(instance);
                 // These two buttons contain the entire portrait and dialogue. Keep
                 // their authored scale on pointer down/up, including the last line.
                 var surface = view.FindNode(key == "UI/StoryDialog" ? "DialogUI" : "GuideBg");
@@ -164,6 +184,11 @@ namespace ProjectX.Core
                 // Story guidance and dialogue always render above ordinary UI,
                 // even when their configured anchor belongs to a nested panel.
                 ConfigureStoryOverlay(view.GameObject);
+                if(key=="UI/StoryGuide")
+                {
+                    storyBubble=new StoryBubble(view.GameObject.transform);
+                    view.SetVisible(false);
+                }
             }
             return view;
         }
@@ -172,6 +197,8 @@ namespace ProjectX.Core
             var canvas=obj.GetComponent<Canvas>();
             if(canvas==null)canvas=obj.AddComponent<Canvas>();
             canvas.overrideSorting=true;
+            canvas.overridePixelPerfect=true;
+            canvas.pixelPerfect=true;
             var sortingLayers=SortingLayer.layers;
             if(sortingLayers.Length>0)canvas.sortingLayerID=sortingLayers[sortingLayers.Length-1].id;
             canvas.sortingOrder=short.MaxValue;
@@ -185,6 +212,11 @@ namespace ProjectX.Core
         bool TryResolveOfflineStoryPriority(out bool suppress)
         {
             suppress=storySuppressOfflineNotice||IsStoryDialogueOpen;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            // A resumed guide cannot dismiss a modal on the hidden city canvas.
+            if((DesktopActive || desktopStartupPending) && CurrentStoryStep>0 && storyState.Value<bool>("enabled"))
+                suppress=true;
+#endif
             if(suppress)return true;
             return services!=null&&storyRole==services.Player.RoleId
                 &&storySession==services.Network.SessionVersion&&storyState!=null&&!storyPending;
@@ -214,8 +246,12 @@ namespace ProjectX.Core
             if(hero&&!HeroCatalog.TryGet(line.Value<int>("actor_id"),out actor))throw new InvalidOperationException("剧情神将配置缺失");
             // Speaker names are player input except for catalog actors.
             name.text=hero?GameLanguage.Translate(actor.Name):services.Player.Name;
+            var playerPortrait=storyDialog.FindNode("DialogUI/SpineAnchor").GetComponent<RoleSpinePortrait>();
             portrait.gameObject.SetActive(hero);
+            playerPortrait.gameObject.SetActive(!hero);
             if(hero)portrait.sprite=services.Resources.LoadHeroBodyPortrait(actor.Picture);
+            else playerPortrait.Show(mainHudPresenter?.RoleTemplate ?? RoleVisualCatalog.Current.CreationDefault.Template,
+                services.Player.Sex);
             storyDialog.FindNode("DialogUI/Image_1/btn_Skip").SetActive(line.Value<int>("showskip")==1);
             storyDialog.FindNode("DialogUI/Content").GetComponent<Text>().text="";
             PlaceStoryView(storyDialog,line,false);
@@ -248,10 +284,10 @@ namespace ProjectX.Core
         readonly Dictionary<UnityUiView,string> storyAppliedLayouts=new Dictionary<UnityUiView,string>();
         bool PlaceStoryView(UnityUiView view,JObject row,bool guide)
             =>PlaceStoryView(view,row,guide,out _);
-        bool PlaceStoryView(UnityUiView view,JObject row,bool guide,out bool configurationChanged)
+        bool PlaceStoryView(UnityUiView view,JObject row,bool guide,out bool configurationChanged,bool useViewport=false)
         {
             configurationChanged=false;
-            string parentPath=row.Value<string>("parent_node");
+            string parentPath=useViewport?"Canvas":row.Value<string>("parent_node");
             string scope=guide?"story_event "+row.Value<int>("id"):"story_dialog "+row.Value<int>("dialogid")+":"+row.Value<int>("order");
             if(string.IsNullOrWhiteSpace(parentPath))return FailStoryPlacement(view,scope,"parent_node is empty");
             Transform parent=GetDynamicUiRoot();
@@ -276,6 +312,10 @@ namespace ProjectX.Core
                 }
                 if(!parent.gameObject.activeInHierarchy){view.SetVisible(false);return false;}
             }
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            // The tabbed host offsets the live feature sheet. Keep dialogue aligned to the window.
+            if(!guide && desktop?.PageActive==true)parent=GetDynamicUiRoot();
+#endif
             var root=view.GameObject.transform as RectTransform;
             var target=parent as RectTransform;
             if(root==null||target==null||parent==root||parent.IsChildOf(root))
@@ -284,6 +324,9 @@ namespace ProjectX.Core
             if(float.IsNaN(x)||float.IsInfinity(x)||float.IsNaN(y)||float.IsInfinity(y))
                 return FailStoryPlacement(view,scope,"offset must be finite");
             string layoutKey=CurrentStoryStep+"|"+scope+"@"+parent.GetInstanceID();
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if(guide && desktopFrame!=null)layoutKey+="/"+desktopFrame.CloseButton.GetInstanceID();
+#endif
             Transform overlayParent=GetDynamicUiRoot();
             if(!storyAppliedLayouts.TryGetValue(view,out string applied)||applied!=layoutKey||root.parent!=overlayParent)
             {
@@ -348,10 +391,50 @@ namespace ProjectX.Core
             ShowToast(removeFirst?$"请先卸下第{row}位神将的教学武器":$"请先为第{row}位神将穿戴教学武器");
             return true;
         }
+        // The first chapter is already a story event. The two prompts follow live controls
+        // instead of introducing separate save state or completing a step on a UI click.
+        bool FirstChapterLesson => CurrentStoryStep>0 && storyState.Value<bool>("started") && storySteps!=null
+            && storySteps.TryGetValue(CurrentStoryStep,out var step) && step.Value<int>("action_type")==2
+            && step.Value<int>("force_click")==0 && step.Value<int>("action_id")==1001;
+        GameObject chapterGuideTarget;
+        string storyHintLanguage;
+        static string StoryHint(string source, int action, int page)
+        {
+            string hint=GameLanguage.Translate(source);
+            string keyword=action==1?(page==22?"境界":"神将"):action==10?"升级":null;
+            if(keyword==null)return hint;
+            string mark=GameLanguage.Translate(keyword);
+            return string.IsNullOrEmpty(mark)?hint:hint.Replace(mark,"<color=#FFDB77>"+mark+"</color>");
+        }
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        void ShowDesktopStoryGuide(JObject step,bool forced)
+        {
+            int action=step.Value<int>("action_type"),page=step.Value<int>("action_id");
+            string entry=action==1?(page==22?"Realm":"Hero"):action==2?"World":null;
+            if(entry==null)return;
+            if(desktop.GuidingBattle || DesktopBusy)return;
+            string hint=StoryHint(step.Value<string>("hint"),action,page);
+            UnityAction tap=null;
+            if(!forced)tap=action==2?(UnityAction)OpenDesktopWorld:()=>OpenDesktopPage(()=>NavigateStory(step));
+            var target=desktop.Story.Guide(hint,entry,tap);
+            if(forced)BindStoryRequiredButton(target,step.Value<int>("id"));
+        }
+#endif
+
         void ShowStoryGuide(JObject step)
         {
             if(IsErrorVisible || IsGameplayOpen){storyGuide?.SetVisible(false);return;}
             bool forced=step.Value<int>("force_click")==1 && storyState.Value<bool>("started");
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if(DesktopActive && services.UiStack.Current==mainView)
+            {
+                storyGuide?.SetVisible(false);
+                if(!worldBattleInFlight && worldBattlePlaybackCoroutine==null && !worldBattleRuntime.PendingResult)
+                    ShowDesktopStoryGuide(step,forced);
+                return;
+            }
+#endif
             GameObject required=forced?FindStoryRequiredTarget(step.Value<string>("target_node")):null;
             if(forced && (required==null || !required.activeInHierarchy))
             {ClearStoryRequiredButton();storyGuide?.SetVisible(false);return;}
@@ -373,7 +456,13 @@ namespace ProjectX.Core
             else if(forced && !BindStoryRequiredButton(required,step.Value<int>("id")))
             {storyGuide?.SetVisible(false);return;}
             if(step.Value<int>("action_type")==8){storyGuide?.SetVisible(false);return;}
-            if(step.Value<int>("action_type")==2 &&
+            bool chapter=FirstChapterLesson && services.UiStack.Current==worldView &&
+                worldPresenter?.ShowingChallengeControls==true && formationPopupView?.GameObject.activeInHierarchy!=true &&
+                worldOutcomePresenter?.IsStatisticsVisible!=true && worldOutcomePresenter?.IsBattleVisible!=true;
+            var auto=chapter ? worldMapView.FindNode("bg/CheckBox_1")?.GetComponent<Toggle>() : null;
+            bool ready=auto && auto.isOn;
+            var focus=auto ? (ready ? worldMapView.FindNode("bg/Button_1") : auto.gameObject) : null;
+            if(!focus && step.Value<int>("action_type")==2 &&
                (services.UiStack.Current!=mainView || shopHubOpen ||
                 worldView?.GameObject.activeInHierarchy==true || worldStageView?.GameObject.activeInHierarchy==true ||
                 worldMapView?.GameObject.activeInHierarchy==true))
@@ -396,10 +485,20 @@ namespace ProjectX.Core
             if(!IsFiniteStoryPoint(hintPosition))
             {FailStoryPlacement(storyGuide,scope,"child offsets must be finite");return;}
             // Preserve Inspector adjustments until the step or visible surface changes.
-            if(!PlaceStoryView(storyGuide,step,true,out bool configurationChanged))return;
-            bool aimWorld=forced || step.Value<int>("select_visible")==1;
-            var worldTarget=forced?required:aimWorld?FindStoryRequiredTarget(step.Value<string>("parent_node")):null;
+            // Inside the chapter, the HUD entry is hidden. The same step now
+            // follows the map controls, independently of the city anchor.
+            if(!PlaceStoryView(storyGuide,step,true,out bool configurationChanged,focus!=null))return;
+            if(chapterGuideTarget!=focus)
+            {
+                chapterGuideTarget=focus;
+                configurationChanged=true;
+                effect.transform.Find("Image").localScale=Vector3.one*(focus && !ready ? .58f : 1f);
+            }
+            if(focus)visible=1;
+            bool aimWorld=forced || visible==1;
+            var worldTarget=focus?focus:forced?required:aimWorld?FindStoryRequiredTarget(step.Value<string>("parent_node")):null;
             aimWorld=worldTarget!=null && worldTarget.activeInHierarchy;
+            RectTransform finger=null;
             if(aimWorld)
             {
                 var targetRect=worldTarget.transform as RectTransform;
@@ -407,10 +506,18 @@ namespace ProjectX.Core
                 if(targetRect==null || effectRect==null){FailStoryPlacement(storyGuide,scope,"guide target must have a RectTransform");return;}
                 // The effect's pivot is not its visual centre; align centres in world space.
                 AlignStoryGuideCenter(effectRect,targetRect);
+                finger=(RectTransform)effectRect.Find("Finger");
+                var viewport=(RectTransform)GetDynamicUiRoot();
+                float available=viewport.rect.xMax-viewport.InverseTransformPoint(effectRect.TransformPoint(effectRect.rect.center)).x;
+                float direction=available<finger.rect.width || (focus && ready) ? -1 : 1;
+                float below=viewport.InverseTransformPoint(effectRect.TransformPoint(effectRect.rect.center)).y-viewport.rect.yMin;
+                finger.localScale=new Vector3(direction,focus || below<finger.rect.height ? -1 : 1,1);
             }
             // The first breakthrough can become available without changing story step or page.
             bool waiting=forced && step.Value<int>("action_type")==10 && !storyRequiredButton.interactable;
-            if(!configurationChanged && waiting==storyWaitingForCultivation && selectionTarget==storySelectionTarget && removeFirst==storyRemovingWeapon)return;
+            if(!configurationChanged && waiting==storyWaitingForCultivation && selectionTarget==storySelectionTarget
+                && removeFirst==storyRemovingWeapon && storyHintLanguage==GameLanguage.Current)return;
+            storyHintLanguage=GameLanguage.Current;
             storySelectionTarget=selectionTarget;
             storyRemovingWeapon=removeFirst;
             storyWaitingForCultivation=waiting;
@@ -423,7 +530,11 @@ namespace ProjectX.Core
             if(selectionTarget!=0)
                 hint=removeFirst?$"先选第{selectionTarget}位，卸下教学武器。":$"请选择第{selectionTarget}位神将，再穿戴武器。";
             else if(removeFirst)hint="点击武器栏，先卸下教学武器。";
-            leftText.GetComponent<Text>().text=hint;rightText.GetComponent<Text>().text=hint;
+            if(focus)forced=true; // Only the actual toggle and challenge button should receive taps.
+            storyBubble.Hint(focus?StoryBubble.ChapterPrompt(ready):
+                StoryHint(hint,step.Value<int>("action_type"),step.Value<int>("action_id")),side==2);
+            FitStoryHint(storyBubble,side==2,aimWorld?worldTarget.transform as RectTransform:null,
+                effect.activeSelf && !focus ? finger : null);
             var button=bg.GetComponent<Button>();
             button.onClick.RemoveAllListeners();
             button.enabled=!forced;
@@ -434,6 +545,43 @@ namespace ProjectX.Core
             if(!forced)button.onClick.AddListener(()=>NavigateStory(step));
 
         }
+        void FitStoryHint(StoryBubble bubble,bool right,RectTransform target,RectTransform finger)
+        {
+            // Keep the entire portrait inside the viewport, away from the required button.
+            var view=(RectTransform)GetDynamicUiRoot();
+            var box=bubble.Box;
+            var center=(Vector2)view.InverseTransformPoint(box.TransformPoint(box.rect.center));
+            float face=bubble.PortraitWidth+6;
+            float half=box.rect.width*.5f;
+            var bounds=view.rect;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if(desktopFrame?.Outline!=null)
+            {
+                var host=(RectTransform)desktopFrame.Outline.transform;
+                bounds=Rect.MinMaxRect(view.InverseTransformPoint(host.TransformPoint(host.rect.min)).x+40,
+                    view.InverseTransformPoint(host.TransformPoint(host.rect.min)).y+38,
+                    view.InverseTransformPoint(host.TransformPoint(host.rect.max)).x-40,
+                    view.InverseTransformPoint(host.TransformPoint(host.rect.max)).y-40);
+            }
+#endif
+            var point=center;
+            if(target)
+            {
+                var aim=(Vector2)view.InverseTransformPoint(target.TransformPoint(target.rect.center));
+                float clearance=Mathf.Max(76,target.rect.width*.5f+12);
+                bool placeLeft=aim.x>bounds.center.x;
+                // A mirrored hand near a screen edge extends toward the hint.
+                if(finger && placeLeft==(finger.localScale.x<0))
+                    clearance=Mathf.Max(clearance,finger.rect.width+12);
+                point.x=aim.x+(placeLeft?-1:1)*(clearance+half+((placeLeft==right)?face:0));
+                point.y=aim.y+(chapterGuideTarget?146:0);
+            }
+            float h=Mathf.Max(86,box.rect.height*.5f);
+            point.x=Mathf.Clamp(point.x,bounds.xMin+half+(right?0:face)+6,bounds.xMax-half-(right?face:0)-6);
+            point.y=Mathf.Clamp(point.y,bounds.yMin+h+4,bounds.yMax-h-4);
+            box.position+=view.TransformVector(point-center);
+        }
+
         GameObject FindStoryRequiredTarget(string path)
         {
             if(string.IsNullOrWhiteSpace(path))return null;
@@ -446,6 +594,10 @@ namespace ProjectX.Core
         }
         GameObject FindStoryRequiredTargetSingle(string path)
         {
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if(desktopFrame!=null && path=="OneLevelLayer/Panel_12/Title/CloseBtn")
+                return desktopFrame.CloseButton.gameObject;
+#endif
             string[] parts=path.Split('/');
             GameObject root=services.UiAssets.FindExisting(parts[0]);
             if(root==null || !root.activeInHierarchy)

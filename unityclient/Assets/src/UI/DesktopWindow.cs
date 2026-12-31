@@ -109,6 +109,7 @@ namespace ProjectX.UI
         [DllImport(User)] static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
         [DllImport(User)] static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
         [DllImport(Gdi)] static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+        [DllImport(Gdi)] static extern IntPtr ExtCreateRegion(IntPtr transform, uint bytes, [In] int[] data);
         [DllImport(Gdi)] static extern IntPtr CreatePolygonRgn([In] Point[] points, int count, int mode);
 
 #if UNITY_EDITOR_WIN
@@ -134,23 +135,29 @@ namespace ProjectX.UI
         internal sealed class PageClip : IDisposable
         {
             IntPtr handle, original;
-            int width, height, left, top;
+            int width, height, left, top, shape;
+            float retryAfter;
+            Transform surface;
+            readonly List<UnityEngine.UI.Image> tabImages = new List<UnityEngine.UI.Image>();
             public bool Applied => handle != IntPtr.Zero;
 
-            public void Fit(IntPtr target, DesktopWindowOutline outline)
+            // Shop tabs, selection and reminder dots can change without a window resize.
+            int TabShape(Transform frame)
             {
-                if (!outline || outline.Vertices == null || outline.Vertices.Length < 3) return;
-                if (Applied) target = handle;
-                if (target == IntPtr.Zero || IsIconic(target)) return;
-                GetWindowThreadProcessId(target, out uint pid);
-                var origin = new Point();
-                if (pid != GetCurrentProcessId() || !GetWindowRect(target, out Box b) ||
-                    !GetClientRect(target, out Box client) || !ClientToScreen(target, ref origin)) return;
-                int x = origin.x - b.left, y = origin.y - b.top;
-                int w = client.right, h = client.bottom;
-                if (w <= 0 || h <= 0 || (Applied && width == w && height == h && left == x && top == y)) return;
+                var tabs = frame.Find("Btn_ListView");
+                if (!tabs || !tabs.gameObject.activeInHierarchy) return 0;
+                tabs.GetComponentsInChildren(false, tabImages);
+                int hash = 1;
+                foreach (var image in tabImages)
+                    if (image.enabled) hash = unchecked(hash * 31 + image.GetInstanceID());
+                return hash;
+            }
+
+            static IntPtr Polygon(DesktopWindowOutline outline, int x, int y, int w, int h)
+            {
+                if (outline.Vertices == null || outline.Vertices.Length < 3) return IntPtr.Zero;
                 var size = outline.Size;
-                if (size.x <= 0 || size.y <= 0) return;
+                if (size.x <= 0 || size.y <= 0) return IntPtr.Zero;
                 float scale = Mathf.Min(w / size.x, h / size.y);
                 float dx = x + (w - size.x * scale) * .5f;
                 float dy = y + (h - size.y * scale) * .5f;
@@ -160,8 +167,65 @@ namespace ProjectX.UI
                     var v = outline.Vertices[i];
                     points[i] = new Point(Mathf.RoundToInt(dx + v.x * scale), Mathf.RoundToInt(dy + v.y * scale));
                 }
-                var region = CreatePolygonRgn(points, points.Length, 2);
-                if (region == IntPtr.Zero) return;
+                return CreatePolygonRgn(points, points.Length, 2);
+            }
+
+            static IntPtr Popup(Transform frame, int x, int y, int w, int h)
+            {
+                var mask = DesktopWindowOutline.CapturePopup(frame, w, h);
+                try
+                {
+                    // RGNDATAHEADER followed by sorted, non-overlapping horizontal runs.
+                    // Transparent gaps between the tabs and the sheet remain click-through.
+                    var data = new List<int>(8 + h * 8) { 32, 1, 0, 0, x, y, x + w, y + h };
+                    var pixels = mask.GetRawTextureData<Color32>();
+                    const byte threshold = 96;
+                    for (int row = 0; row < h; row++)
+                    {
+                        int start = (h - 1 - row) * w;
+                        int col = 0;
+                        while (col < w)
+                        {
+                            while (col < w && pixels[start + col].a < threshold) col++;
+                            if (col == w) break;
+                            data.Add(x + col);
+                            data.Add(y + row);
+                            while (col < w && pixels[start + col].a >= threshold) col++;
+                            data.Add(x + col);
+                            data.Add(y + row + 1);
+                        }
+                    }
+                    if (data.Count == 8) return IntPtr.Zero;
+                    data[2] = (data.Count - 8) / 4;
+                    data[3] = data[2] * 16;
+                    return ExtCreateRegion(IntPtr.Zero, (uint)data.Count * sizeof(int), data.ToArray());
+                }
+                finally { UnityEngine.Object.Destroy(mask); }
+            }
+
+            public void Fit(IntPtr target, DesktopWindowOutline outline, Transform frame)
+            {
+                if (Applied) target = handle;
+                if (target == IntPtr.Zero || IsIconic(target)) return;
+                GetWindowThreadProcessId(target, out uint pid);
+                var origin = new Point();
+                if (pid != GetCurrentProcessId() || !GetWindowRect(target, out Box b) ||
+                    !GetClientRect(target, out Box client) || !ClientToScreen(target, ref origin)) return;
+                int x = origin.x - b.left, y = origin.y - b.top;
+                int w = client.right, h = client.bottom;
+                if (w <= 0 || h <= 0) return;
+                var next = frame ? frame : outline.transform;
+                int nextShape = frame ? TabShape(frame) : 0;
+                if (Applied && surface == next && shape == nextShape &&
+                    width == w && height == h && left == x && top == y) return;
+                if (Time.unscaledTime < retryAfter) return;
+                var region = frame ? Popup(frame, x, y, w, h) : Polygon(outline, x, y, w, h);
+                if (region == IntPtr.Zero)
+                {
+                    // A just-activated canvas may not have produced its geometry yet.
+                    retryAfter = Time.unscaledTime + .1f;
+                    return;
+                }
                 if (!Applied)
                 {
                     original = CreateRectRgn(0, 0, 0, 0);
@@ -180,6 +244,8 @@ namespace ProjectX.UI
                     return;
                 }
                 handle = target;
+                surface = next;
+                shape = nextShape;
                 width = w; height = h; left = x; top = y;
             }
 
@@ -193,6 +259,9 @@ namespace ProjectX.UI
                 }
                 if (original != IntPtr.Zero) DeleteObject(original);
                 handle = original = IntPtr.Zero;
+                surface = null;
+                retryAfter = 0;
+                tabImages.Clear();
             }
         }
 
@@ -240,11 +309,12 @@ namespace ProjectX.UI
         public enum Command { None, TrayClick, Restore, Hide, ToggleBattle, Click, DoubleClick, ZoomIn, ZoomOut }
         readonly Queue<Command> pending = new Queue<Command>();
         readonly string key;
-        public enum View { Realm, World, QuickPanel, Terrain }
+        public enum View { Realm, World, QuickPanel, Terrain, BattleControl }
         readonly View view;
         bool right => view==View.Realm;
         bool panel => view==View.QuickPanel;
         bool battle => view==View.World;
+        bool fixedDock => view==View.Terrain || view==View.BattleControl;
         RectInt work;
         int lift;
         readonly Queue<Point> taps=new Queue<Point>();
@@ -253,9 +323,31 @@ namespace ProjectX.UI
         int[] pixels;
         Point down,initial;
         // Keep the saved role anchor independent of the temporary menu bounds.
-        Point collapsed;
+        Point collapsed,collapsedSize;
         bool expanded;
+        int storyWidth;
         bool pressed,dragged,shown,hasTray,moveSaved;
+        // Client pixels, top-left origin. Keep mouse capture in the native window
+        // and consume the accumulated movement once per rendered frame.
+        internal RectInt ScrollArea {get;set;}
+        internal bool ScrollHeld {get;private set;}
+        int lastScrollY,scrollPixels;
+
+        internal int TakeScrollPixels()
+        {
+            int delta=scrollPixels;
+            scrollPixels=0;
+            return delta;
+        }
+
+        void DragScroll(int yPos)
+        {
+            if(!ScrollHeld)return;
+            if(Math.Abs(yPos-down.y)>4)dragged=true;
+            if(!dragged)return;
+            scrollPixels+=lastScrollY-yPos;
+            lastScrollY=yPos;
+        }
         Tray tray;
         public bool HideShortcut {get;private set;}
         public bool RestoreShortcut {get;private set;}
@@ -263,7 +355,9 @@ namespace ProjectX.UI
         public bool HasTray => hasTray;
         public bool Recovery => hasTray || RestoreShortcut;
         public bool Shown => shown;
-        public int X=>x;
+        // Transient campaign tracking must not overwrite the user's saved window position.
+        internal int? BattleLeft { get; set; }
+        public int X=>battle && !(pressed && dragged) && BattleLeft.HasValue ? BattleLeft.Value : x;
         public int Y=>y;
         public int Width=>width;
         public int Height=>height;
@@ -332,7 +426,7 @@ namespace ProjectX.UI
         {
             work=area;
             lift=inset;
-            if(view==View.Terrain)x=work.xMin;
+            if(fixedDock)x=work.xMin;
             else x=SlideX(x,work,width);
             y=work.yMax-height-lift;
         }
@@ -345,7 +439,7 @@ namespace ProjectX.UI
 
         void ClampPosition()
         {
-            if(battle || view==View.Terrain){Dock(WorkArea(),lift);return;}
+            if(battle || fixedDock){Dock(WorkArea(),lift);return;}
             var area=Info(MonitorFromPoint(new Point(x+width/2,y+height/2),2)).work;
             x=Math.Max(area.left,Math.Min(x,area.right-width));
             y=Math.Max(area.top,Math.Min(y,area.bottom-height));
@@ -388,9 +482,10 @@ namespace ProjectX.UI
             shown=value;
         }
 
-        public void Present(Texture2D frame,byte alpha,bool withEntries=false)
+        public void Present(Texture2D frame,byte alpha,bool withEntries=false,int leftExtension=0,
+            RectInt hitArea=default)
         {
-            if(frame.width!=width || frame.height!=height)
+            if(frame.width!=width || frame.height!=height || leftExtension!=storyWidth)
             {
                 ReleaseBitmap();
                 if(battle)
@@ -398,24 +493,32 @@ namespace ProjectX.UI
                     if(width>0)x+=(width-frame.width)/2;
                     else if(!moveSaved)x=work.xMin+(work.width-frame.width)/2;
                 }
-                else if(right && withEntries!=expanded)
+                else if(right && (leftExtension!=0 || storyWidth!=0 || withEntries!=expanded))
                 {
-                    if(withEntries)
+                    // The expanded crop may be clamped at the screen edge. Never save that as the role position.
+                    if(!expanded)
                     {
+                        if(width==0 && !moveSaved){x-=frame.width-leftExtension;y-=frame.height;}
                         collapsed=new Point(x,y);
-                        x+=(width-frame.width)/2;
-                        y+=height-frame.height;
+                        collapsedSize=new Point(width>0?width:frame.width-leftExtension,height>0?height:frame.height);
                     }
-                    else {x=collapsed.x;y=collapsed.y;}
-                    expanded=withEntries;
+                    x=collapsed.x;
+                    y=collapsed.y;
+                    storyWidth=leftExtension;
+                    expanded=withEntries || storyWidth!=0;
+                    if(expanded)
+                    {
+                        x+=withEntries?(collapsedSize.x-frame.width)/2:collapsedSize.x-frame.width;
+                        y+=collapsedSize.y-frame.height;
+                    }
                 }
-                else if(!panel && view!=View.Terrain)
+                else if(!panel && !fixedDock)
                 {
                     if(right && (width>0 || !moveSaved)) x+=width-frame.width;
                     if(height>0 || !moveSaved) y+=height-frame.height;
                 }
                 width=frame.width; height=frame.height;
-                if(battle || view==View.Terrain)Dock(work,lift);
+                if(battle || fixedDock)Dock(work,lift);
                 else ClampPosition();
                 dc=CreateCompatibleDC(IntPtr.Zero);
                 var bi=new BitmapInfo{size=40,width=width,height=height,planes=1,bits=32};
@@ -432,8 +535,18 @@ namespace ProjectX.UI
                 int a=p.a;
                 pixels[i]=a<10 ? 0 : (a<<24)|(Math.Min(a,p.r)<<16)|(Math.Min(a,p.g)<<8)|Math.Min(a,p.b);
             }
+            // A layered window passes alpha-zero pixels to the window below it. Give
+            // only the icon's holes a minimal alpha, even at the lowest desktop opacity.
+            if(hitArea.width>0 && hitArea.height>0)
+            {
+                int minX=Math.Max(0,hitArea.xMin),maxX=Math.Min(width,hitArea.xMax);
+                int maxY=Math.Min(height,hitArea.yMax);
+                for(int row=Math.Max(0,hitArea.yMin);row<maxY;row++)
+                    for(int i=row*width+minX;i<row*width+maxX;i++)
+                        if(pixels[i]==0)pixels[i]=0x03000000;
+            }
             Marshal.Copy(pixels,0,bits,pixels.Length);
-            var at=new Point(x,y);var size=new Point(width,height);var zero=new Point();
+            var at=new Point(X,y);var size=new Point(width,height);var zero=new Point();
             var blend=new Blend{opacity=alpha,format=1};
             if(!UpdateLayeredWindow(hwnd,IntPtr.Zero,ref at,ref size,dc,ref zero,0,ref blend,2))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -443,6 +556,9 @@ namespace ProjectX.UI
         {
             pending.Clear();
             taps.Clear();
+            scrollPixels=0;
+            ScrollHeld=false;
+            ScrollArea=default;
         }
 
         public Command Poll()
@@ -468,6 +584,19 @@ namespace ProjectX.UI
             ClearInput();
         }
 
+        // Panel coordinates are native pixels, including the offset of a secondary monitor.
+        public float FitAboveBattle(DesktopWindow actors,int panelWidth,int panelHeight)
+        {
+            var area=WorkArea();
+            int bottom=area.yMax;
+            if(actors.Shown && actors.WorkArea().Equals(area))
+                bottom=Math.Max(area.yMin+1,actors.Y-12);
+            float scale=Math.Min(1f,Math.Min(area.width/(float)panelWidth,(bottom-area.yMin)/(float)panelHeight));
+            x=SlideX(x,area,Mathf.RoundToInt(panelWidth*scale));
+            y=Math.Max(area.yMin,Math.Min(y,bottom-Mathf.RoundToInt(panelHeight*scale)));
+            return scale;
+        }
+
         public Vector2 Pointer(out bool clickedOutside)
         {
             GetCursorPos(out var pt);
@@ -491,7 +620,7 @@ namespace ProjectX.UI
         }
 
         // Signed client coordinates belong to the message, even if the cursor has moved since.
-        Point ScreenPoint(IntPtr value) => new Point(x+(short)(long)value,y+(short)((long)value>>16));
+        Point ScreenPoint(IntPtr value) => new Point(X+(short)(long)value,y+(short)((long)value>>16));
 
         IntPtr Receive(uint msg,IntPtr w,IntPtr l)
         {
@@ -510,10 +639,17 @@ namespace ProjectX.UI
             else if(msg==0x7e || msg==0x1a)ClampPosition();
             else if(msg==0x21)return (IntPtr)3; // MA_NOACTIVATE
             else if(msg==RightDown || msg==RightUp || msg==RightDouble || msg==ContextMenu)return IntPtr.Zero;
-            else if(msg==0x203){if(!panel)pending.Enqueue(Command.DoubleClick);}
+            else if(msg==0x203)
+            {
+                // A rapid second tap on dialogue is still a tap, not "return to game".
+                if(storyWidth>0 && (short)(long)l<storyWidth)return Receive(MouseDown,w,l);
+                if(!panel)pending.Enqueue(Command.DoubleClick);
+            }
             else if(msg==MouseDown && view!=View.Terrain)
             {
-                down=ScreenPoint(l);initial=new Point(x,y);pressed=true;dragged=false;
+                down=ScreenPoint(l);initial=new Point(X,y);pressed=true;dragged=false;
+                ScrollHeld=panel && ScrollArea.Contains(new Vector2Int(down.x-X,down.y-y));
+                lastScrollY=down.y;
                 SetCapture(hwnd);
             }
             else if(msg==MouseMove && pressed)
@@ -521,7 +657,8 @@ namespace ProjectX.UI
                 var pt=ScreenPoint(l);
                 int dx=pt.x-down.x,dy=pt.y-down.y;
                 if(Math.Abs(dx)+Math.Abs(dy)>4) dragged=true;
-                if(dragged && !panel)
+                if(ScrollHeld)DragScroll(pt.y);
+                if(dragged && !panel && !fixedDock)
                 {
                     if(battle)x=SlideX(initial.x+dx,work,width);
                     else {x=initial.x+dx;y=initial.y+dy;}
@@ -530,11 +667,12 @@ namespace ProjectX.UI
             }
             else if(msg==MouseUp && pressed)
             {
-                pressed=false;
+                if(ScrollHeld)DragScroll(ScreenPoint(l).y);
+                pressed=ScrollHeld=false;
                 ReleaseCapture();
                 if(dragged)
                 {
-                    if(!panel)
+                    if(!panel && !fixedDock)
                     {
                         ClampPosition();
                         if(expanded)
@@ -552,7 +690,7 @@ namespace ProjectX.UI
                     pending.Enqueue(Command.Click);
                 }
             }
-            else if(msg==0x215)pressed=false;
+            else if(msg==0x215)pressed=ScrollHeld=false;
             else if(msg==0x20a)pending.Enqueue(unchecked((short)((long)w>>16))>0?Command.ZoomIn:Command.ZoomOut);
             else return DefWindowProc(hwnd,msg,w,l);
             return IntPtr.Zero;

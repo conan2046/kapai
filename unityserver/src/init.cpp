@@ -1,4 +1,5 @@
 #include "init.h"
+#include "json_config_reader.h"
 #include "gameplay_path.h"
 #include "pet.h"
 #include "pack_deal.h"
@@ -123,79 +124,74 @@ bool InitXMLConfig()
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////
+static bool MatchesConfigType(const rapidjson::Value& value, int type)
+{
+	switch (type)
+	{
+	case EJPT_INT:    return value.IsInt();
+	case EJPT_INT64:  return value.IsInt64();
+	case EJPT_STRING: return value.IsString();
+	case EJPT_ARRAY:
+	case EJPT_ARRAYS: return value.IsArray();
+	default:          return false;
+	}
+}
+
+static bool SameConfigKeys(const rapidjson::Value& first, const rapidjson::Value& row)
+{
+	if (row.MemberCount() != first.MemberCount()) return false;
+	auto other = row.MemberBegin();
+	for (auto it = first.MemberBegin(); it != first.MemberEnd(); ++it, ++other)
+		if (it->name != other->name) return false;
+	return true;
+}
+
 bool LoadJosnValue(const string& file, const char** titleArrs, const int* typeArrs, int size, rapidjson::Document& d, rapidjson::Value &_para)
 {
-	const string JSON_PATH = GameplayPath("./json/");
-	string fileName = JSON_PATH + file;
-	std::ifstream f(fileName.c_str());
-	if (!f.is_open()) {
-		cout << file << " >> open file error : " << fileName << endl;
-		return false;
-	}
+	vector<rapidjson::SizeType> columns;
+	return LoadIndexedConfig(file, titleArrs, typeArrs, size, d, _para, columns);
+}
+
+bool LoadIndexedConfig(const string& file, const char** titleArrs, const int* typeArrs, int size,
+	rapidjson::Document& d, rapidjson::Value& _para, vector<rapidjson::SizeType>& columns)
+{
+	const string fileName = GameplayPath("./json/") + file;
 	cout << file << " >> load : " << fileName << endl;
-	std::string jsonStr((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-	f.close();
-	if (d.Parse(jsonStr.c_str()).HasParseError())
+	if (!ReadConfigArray(fileName, d))
 	{
-		cout << file << " >> Parse Json error " << endl;
+		cout << fileName << " >> cannot read JSON array" << endl;
 		return false;
 	}
-	// if (!d.HasMember(file.c_str()))
-	// {
-		// cout << file << " >> HasMember() args=" << file << "  error " << endl;
-		// return false;
-	// }
-	_para = (rapidjson::Value&)d;
-	if (!_para.IsArray())
+	_para = static_cast<rapidjson::Value&>(d);
+
+	// RapidJSON scans object keys linearly. Resolve columns once for rows with identical keys,
+	// falling back to named lookup for reordered rows and optional fields.
+	columns.resize(size);
+	bool uniform = true;
+	for (uint32 i = 0; i < _para.Size(); ++i)
 	{
-		cout << fileName << " >> JsonCheck IsArray()  error " << endl;
-		return false;
-	}
-	for (uint32 i = 0; i < _para.Size(); i++)
-	{
-		const rapidjson::Value &data = _para[i];
+		const rapidjson::Value& row = _para[i];
+		if (!row.IsObject())
+		{
+			cout << fileName << " >> invalid row " << i << endl;
+			return false;
+		}
+		const bool reuse = i != 0 && SameConfigKeys(_para[0], row);
+		if (i != 0 && !reuse) uniform = false;
 		for (int ci = 0; ci < size; ++ci)
 		{
-			const char* tmp = titleArrs[ci];
-			if (tmp == NULL)
+			const char* key = titleArrs[ci];
+			if (!key) return false;
+			auto field = reuse ? row.MemberBegin() + columns[ci] : row.FindMember(key);
+			if (field == row.MemberEnd() || !MatchesConfigType(field->value, typeArrs[ci]))
 			{
-				cout << fileName << " >> titleArrs error at row " << ci << endl;
+				cout << fileName << " >> JsonCheck " << key << " cfg error, idx " << i << endl;
 				return false;
 			}
-			switch (typeArrs[ci])
-			{
-			case EJPT_INT:
-				if (!data.HasMember(tmp) || !data[tmp].IsInt())
-				{
-					cout << fileName << " >> JsonCheck " << tmp << " cfg  error , idx " << i << endl;
-					return false;
-				}
-				break;
-			case EJPT_STRING:
-				if (!data.HasMember(tmp) || !data[tmp].IsString())
-				{
-					cout << fileName << " >> JsonCheck " << tmp << " cfg  error, idx " << i << endl;
-					return false;
-				}
-				break;
-			case EJPT_ARRAY:
-			case EJPT_ARRAYS:
-				if (!data.HasMember(tmp) || !data[tmp].IsArray())
-				{
-					cout << fileName << " >> JsonCheck " << tmp << " cfg  error, idx " << i << endl;
-					return false;
-				}
-				break;
-			case EJPT_INT64:
-				if (!data.HasMember(tmp) || !data[tmp].IsInt64())
-				{
-					cout << fileName << " >> JsonCheck " << tmp << " cfg  error , idx " << i << endl;
-					return false;
-				}
-				break;
-			}
+			if (i == 0) columns[ci] = static_cast<rapidjson::SizeType>(field - row.MemberBegin());
 		}
 	}
+	if (!uniform) columns.clear();
 	return true;
 }
 

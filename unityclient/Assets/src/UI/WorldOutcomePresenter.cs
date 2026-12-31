@@ -199,12 +199,14 @@ namespace ProjectX.UI
             Canvas.ForceUpdateCanvases();
         }
 
-        public void OpenHistory(Func<BattleFilter, IReadOnlyList<BattleReport>> query)
+        public bool IsArchiveVisible => IsStatisticsVisible && reports.InHistory;
+
+        public void OpenHistory(Func<BattleFilter, IReadOnlyList<BattleReport>> query, BattleReport snapshot = null)
         {
             if (IsBattleVisible || IsStatisticsVisible) return;
             returnBattleAfterStatistics = false;
             ShowReportLayer(true);
-            reports.ShowHistory(query);
+            reports.ShowHistory(query,snapshot);
         }
 
         private void ShowReportLayer(bool useReport)

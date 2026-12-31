@@ -16,6 +16,8 @@ namespace ProjectX.UI
         public const string ResolutionWidthKey = "ProjectX.Settings.ResolutionWidth";
         public const string ResolutionHeightKey = "ProjectX.Settings.ResolutionHeight";
         public const string FullScreenKey = "ProjectX.Settings.FullScreen";
+        private const string DesktopStartupKey = "ProjectX.Settings.StartInDesktopMode";
+        public static bool StartInDesktopMode => PlayerPrefs.GetInt(DesktopStartupKey, 0) == 1;
         private const string DisplayVersionKey = "ProjectX.Settings.DisplayVersion";
 
         private readonly UnityUiView view;
@@ -36,6 +38,7 @@ namespace ProjectX.UI
         private readonly List<Vector2Int> resolutionOptions = new List<Vector2Int>();
         private readonly Button saveDisplayButton;
         private readonly Button desktopButton;
+        private readonly Toggle desktopStartup;
         private readonly Button returnToLoginButton;
         private readonly Button announcementButton;
         private readonly Button activationButton;
@@ -69,22 +72,30 @@ namespace ProjectX.UI
             this.singlePlayerMode = singlePlayerMode;
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             if (singlePlayerMode && desktopMode != null)
+            {
                 desktopButton = BindClick(view, "Layer/Panel/BtnList/DesktopMode", desktopMode);
+                desktopStartup = Require<Toggle>(view, "Layer/Panel/BtnList/DesktopStartup");
+                desktopStartup.onValueChanged.AddListener(enabled =>
+                {
+                    PlayerPrefs.SetInt(DesktopStartupKey, enabled ? 1 : 0);
+                    PlayerPrefs.Save();
+                });
+            }
 #endif
-            musicMuted = Require<Toggle>(view, "Layer/Panel/SystemBg/CheckBox_1");
-            musicSlider = Require<Slider>(view, "Layer/Panel/SystemBg/CheckBox_1/Slider");
-            effectsMuted = Require<Toggle>(view, "Layer/Panel/SystemBg/CheckBox_2");
-            effectsSlider = Require<Slider>(view, "Layer/Panel/SystemBg/CheckBox_2/Slider");
-            var hideCues = view.GameObject.transform.Find("Panel/SystemBg/HideAffixCues").GetComponent<Toggle>();
+            musicMuted = Require<Toggle>(view, "Layer/Panel/SystemBg/Options/CheckBox_1");
+            musicSlider = Require<Slider>(view, "Layer/Panel/SystemBg/Options/CheckBox_1/Slider");
+            effectsMuted = Require<Toggle>(view, "Layer/Panel/SystemBg/Options/CheckBox_2");
+            effectsSlider = Require<Slider>(view, "Layer/Panel/SystemBg/Options/CheckBox_2/Slider");
+            var hideCues = view.GameObject.transform.Find("Panel/SystemBg/Options/HideAffixCues").GetComponent<Toggle>();
             hideCues.SetIsOnWithoutNotify(BattleAffixCuePlayer.Hidden);
             hideCues.onValueChanged.AddListener(value => BattleAffixCuePlayer.Hidden = value);
             ConfigureSlider(musicSlider);
             ConfigureSlider(effectsSlider);
             BindAudioControls();
 
-            resolutionDropdown = Require<Dropdown>(view, "Layer/Panel/SystemBg/Resolution/Dropdown");
-            fullScreenToggle = Require<Toggle>(view, "Layer/Panel/SystemBg/Resolution/FullScreen");
-            languageDropdown = Require<Dropdown>(view, "Layer/Panel/SystemBg/Resolution/Language");
+            resolutionDropdown = Require<Dropdown>(view, "Layer/Panel/SystemBg/Options/Resolution/Dropdown");
+            fullScreenToggle = Require<Toggle>(view, "Layer/Panel/SystemBg/Options/Resolution/FullScreen");
+            languageDropdown = Require<Dropdown>(view, "Layer/Panel/SystemBg/Options/Resolution/Language");
             languageDropdown.onValueChanged.AddListener(ChangeLanguage);
             BindDisplayControls();
             const string saveDisplayPath = "Layer/Panel/BtnList/Btn_6";
@@ -132,6 +143,7 @@ namespace ProjectX.UI
 
         public void Refresh()
         {
+            if (desktopStartup != null) desktopStartup.gameObject.SetActive(false);
             if (desktopButton != null) desktopButton.gameObject.SetActive(singlePlayerMode);
             SetActive(frameView, "Layer/GoldCheck", true);
             SetActive(frameView, "Layer/Panel_12/Bg/Btn_ListView", true);
@@ -158,6 +170,11 @@ namespace ProjectX.UI
         public void RefreshForTitle()
         {
             if (desktopButton != null) desktopButton.gameObject.SetActive(false);
+            if (desktopStartup != null)
+            {
+                desktopStartup.SetIsOnWithoutNotify(StartInDesktopMode);
+                desktopStartup.gameObject.SetActive(true);
+            }
             ConfigureFrame(null);
             SetText(frameView, "Layer/Panel_12/Title/TitleName", "游戏设置");
             SetActive(frameView, "Layer/GoldCheck", false);
@@ -677,16 +694,16 @@ namespace ProjectX.UI
             if (target == null) return null;
             if (path == "Layer/Panel/BtnList/Btn_5"
                 || path == "Layer/Panel/BtnList/Btn_6"
-                || path == "Layer/Panel/SystemBg/CheckBox_1"
-                || path == "Layer/Panel/SystemBg/Resolution/Dropdown"
-                || path == "Layer/Panel/SystemBg/Resolution/FullScreen")
+                || path == "Layer/Panel/SystemBg/Options/CheckBox_1"
+                || path == "Layer/Panel/SystemBg/Options/Resolution/Dropdown"
+                || path == "Layer/Panel/SystemBg/Options/Resolution/FullScreen")
             {
                 SettingsPageReferences refs = target.GameObject.GetComponent<SettingsPageReferences>();
                 if (refs == null) throw new InvalidOperationException("SystemLayer native references are missing.");
                 GameObject native = path == "Layer/Panel/BtnList/Btn_5" ? refs.ActivationButton
                     : path == "Layer/Panel/BtnList/Btn_6" ? refs.SaveDisplayButton
-                    : path == "Layer/Panel/SystemBg/CheckBox_1" ? refs.MusicToggle
-                    : path == "Layer/Panel/SystemBg/Resolution/Dropdown" ? refs.ResolutionDropdown
+                    : path == "Layer/Panel/SystemBg/Options/CheckBox_1" ? refs.MusicToggle
+                    : path == "Layer/Panel/SystemBg/Options/Resolution/Dropdown" ? refs.ResolutionDropdown
                     : refs.FullScreenToggle;
                 return native ?? throw new InvalidOperationException("SystemLayer native reference is missing: " + path);
             }

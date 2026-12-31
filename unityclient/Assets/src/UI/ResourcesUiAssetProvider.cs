@@ -51,6 +51,14 @@ namespace ProjectX.UI
             return singletons.TryGetValue(key,out GameObject existing)&&IsAlive(existing)?existing:null;
         }
 
+        public System.Collections.IEnumerator PreloadPrefab(string key)
+        {
+            ThrowIfDisposed();
+            if (FindExisting(key) != null) yield break;
+            string path = "AssetReferences/" + ResourceRoot + RequireEntry(key).Key;
+            yield return ProjectX.Data.PlayerContent.Preload<UnityAssetReference>(path);
+        }
+
         public UnityUiView GetUnityOrCreate(string key, Transform parent = null)
         {
             ThrowIfDisposed();

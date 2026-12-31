@@ -14,6 +14,18 @@ namespace ProjectX.UI
         public float Health, Scale, Approach;
         public UnityNativeBattleModelAnimation Model;
         public Sprite Portrait;
+        public RectTransform Number;
+        public Vector2 HealthOffset;
+    }
+
+    internal struct DesktopBattleEffect
+    {
+        public int Id;
+        public string Path;
+        public byte Position;
+        public bool Flip;
+        public Vector2 Offset;
+        public float Scale;
     }
 
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
@@ -24,8 +36,25 @@ namespace ProjectX.UI
         readonly RectTransform root;
         readonly Camera camera;
         int width;
-        readonly int height;
+        int height;
         public int Width => width;
+        internal float ControlRight => battleSettings.anchoredPosition.x+battleSettings.rect.xMax;
+
+        public void FitPanel(RectTransform frame)
+        {
+            // Crop to the authored frame. Resizing its parent would displace the
+            // bottom-anchored frame relative to the centred content and top controls.
+            var corners=new Vector3[4];
+            frame.GetWorldCorners(corners);
+            var bounds=new Bounds(root.InverseTransformPoint(corners[0]),Vector3.zero);
+            for(int i=1;i<corners.Length;i++)bounds.Encapsulate(root.InverseTransformPoint(corners[i]));
+            width=Mathf.Max(1,Mathf.CeilToInt(bounds.size.x));
+            height=Mathf.Max(1,Mathf.CeilToInt(bounds.size.y));
+            camera.transform.localPosition=new Vector3(bounds.center.x,bounds.center.y,camera.transform.localPosition.z);
+            camera.orthographicSize=height*.5f;
+            camera.aspect=width/(float)height;
+        }
+
         public int Height => height;
         public float StandingHeight { get; }
         public float FootCenter => (height+rearHome.y+frontHome.y)*.5f;
@@ -39,12 +68,18 @@ namespace ProjectX.UI
         Image gauge;
         Text label;
         float labelUntil;
-        readonly RectTransform template, frontRow, rearRow, strikeRow;
+        readonly RectTransform template, frontRow, strikeRow, effectRow, numberRow;
+        readonly List<EffectView> effects=new List<EffectView>();
+        sealed class EffectView
+        {
+            public RectTransform root;
+            public UnityNativeBattleEffectPlayer player;
+            public int id;
+        }
         readonly Vector2 frontHome, rearHome;
         readonly float attackReach;
+        UnityNativeWorldStagePlayerAnimation runner;
         int stamp;
-        RectTransform treasure;
-        float treasureUntil;
         public string Name => root.name;
         public bool Active => root.gameObject.activeSelf;
         public Texture2D Frame => readable;
@@ -55,11 +90,13 @@ namespace ProjectX.UI
             public RectTransform root;
             public UnityNativeBattleModelAnimation model;
             public Image portrait,hit;
+            public RectTransform number;
             public UnityNativeBattleModelAnimation source;
             public float lastHp=-1,flash;
             public int stamp;
         }
 
+        readonly RectTransform battleSettings;
         public DesktopProjection(Transform layout,int lane)
         {
             root=(RectTransform)layout;
@@ -86,17 +123,19 @@ namespace ProjectX.UI
             if(template)
             {
                 frontRow=(RectTransform)root.Find("FrontRow");
-                rearRow=(RectTransform)root.Find("RearRow");
+                var rearRow=(RectTransform)root.Find("RearRow");
                 strikeRow=(RectTransform)root.Find("StrikeRow");
+                effectRow=(RectTransform)root.Find("EffectRow");
+                numberRow=(RectTransform)root.Find("NumberRow");
                 frontHome=((RectTransform)frontRow.Find("Home")).anchoredPosition;
                 rearHome=((RectTransform)rearRow.Find("Home")).anchoredPosition;
                 attackReach=((RectTransform)frontRow.Find("Contact")).anchoredPosition.x;
             }
-            treasure=root.Find("Treasure") as RectTransform;
+            if(root.name=="BattleControl")battleSettings=(RectTransform)root.Find("Settings");
             root.gameObject.SetActive(false);
         }
 
-        static void LayerTree(Transform parent)
+        internal static void LayerTree(Transform parent)
         {
             parent.gameObject.layer=Layer;
             for(int i=0;i<parent.childCount;i++) LayerTree(parent.GetChild(i));
@@ -131,11 +170,6 @@ namespace ProjectX.UI
             if(quiet)labelUntil=0;
         }
 
-        public void Treasure()
-        {
-            treasureUntil=Time.unscaledTime+2.5f;
-        }
-
         public void Hint(string message,float seconds)
         {
             if(!label)return;
@@ -159,8 +193,9 @@ namespace ProjectX.UI
         // Layout is in prefab coordinates. Mirroring the anchors keeps the centre gap independent of casualties.
         internal static Vector2 FormationPoint(Vector2 front,Vector2 rear,int rank,float fit,bool enemy)
         {
+            // Keep the authored front-line gap independent of the spacing within a team.
             float x=front.x+rank*(rear.x-front.x)*fit;
-            return new Vector2(enemy?-x:x,(rank&1)!=0?rear.y:front.y);
+            return new Vector2(enemy?x:-x,(front.y+rear.y)*.5f);
         }
 
         internal static Vector2 AttackPoint(Vector2 home,Vector2 target,float reach,float progress)
@@ -170,10 +205,138 @@ namespace ProjectX.UI
             return Vector2.Lerp(home,target,progress);
         }
 
-        public void Battle(WorldBattlePlaybackPresenter playback,bool quiet,float scale)
+        // Slide the small transparent window along the monitor. Near either edge the window
+        // stops and the formation continues inside it, so no pixels spill onto another screen.
+        float TrackParty(DesktopBattleRoute route,DesktopWindow output,RectInt area,float scale)
         {
+            output.BattleLeft=null;
+            if(route.Party==null)return 0;
+            int span=Mathf.RoundToInt(width*scale);
+            float center=area.xMin+route.Center(area.width,span*.5f);
+            int left=DesktopWindow.SlideX(Mathf.RoundToInt(center-span*.5f),area,span);
+            output.BattleLeft=left;
+            return (center-left-span*.5f)/scale;
+        }
+
+        // The campaign map represents the party with the player's running character.
+        // Use the same directional clip as WorldPresenter.PlayStageWalk for the journey.
+        void RunToPoint(DesktopBattleRoute route,float offset,float scale)
+        {
+            if(!runner)
+            {
+                var go=new GameObject("StageRunner",typeof(RectTransform));
+                go.transform.SetParent(frontRow,false);
+                var rect=(RectTransform)go.transform;
+                rect.sizeDelta=Vector2.zero;
+                rect.localScale=template.localScale;
+                runner=go.AddComponent<UnityNativeWorldStagePlayerAnimation>();
+                if(!runner.Load(route.Female,true,false))
+                    throw new InvalidOperationException("副本跑步动画加载失败");
+                runner.GetComponent<Animator>().updateMode=AnimatorUpdateMode.UnscaledTime;
+                LayerTree(go.transform);
+            }
+            if(!runner.gameObject.activeSelf)runner.gameObject.SetActive(true);
+            var home=FormationPoint(frontHome,rearHome,0,1f,false);
+            home.x+=offset;
+            if(scale>1f)home.y=FootCenter/scale-height*.5f;
+            ((RectTransform)runner.transform).anchoredPosition=home;
+        }
+
+        // NumberRoot holds the replay's atlas digits, colour, critical scale and fade.
+        // Keep it separate from the model so a lethal hit can finish rising.
+        void ProjectNumber(FighterView v,DesktopFighter unit)
+        {
+            var source=unit.Number;
+            bool visible=source && source.gameObject.activeSelf;
+            if(!visible)
+            {
+                if(v.number && v.number.gameObject.activeSelf)v.number.gameObject.SetActive(false);
+                return;
+            }
+            if(!v.number)
+            {
+                v.number=Object.Instantiate(source,numberRow,false);
+                v.number.name="Number"+unit.Position;
+            }
+            var number=v.number;
+            WorldBattlePlaybackPresenter.EnsureBattleNumberCapacity(number,source.childCount);
+            if(!number.gameObject.activeSelf)number.gameObject.SetActive(true);
+            float size=v.root.localScale.x;
+            number.localScale=source.localScale*size;
+            number.anchoredPosition=v.root.anchoredPosition+(unit.HealthOffset+source.anchoredPosition)*size;
+            for(int i=0;i<number.childCount;i++)
+            {
+                var glyph=(RectTransform)number.GetChild(i);
+                var original=i<source.childCount?(RectTransform)source.GetChild(i):null;
+                bool active=original && original.gameObject.activeSelf;
+                if(glyph.gameObject.activeSelf!=active)glyph.gameObject.SetActive(active);
+                if(!active)continue;
+                glyph.gameObject.layer=Layer;
+                glyph.anchoredPosition=original.anchoredPosition;
+                glyph.sizeDelta=original.sizeDelta;
+                var to=glyph.GetComponent<Image>();
+                var from=original.GetComponent<Image>();
+                to.sprite=from.sprite;
+                to.color=from.color;
+            }
+        }
+
+        void ProjectEffects(WorldBattlePlaybackPresenter playback,Vector2 center)
+        {
+            var cues=playback?.DesktopEffects;
+            int count=cues?.Count??0;
+            for(int i=0;i<count;i++)
+            {
+                var cue=cues[i];
+                if(i==effects.Count)
+                {
+                    var go=new GameObject("Skill"+i,typeof(RectTransform));
+                    go.transform.SetParent(effectRow,false);
+                    effects.Add(new EffectView{root=(RectTransform)go.transform,
+                        player=go.AddComponent<UnityNativeBattleEffectPlayer>()});
+                }
+                var fx=effects[i];
+                var player=fx.player;
+                if(!fx.root.gameObject.activeSelf || fx.id!=cue.Id)
+                {
+                    fx.root.gameObject.SetActive(true);
+                    if(player.CurrentAnimationSource!=cue.Path && !player.LoadAnimation(cue.Path))
+                    {
+                        fx.root.gameObject.SetActive(false);
+                        continue;
+                    }
+                    fx.id=cue.Id;
+                    player.SetFlippedX(cue.Flip);
+                    player.GetComponent<Animator>().updateMode=AnimatorUpdateMode.UnscaledTime;
+                    player.Play();
+                    LayerTree(fx.root);
+                }
+                player.SetSpeedScale(1f/Mathf.Max(1,playback.PlaybackSpeed));
+                Vector2 point=models.TryGetValue(cue.Position,out var unit) && unit.stamp==stamp
+                    ?unit.root.anchoredPosition:center;
+                fx.root.anchoredPosition=point+cue.Offset*template.localScale.x;
+                fx.root.localScale=template.localScale*cue.Scale;
+            }
+            for(int i=count;i<effects.Count;i++)
+                if(effects[i].root.gameObject.activeSelf)effects[i].root.gameObject.SetActive(false);
+        }
+
+        public void Battle(WorldBattlePlaybackPresenter playback,DesktopBattleRoute route,
+            DesktopWindow output,RectInt area,bool quiet,float scale)
+        {
+            float offset=TrackParty(route,output,area,scale);
+            bool running=route.Travelling;
             units.Clear();
-            playback?.CollectDesktopUnits(units);
+            if(running)RunToPoint(route,offset,scale);
+            else
+            {
+                if(runner && runner.gameObject.activeSelf)runner.gameObject.SetActive(false);
+                playback=playback??route.Party;
+                playback?.CollectDesktopUnits(units);
+            }
+            // Protocol slots 1..9 and 10..18 run from the front out on each side.
+            // Summon insertion order must not decide who stands closest to the centre.
+            units.Sort((a,b)=>a.Position.CompareTo(b.Position));
             stamp++;
             // Retain fallen slots. Only overflow (summons beyond five) needs tighter spacing.
             int enemies=0,targetRank=-1;
@@ -188,33 +351,36 @@ namespace ProjectX.UI
                 }
                 if(unit.Enemy)enemies++;
             }
-            float leftFit=4f/Mathf.Max(4,enemies-1);
-            float rightFit=4f/Mathf.Max(4,units.Count-enemies-1);
+            int allies=running?1:units.Count-enemies;
+            float allyFit=4f/Mathf.Max(4,allies-1);
+            float enemyFit=4f/Mathf.Max(4,enemies-1);
             var target=targetRank<0?Vector2.zero:FormationPoint(frontHome,rearHome,targetRank,
-                targetEnemy?leftFit:rightFit,targetEnemy);
-            int left=0,right=0;
-            LiveUnits=0;
+                targetEnemy?enemyFit:allyFit,targetEnemy);
+            int allyRank=0,enemyRank=0;
+            LiveUnits=running?1:0;
             foreach(var u in units)
             {
-                int rank=u.Enemy?left++:right++;
-                if(u.Dead)continue;
-                LiveUnits++;
-                bool rear=(rank&1)!=0;
+                int rank=u.Enemy?enemyRank++:allyRank++;
+                if(!u.Dead)LiveUnits++;
                 bool lunging=u.Approach>0f && targetRank>=0 && u.Enemy!=targetEnemy;
                 // A dedicated overlay keeps the attacker above the whole formation, even on the first frame.
-                RectTransform row=lunging?strikeRow:(rear?rearRow:frontRow);
+                RectTransform row=lunging?strikeRow:frontRow;
                 if(!models.TryGetValue(u.Position,out var v))v=Make(u.Position,row);
                 if(v.root.parent!=row)v.root.SetParent(row,false);
                 v.stamp=stamp;
-                if(!v.root.gameObject.activeSelf)v.root.gameObject.SetActive(true);
-                float fit=u.Enemy?leftFit:rightFit;
+                if(v.root.gameObject.activeSelf==u.Dead)v.root.gameObject.SetActive(!u.Dead);
+                float fit=u.Enemy?enemyFit:allyFit;
                 var home=FormationPoint(frontHome,rearHome,rank,fit,u.Enemy);
                 var at=lunging?AttackPoint(home,target,attackReach,u.Approach):home;
+                at.x+=offset;
                 // At high zoom enlarge the models, not the depth of the fixed grass strip.
                 if(scale>1)at.y=(at.y+height*.5f)/scale-height*.5f;
                 v.root.anchoredPosition=at;
                 v.root.localScale=template.localScale*fit;
-                if(v.lastHp>=0 && u.Health<v.lastHp && v.source==u.Model)v.flash=Time.unscaledTime+.18f;
+                ProjectNumber(v,u);
+                if(u.Dead)continue;
+                if(v.source!=u.Model)v.flash=0;
+                else if(v.lastHp>=0 && u.Health<v.lastHp)v.flash=Time.unscaledTime+.18f;
                 v.lastHp=u.Health;
                 v.hit.enabled=!quiet && Time.unscaledTime<v.flash;
                 bool loaded=false;
@@ -231,28 +397,32 @@ namespace ProjectX.UI
                         loaded=m.LoadAnimation(u.Model.CurrentAnimationSource,profile);
                         if(loaded)
                         {
-                            m.SetFlippedX(!u.Enemy);
-                            m.SetVisualScale(Mathf.Clamp(u.Scale,.7f,1.25f)*.78f);
-                            m.SetSpeedScale(1f/Mathf.Max(1,playback.PlaybackSpeed));
+                            m.SetFlippedX(u.Enemy);
+                            m.SetVisualScale(u.Scale);
                             m.Play(profile);
                             LayerTree(m.transform);
                         }
                     }
                     else loaded=m.IsLoaded;
+                    if(loaded)m.SetSpeedScale(1f/Mathf.Max(1,playback.PlaybackSpeed));
                     m.SetColor(v.hit.enabled?new Color(1,.48f,.41f):Color.white);
                 }
                 v.source=u.Model;
                 if(v.model.gameObject.activeSelf!=loaded)v.model.gameObject.SetActive(loaded);
                 v.portrait.enabled=!loaded && u.Portrait!=null;
-                if(v.portrait.enabled)v.portrait.sprite=u.Portrait;
+                if(v.portrait.enabled)
+                {
+                    v.portrait.sprite=u.Portrait;
+                    v.portrait.rectTransform.localScale=new Vector3(u.Enemy?-1f:1f,1f,1f);
+                }
             }
-            foreach(var pair in models)if(pair.Value.stamp!=stamp)pair.Value.root.gameObject.SetActive(false);
-            if(treasure)
+            foreach(var v in models.Values)
             {
-                bool visible=!quiet&&Time.unscaledTime<treasureUntil;
-                if(treasure.gameObject.activeSelf!=visible)treasure.gameObject.SetActive(visible);
-                if(visible)treasure.localScale=Vector3.one*(1f+.08f*Mathf.Sin(9f*Time.unscaledTime));
+                if(v.stamp==stamp)continue;
+                v.root.gameObject.SetActive(false);
+                if(v.number)v.number.gameObject.SetActive(false);
             }
+            ProjectEffects(running?null:playback,new Vector2(offset,FootCenter/Mathf.Max(1,scale)-height*.5f));
         }
 
         public void DrawGround(DesktopWindow output,RectInt work,byte opacity)
@@ -274,9 +444,19 @@ namespace ProjectX.UI
             LayerTree(entries);
         }
 
-        public void Draw(DesktopWindow output,float scale,byte opacity,RectTransform entries=null)
+        public void Draw(DesktopWindow output,float scale,byte opacity,RectTransform entries=null,RectTransform story=null)
         {
             int w=Mathf.RoundToInt(width*scale),h=Mathf.RoundToInt(height*scale);
+            // Extend to the left of the avatar. Keep small desktop text readable at low role zoom.
+            int extra=0;
+            if(story)
+            {
+                var uiScale=Mathf.Min(1f,(output.WorkArea().width-w-8)/story.rect.width);
+                story.localScale=Vector3.one*(uiScale/scale);
+                extra=Mathf.CeilToInt(story.rect.width*uiScale);
+                w+=extra;
+                h=Mathf.Max(h,Mathf.CeilToInt((height*.5f+story.anchoredPosition.y)*scale+story.rect.height*uiScale*.5f));
+            }
             // Expand only the camera crop. Keep the character at the same scale and baseline.
             if(entries)
             {
@@ -290,8 +470,9 @@ namespace ProjectX.UI
                 ReleaseFrame();
                 if(role)
                 {
-                    float span=entries?h/scale:height;
+                    float span=entries||story?h/scale:height;
                     var pos=camera.transform.localPosition;
+                    pos.x=-extra*.5f/scale;
                     pos.y=(span-height)*.5f;
                     camera.transform.localPosition=pos;
                     camera.orthographicSize=span*.5f;
@@ -304,7 +485,7 @@ namespace ProjectX.UI
                 readable=new Texture2D(w,h,TextureFormat.RGBA32,false);
                 readable.name=target.name+".Readback";
             }
-            if(label)label.enabled=!entries && Time.unscaledTime<labelUntil;
+            if(label)label.enabled=!entries && !story && Time.unscaledTime<labelUntil;
             var previous=RenderTexture.active;
             try
             {
@@ -313,7 +494,14 @@ namespace ProjectX.UI
                 readable.ReadPixels(new Rect(0,0,w,h),0,0,false);
             }
             finally {RenderTexture.active=previous;}
-            output.Present(readable,opacity,entries!=null);
+            RectInt hit=default;
+            if(battleSettings && battleSettings.gameObject.activeInHierarchy)
+            {
+                var a=RectTransformUtility.WorldToScreenPoint(camera,battleSettings.TransformPoint(battleSettings.rect.min));
+                var b=RectTransformUtility.WorldToScreenPoint(camera,battleSettings.TransformPoint(battleSettings.rect.max));
+                hit.SetMinMax(Vector2Int.FloorToInt(a),Vector2Int.CeilToInt(b));
+            }
+            output.Present(readable,opacity,entries!=null,extra,hit);
         }
 
         void ReleaseFrame()

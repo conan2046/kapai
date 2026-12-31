@@ -28,6 +28,17 @@ namespace ProjectX.Core
             pendingUiVisits.Add(marker, Time.realtimeSinceStartup + 0.25f);
         }
 
+        private void EnsureUiVisitCatalog()
+        {
+            if (uiVisitIds == null)
+            {
+                TextAsset asset = ResourceLoader.Load<TextAsset>("ProjectXData/Configs/ui_registry");
+                if (asset == null) throw new InvalidOperationException("界面 ID 配置缺失");
+                uiVisitIds = JArray.Parse(asset.text).Cast<JObject>().Where(row => row.Value<int>("track_first") == 1).ToDictionary(
+                    row => row.Value<string>("key"), row => row.Value<int>("ui_id"), StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
         private void TickUiVisits()
         {
             if (services?.Player.IsLoaded != true || services.Network.IsConnected != true)
@@ -36,13 +47,7 @@ namespace ProjectX.Core
                 pendingUiVisits.Clear();
                 return;
             }
-            if (uiVisitIds == null)
-            {
-                TextAsset asset = ResourceLoader.Load<TextAsset>("ProjectXData/Configs/ui_registry");
-                if (asset == null) throw new InvalidOperationException("界面 ID 配置缺失");
-                uiVisitIds = JArray.Parse(asset.text).Cast<JObject>().Where(row => row.Value<int>("track_first") == 1).ToDictionary(
-                    row => row.Value<string>("key"), row => row.Value<int>("ui_id"), StringComparer.OrdinalIgnoreCase);
-            }
+            EnsureUiVisitCatalog();
             if (!uiVisitSubscribed) { UiVisitMarker.Activated += QueueUiVisit; uiVisitSubscribed = true; }
             if (uiVisitRole != services.Player.RoleId || uiVisitSession != services.Network.SessionVersion)
             {

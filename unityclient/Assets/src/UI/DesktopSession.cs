@@ -7,15 +7,90 @@ using Object = UnityEngine.Object;
 
 namespace ProjectX.UI
 {
+    // One point per encounter, in chapter order. Only the world chain can start the next fight.
+    public sealed class DesktopBattleRoute
+    {
+        enum Leg { Enter, Fight, Advance, Exit }
+        Leg leg;
+        float start, duration, from, to;
+        int index, count;
+        uint destination;
+        internal WorldBattlePlaybackPresenter Party { get; private set; }
+        internal bool Female { get; private set; }
+        internal float LeftInset { get; set; }
+        float Progress => duration>0 ? Mathf.Clamp01((Time.unscaledTime-start)/duration) : 1f;
+        internal bool Travelling => Party!=null && (leg==Leg.Advance || leg==Leg.Exit ||
+            (leg==Leg.Enter && Progress<1f));
+
+        static float Point(int step,int total) => total>1 ? Mathf.Clamp01((step-1f)/(total-1)) : .5f;
+
+        public void Begin(WorldBattlePlaybackPresenter playback,WorldStore world,BattleReport report,bool female)
+        {
+            Female=female;
+            uint stage=report?.Stage>0 ? report.Stage : world.SelectedStageId;
+            bool arrived=leg==Leg.Advance && destination==stage && destination!=0;
+            Party=playback;
+            count=world.StageCount;
+            index=report?.StageIndex??0;
+            if(index<1)
+            {
+                for(int i=0;i<count;i++)
+                    if(world.Stages[i].Id==stage){index=i+1;break;}
+            }
+            from=to=Point(index,count);
+            // The entrance shares the replay's opening beat, before any attack can start.
+            Move(arrived?Leg.Fight:Leg.Enter,arrived?0f:1f);
+        }
+
+        public void Advance(uint next,float seconds)
+        {
+            destination=next;
+            from=to;
+            to=Point(index+1,count);
+            Move(Leg.Advance,seconds);
+        }
+
+        public void Exit(float seconds)
+        {
+            from=to;
+            Move(Leg.Exit,seconds);
+        }
+
+        public void Clear()
+        {
+            Party=null;
+            destination=0;
+            Move(Leg.Fight,0);
+        }
+
+        void Move(Leg next,float seconds)
+        {
+            leg=next;
+            start=Time.unscaledTime;
+            duration=seconds;
+        }
+
+        internal float Center(float width,float margin)
+        {
+            float last=width-margin,first=Mathf.Min(last,margin+LeftInset);
+            float a=leg==Leg.Enter ? 0f : Mathf.Lerp(first,last,from);
+            float b=leg==Leg.Exit ? width+margin : Mathf.Lerp(first,last,to);
+            return Mathf.Lerp(a,b,Progress);
+        }
+    }
+
     public sealed class DesktopSession : IDisposable
     {
-        public enum Route { Return, Upgrade, World, Gear, Start, Loop, Pause, Chapter }
+        public enum Route { Return, Upgrade, World, Gear, Start, Loop, Pause, Chapter, Challenge, Advance, Fight, Speed, History, Statistics, Formation }
         internal static readonly string Prefix=string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PROJECTX_OFFLINE_CHECK"))
             ?"ProjectX.Desktop.":"ProjectX.Check.Desktop.";
         public Action<Route,uint> Requested;
-        public Func<string> GetReport;
+        public Func<(string summary,WorldPresenter presenter,(RewardRecord item,ulong amount)[] rewards)> GetReport;
+        bool reportDirty;
+        public Func<WorldPresenter> PrepareCampaign;
         public string BattleStatus="点击战场打开推图面板";
         public bool Busy, CanStart, CanResumeResult, AutoNext, Retry;
+        public int SpeedMultiplier=1;
         public uint Selected;
         public string RealmName;
         public JingJieDefinition Realm;
@@ -27,8 +102,8 @@ namespace ProjectX.UI
         public bool CanUpgrade;
         public byte Sex;
         public WorldStore World;
-        public void Treasure()=>army?.Treasure();
         public WorldBattlePlaybackPresenter Playback;
+        public readonly DesktopBattleRoute BattleRoute=new DesktopBattleRoute();
         public int Quality {get;private set;}
         public int FailureLimit {get;private set;}
         public bool Hidden => hidden;
@@ -38,8 +113,39 @@ namespace ProjectX.UI
 
         readonly GameObject layout;
         readonly IntPtr player;
-        readonly DesktopWindow heroWindow,armyWindow,terrainWindow;
-        readonly DesktopProjection hero,army,terrain;
+        DesktopBattleGuide battleGuide;
+        Action<bool> startLesson;
+        public bool GuidingBattle => startLesson!=null;
+        bool previewBattle;
+        internal bool ShowChallengeHint => GuidingBattle || (CanStart && !Busy && !CanResumeResult && !Retry);
+        public void ShowBattlefield(bool waiting,Action<bool> challenge)
+        {
+            if(waiting && battleGuide==null)battleGuide=new DesktopBattleGuide(layout.transform.Find("BattleControl"));
+            showBattle=true;
+            previewBattle=waiting;
+            story?.Hide();
+            panel.Close();
+            CloseEntries();
+            startLesson=challenge;
+            nextRole=nextBattle=0;
+            redrawTerrain=true;
+        }
+        public void HideBattleGuide()
+        {
+            if(!previewBattle)return;
+            previewBattle=false;
+            startLesson=null;
+            battleGuide.Show(false);
+            if(page==Page.Battle)panel.Close();
+            nextBattle=0;
+            redrawTerrain=true;
+        }
+
+        DesktopStory story;
+        public DesktopStory Story => story ?? (story = new DesktopStory(layout.transform,entries));
+        bool StoryVisible => story?.Visible == true;
+        readonly DesktopWindow heroWindow,armyWindow,terrainWindow,controlWindow;
+        readonly DesktopProjection hero,army,terrain,battleControl;
         RectInt battleArea;
         bool redrawTerrain;
         readonly bool wasBackground,wasMuted;
@@ -109,15 +215,19 @@ namespace ProjectX.UI
                 heroWindow=new DesktopWindow(DesktopWindow.View.Realm,player);
                 armyWindow=new DesktopWindow(DesktopWindow.View.World,player);
                 terrainWindow=new DesktopWindow(DesktopWindow.View.Terrain,player);
+                controlWindow=new DesktopWindow(DesktopWindow.View.BattleControl,player);
                 layout=Object.Instantiate(prefab);
                 layout.name="DesktopStage";
                 LocalizedLabel.Bind(layout);
                 hero=new DesktopProjection(layout.transform.Find("Meditation"),0);
                 army=new DesktopProjection(layout.transform.Find("Battle"),2);
                 terrain=new DesktopProjection(layout.transform.Find("Terrain"),4);
+                battleControl=new DesktopProjection(layout.transform.Find("BattleControl"),5);
+                BattleRoute.LeftInset=battleControl.ControlRight;
                 effects=new DesktopCultivation(layout.transform,input,()=>Request(Route.Upgrade));
                 panel=new DesktopQuickPanel(layout.transform,player,input);
                 entries=(RectTransform)layout.transform.Find("Shortcuts");
+                entries.gameObject.SetActive(false);
                 heroPointer=new DesktopPointer(layout.transform.Find("Meditation"),input);
                 layout.SetActive(true);
                 Load();
@@ -138,7 +248,8 @@ namespace ProjectX.UI
         static bool Read(string key,bool initial)=>PlayerPrefs.GetInt(Prefix+key,initial?1:0)==1;
         void Load()
         {
-            compact=Read("Compact",true);
+            // The old Compact flag was written on every startup, including the old mini default.
+            compact=Read("MiniBattle",false);
             showRole=Read("Role",true);
             showBattle=Read("Battle",true);
             if(!showRole && !showBattle)showRole=true;
@@ -160,16 +271,18 @@ namespace ProjectX.UI
             if(!showRole&&!showBattle)showRole=true;
             redrawTerrain=true;
             bool allowed=terrainWindow.Configure(true,pin,privacy) & armyWindow.Configure(locked,pin,privacy)
+                & controlWindow.Configure(locked,pin,privacy)
                 & heroWindow.Configure(locked,pin,privacy);
             if(privacy && !allowed)
             {
                 privacy=false;
                 terrainWindow.Configure(true,pin,false);
                 armyWindow.Configure(locked,pin,false);
+                controlWindow.Configure(locked,pin,false);
                 heroWindow.Configure(locked,pin,false);
                 Note("当前系统不支持会议保护");
             }
-            Remember("Compact",compact);Remember("Role",showRole);
+            Remember("MiniBattle",compact);Remember("Role",showRole);
             Remember("Battle",showBattle);Remember("Pinned",pin);Remember("Avoid",avoid);
             Remember("Quiet",quiet);Remember("Mute",muted);Remember("Privacy",privacy);
             PlayerPrefs.SetFloat(Prefix+"RoleScale",heroScale);
@@ -192,11 +305,10 @@ namespace ProjectX.UI
             else battleScale=Mathf.Clamp(battleScale+direction*.125f,.5f,1.5f);
         }
 
-        void Request(Route route,uint value=0) => Requested?.Invoke(route,value);
-        enum Page { Home, Battle, Chapter, Rewards, Quality, Settings, Layout, Display }
+        internal void Request(Route route,uint value=0) => Requested?.Invoke(route,value);
+        internal enum Page { Home, Battle, BattleOptions, Chapter, Rewards, Quality, Settings, Layout, Display }
         Page page;
         bool wasBusy,wasReady,wasResult;
-        float inspectBattleUntil;
         string Cultivation => State==null?RealmName??"修行中":State.NextId==0?RealmName+"  已圆满":
             $"{RealmName}   {State.Experience:N0} / {State.RequiredExperience:N0}";
 
@@ -209,12 +321,28 @@ namespace ProjectX.UI
             if(stay)OpenPage(page);
         }
 
+        void ToggleChallenge(bool enabled)
+        {
+            if(Busy || !enabled){Request(Route.Challenge,enabled?1u:0u);return;}
+            showBattle=true;
+            if(GuidingBattle)startLesson?.Invoke(true);
+            else Change(()=>Request(Route.Challenge,1));
+        }
+
+        void Fight()
+        {
+            if(CanResumeResult){Request(Route.World);return;}
+            if(Busy){Change(()=>Request(Route.Pause));return;}
+            showBattle=true;
+            if(GuidingBattle)startLesson?.Invoke(false);
+            else Change(()=>Request(Route.Fight));
+        }
+
         void OpenPage(Page target)
         {
             page=target;
             wasBusy=Busy;wasReady=CanStart;wasResult=CanResumeResult;
-            void Begin(string title,string status,Page parent=Page.Home) =>
-                panel.Begin(title,status,privacy,()=>OpenPage(parent));
+            void Begin(string title,string status="") => panel.Begin(target,title,status,privacy);
             void Option(string label,Action action,bool selected=false)=>panel.Add(label,action,selected);
             void Setting(string label,Action action,bool selected=false)=>
                 Option(label,()=>Change(action,true),selected);
@@ -222,8 +350,9 @@ namespace ProjectX.UI
             switch(target)
             {
                 case Page.Home:
-                    panel.Begin("桌面仙境",locked?"已开启鼠标穿透，点击下方解除":hidden?"已隐藏，正在后台挂机":Cultivation,privacy);
-                    panel.Shortcut("Settings",()=>OpenPage(Page.Settings));
+                    Begin("桌面仙境",locked?"已开启鼠标穿透，点击下方解除":hidden?"已隐藏，正在后台挂机":Cultivation);
+                    panel.Shortcut("Home/Preferences",()=>OpenPage(Page.Settings));
+                    panel.Shortcut("Home/BattleOptions",()=>OpenPage(Page.BattleOptions));
                     panel.Shortcut("Home/Battle",()=>OpenPage(Page.Battle),CanResumeResult?"结算":"推图");
                     panel.Shortcut("Home/Rewards",()=>OpenPage(Page.Rewards));
                     panel.Shortcut("Home/Return",()=>Request(Route.Return));
@@ -234,8 +363,14 @@ namespace ProjectX.UI
                     else panel.Shortcut("Home/Hide",null);
                     break;
                 case Page.Battle:
-                    Begin("推图",!Busy && CanStart && !CanResumeResult?"选择推图方式或进入副本":BattleStatus);
-                    Option(CanResumeResult?"查看战斗结算":"进入副本",()=>Request(Route.World));
+                    var presenter=PrepareCampaign();
+                    Begin("推图",ShowChallengeHint?GameLanguage.ById("TXT_016237"):BattleStatus);
+                    panel.Campaign(this,presenter,Fight,ToggleChallenge,
+                        enabled=>Request(Route.Advance,enabled?1u:0u));
+                    break;
+                case Page.BattleOptions:
+                    Begin("推图选项");
+                    Option(GameLanguage.ById("TXT_002954"),()=>Request(Route.World));
                     Option(compact?"切换完整战场":"切换迷你战场",()=>Change(()=>{compact=!compact;showBattle=true;}));
                     if(!CanResumeResult && (CanStart || Busy))
                     {
@@ -248,7 +383,7 @@ namespace ProjectX.UI
                     }
                     break;
                 case Page.Chapter:
-                    Begin("选择章节","选择已解锁的章节开始循环",Page.Battle);
+                    Begin("选择章节","选择已解锁的章节开始循环");
                     if(World!=null)foreach(var row in World.Chapters)
                     {
                         if(row.Id>World.CurrentChapterId)break;
@@ -258,12 +393,12 @@ namespace ProjectX.UI
                     break;
                 case Page.Rewards:
                     Begin("挂机收获","本次桌面挂机收益已自动结算");
-                    panel.Report(GetReport?.Invoke()??"暂无收获");
+                    BindReport();
                     Option("提醒 · "+(Quality==0?"全部":"品质 ≥ "+Quality),()=>OpenPage(Page.Quality));
                     Option("前往背包",()=>Request(Route.Gear));
                     break;
                 case Page.Quality:
-                    Begin("掉落提醒","仅筛选提示，所有掉落都会保留",Page.Rewards);
+                    Begin("掉落提醒","仅筛选提示，所有掉落都会保留");
                     for(int n=0;n<=9;n++)
                     {
                         int q=n;
@@ -280,14 +415,14 @@ namespace ProjectX.UI
                     Setting(Toggle("会议保护",privacy),()=>privacy=!privacy,privacy);
                     break;
                 case Page.Layout:
-                    Begin("桌面布局","选择要在桌面显示的内容",Page.Settings);
+                    Begin("桌面布局","选择要在桌面显示的内容");
                     Setting("仅显示打坐",()=>{showRole=true;showBattle=false;},showRole&&!showBattle);
                     Setting("仅显示战斗",()=>{showRole=false;showBattle=true;},!showRole&&showBattle);
                     Setting("打坐与战斗",()=>{showBattle=showRole=true;},showRole&&showBattle);
                     Option("移到本屏贴边",()=>Change(()=>{heroWindow.ResetPosition();armyWindow.ResetPosition();}));
                     break;
                 case Page.Display:
-                    Begin("大小与显示",$"打坐角色 {heroScale:P0}     战场 {battleScale:P0}",Page.Settings);
+                    Begin("大小与显示",$"打坐角色 {heroScale:P0}     战场 {battleScale:P0}");
                     Setting("放大主角",()=>Zoom(true,1));Setting("缩小主角",()=>Zoom(true,-1));
                     Setting("放大战场",()=>Zoom(false,1));Setting("缩小战场",()=>Zoom(false,-1));
                     Setting("不透明度 "+(opacity*100/255)+"%",()=>opacity=opacity==255?191:opacity==191?128:255);
@@ -319,6 +454,12 @@ namespace ProjectX.UI
         void ClickRole(Vector2 position)
         {
             nextRole=0;
+            if(StoryVisible)
+            {
+                var hit=heroPointer.Hit(position);
+                if(story.Owns(hit))heroPointer.Click(hit);
+                return;
+            }
             if(entries.gameObject.activeSelf)
             {
                 var button=heroPointer.Hit(position);
@@ -334,20 +475,33 @@ namespace ProjectX.UI
             Canvas.ForceUpdateCanvases();
         }
 
+        void BindReport()
+        {
+            var report=GetReport();
+            panel.Report(report.summary,report.presenter,report.rewards);
+            reportDirty=false;
+        }
+
+        public void RefreshReport()
+        {
+            if(panel.Open && page==Page.Rewards)reportDirty=true;
+        }
+
         public void OpenControls() => OpenPage(Page.Home);
 
         // Keep the role interactive while the destination loads and while its window is open.
         public void BeginPage()
         {
             PageActive=true;
+            HideBattleGuide();
+            story?.Hide();
             CloseEntries();
             panel.Close();
             heroWindow.ClearInput();
             armyWindow.ClearInput();
+            controlWindow.ClearInput();
             nextRole=0;
             TickPage(false);
-            armyWindow.Visible(false);
-            terrainWindow.Visible(false);
             if(!Application.isEditor)
             {
                 QualitySettings.vSyncCount=oldSync;
@@ -368,7 +522,10 @@ namespace ProjectX.UI
 
         public void TickPage(bool reveal)
         {
-            if(heroWindow.Shown)TickRole(true,Time.unscaledTime);
+            // The page owns its input, but background fights still advance and draw.
+            armyWindow.ClearInput();
+            controlWindow.ClearInput();
+            TickStage();
 #if UNITY_EDITOR_WIN
             if(PageVisible && input && inputEnabled)
                 input.enabled=pageWindow && UnityEditor.EditorWindow.focusedWindow==pageWindow;
@@ -387,9 +544,9 @@ namespace ProjectX.UI
 
         readonly DesktopWindow.PageClip pageClip = new DesktopWindow.PageClip();
 
-        public void FitPage(DesktopWindowOutline outline)
+        public void FitPage(DesktopWindowOutline outline, Transform frame)
         {
-            if (!PageVisible || !outline)
+            if (!PageVisible || (!outline && !frame))
             {
                 if (pageClip.Applied) pageClip.Dispose();
                 return;
@@ -398,9 +555,9 @@ namespace ProjectX.UI
             if (!pageWindow || pageWindow.docked) return;
             var popup = pageClip.Applied ? IntPtr.Zero :
                 DesktopWindow.FindPagePopup(pageWindow.position, UnityEditor.EditorGUIUtility.pixelsPerPoint);
-            pageClip.Fit(popup, outline);
+            pageClip.Fit(popup, outline, frame);
 #else
-            if (Screen.fullScreenMode == FullScreenMode.Windowed) pageClip.Fit(player, outline);
+            if (Screen.fullScreenMode == FullScreenMode.Windowed) pageClip.Fit(player, outline, frame);
             else pageClip.Dispose();
 #endif
         }
@@ -425,6 +582,7 @@ namespace ProjectX.UI
             AudioListener.pause=wasMuted || muted;
             heroWindow.ClearInput();
             armyWindow.ClearInput();
+            controlWindow.ClearInput();
             if(heroWindow.Shown)heroWindow.Configure(locked,pin,privacy);
             redrawTerrain=true;
             nextRole=nextBattle=nextFullCheck=0;
@@ -433,12 +591,13 @@ namespace ProjectX.UI
         void TickRole(bool actor,float now)
         {
             hero.Show(actor);
-            effects.Tick(actor,!PageActive && CanUpgrade && !State.UpgradePending);
+            effects.Tick(actor,!StoryVisible && !PageActive && CanUpgrade && !State.UpgradePending);
             if(!actor || now<nextRole)return;
             hero.State(State,Realm,Sex,quiet);
             if(effects.Playing)hero.Hint(string.Empty,0);
             else if(now<noticeUntil && !quiet)hero.Hint(notice,.3f);
-            hero.Draw(heroWindow,heroScale,(byte)opacity,entries.gameObject.activeSelf?entries:null);
+            hero.Draw(heroWindow,heroScale,(byte)opacity,entries.gameObject.activeSelf?entries:null,
+                StoryVisible?story.Dock:null);
             nextRole=now+(effects.Playing?.03f:quiet?.1f:.064f);
         }
 
@@ -466,7 +625,7 @@ namespace ProjectX.UI
                 case DesktopWindow.Command.Click:
                     if(right){panel.Close();ClickRole(window.TakeTap());}
                     else if(panel.Open)panel.Close();
-                    else {inspectBattleUntil=Time.unscaledTime+3;nextBattle=0;OpenPage(Page.Battle);}
+                    else OpenPage(Page.Battle);
                     return;
                 case DesktopWindow.Command.TrayClick:
                     if(!locked && !hidden && showRole)goto case DesktopWindow.Command.Restore;
@@ -486,19 +645,37 @@ namespace ProjectX.UI
 
         public void Tick()
         {
+            if(StoryVisible)
+            {
+                if(!story.Current){story.Hide();nextRole=0;}
+                else CloseEntries();
+            }
             InputEvent(heroWindow,true);
             if(disposed || PageActive)return;
             InputEvent(armyWindow,false);
-            if(disposed)return;
+            if(disposed || PageActive)return;
+            InputEvent(controlWindow,false);
+            if(disposed || PageActive)return;
             if(!heroWindow.Recovery){Request(Route.Return);return;}
             if(panel.Open)
             {
-                if((page==Page.Battle || page==Page.Chapter || page==Page.Home) &&
+                if((page==Page.Battle || page==Page.BattleOptions || page==Page.Chapter || page==Page.Home) &&
                    (Busy!=wasBusy || CanStart!=wasReady || CanResumeResult!=wasResult))
                     OpenPage(page==Page.Home?Page.Home:Page.Battle);
-                panel.Tick();
+                if(page==Page.Rewards && reportDirty)
+                {
+                    // Keep the scroll position when more rewards arrive.
+                    BindReport();
+                    panel.Finish();
+                }
+                panel.Tick(armyWindow);
                 if(disposed || PageActive)return;
             }
+            TickStage();
+        }
+
+        void TickStage()
+        {
             float now=Time.unscaledTime;
             if(now>=nextFullCheck)
             {
@@ -508,38 +685,53 @@ namespace ProjectX.UI
                 var area=armyWindow.WorkArea();
                 if(!area.Equals(battleArea)){battleArea=area;redrawTerrain=true;nextBattle=0;}
             }
-            bool fight=showBattle&&!hidden&&!battleCovered && (Busy||CanResumeResult||!showRole);
-            bool actor=showRole&&!hidden&&!heroCovered;
+            if(!Busy && BattleRoute.Party!=null)BattleRoute.Clear();
+            if(previewBattle && (Busy || CanResumeResult || !showBattle))HideBattleGuide();
+            bool map=!hidden&&!battleCovered && showBattle;
+            bool fight=map && (Busy || CanResumeResult);
+            bool actor=(showRole||StoryVisible)&&!hidden&&!heroCovered;
             CheckEntries(actor);
-            if(!Application.isEditor)
+            if(!Application.isEditor && !PageActive)
             {
                 int target=actor && effects.Playing?30:fight && Busy?(quiet?20:30):actor?15:10;
                 if(QualitySettings.vSyncCount!=0) QualitySettings.vSyncCount=0;
                 if(Application.targetFrameRate!=target)Application.targetFrameRate=target;
             }
             TickRole(actor,now);
-            if(fight!=army.Active){nextBattle=0;redrawTerrain=true;}
-            army.Show(fight);terrain.Show(fight);
-            if(fight && now>=nextBattle)
+            // Keep the map and settings available before the first fight and between sessions.
+            // The moving army has no render target while idle.
+            if(map!=terrain.Active || fight!=army.Active){nextBattle=0;redrawTerrain=true;}
+            army.Show(fight);terrain.Show(map);battleControl.Show(map);
+            if(map && (redrawTerrain || now>=nextBattle))
             {
-                float scale=Mathf.Min(battleScale*(compact?.57f:1f),battleArea.width/(float)army.Width);
-                int lift=Mathf.RoundToInt(terrain.StandingHeight-army.FootCenter*Mathf.Min(1f,scale));
-                armyWindow.Dock(battleArea,lift);
                 if(redrawTerrain)terrain.DrawGround(terrainWindow,battleArea,(byte)opacity);
-                army.Battle(Playback,quiet,scale);
-                if(now<inspectBattleUntil)army.Hint((Busy?(AutoNext?"自动推图":"本章循环"):"战场")+" · "+BattleStatus,.5f);
-                else if(!quiet||army.LiveUnits==0)army.Hint(!actor && !quiet && now<noticeUntil?notice:BattleStatus,.5f);
-                army.Draw(armyWindow,scale,(byte)opacity);
+                if(previewBattle)battleGuide.Show(!panel.Open);
+                if(redrawTerrain || previewBattle)
+                {
+                    controlWindow.Dock(battleArea,0);
+                    battleControl.Draw(controlWindow,1f,(byte)opacity);
+                }
+                if(fight)
+                {
+                    // Reserve travel room on narrow monitors and at high zoom.
+                    float available=BattleRoute.Party!=null ? battleArea.width*.8f : battleArea.width;
+                    float scale=Mathf.Min(battleScale*(compact?.57f:1f),available/army.Width);
+                    int lift=Mathf.RoundToInt(terrain.StandingHeight-army.FootCenter*Mathf.Min(1f,scale));
+                    armyWindow.Dock(battleArea,lift);
+                    army.Battle(Playback,BattleRoute,armyWindow,battleArea,quiet,scale);
+                    army.Draw(armyWindow,scale,(byte)opacity);
+                }
                 nextBattle=now+(quiet?.05f:.032f);
             }
-            terrainWindow.Visible(fight);
-            armyWindow.Visible(fight);heroWindow.Visible(actor);
-            if(fight && redrawTerrain)
+            terrainWindow.Visible(map);
+            armyWindow.Visible(fight);controlWindow.Visible(map);heroWindow.Visible(actor);
+            if(map && redrawTerrain)
             {
-                terrainWindow.Behind(armyWindow);
+                if(fight)armyWindow.Behind(controlWindow);
+                terrainWindow.Behind(fight?armyWindow:controlWindow);
                 redrawTerrain=false;
             }
-            if(!ready && (actor || fight))
+            if(!PageActive && !ready && (actor || map))
             {
                 ready=true;
                 DesktopWindow.SetPlayerVisible(player,false);
@@ -561,8 +753,8 @@ namespace ProjectX.UI
             AudioListener.pause=wasMuted;
             Application.runInBackground=wasBackground;
             if(!Application.isEditor){QualitySettings.vSyncCount=oldSync;Application.targetFrameRate=oldRate;}
-            panel?.Dispose();terrainWindow?.Dispose();armyWindow?.Dispose();heroWindow?.Dispose();
-            hero?.Dispose();army?.Dispose();terrain?.Dispose();
+            panel?.Dispose();controlWindow?.Dispose();terrainWindow?.Dispose();armyWindow?.Dispose();heroWindow?.Dispose();
+            hero?.Dispose();army?.Dispose();terrain?.Dispose();battleControl?.Dispose();
             if(layout)Object.Destroy(layout);
             PlayerPrefs.Save();
         }

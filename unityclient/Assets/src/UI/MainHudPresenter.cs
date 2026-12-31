@@ -221,6 +221,9 @@ namespace ProjectX.UI
             RenderChatSummary();
         }
 
+        public string RoleTemplate => realm?.HasAuthoritativeState == true && realm.CurrentId > 0
+            ? realmConfig.Get(realm.CurrentId).Icon : RoleVisualCatalog.Current.CreationDefault.Template;
+
         public bool IsChatExpanded => chatExpanded;
         public bool HasVisibleSystemChatSummary => systemChatSummaryVisible
             && summaryRows.Any(row => row != null && row.activeInHierarchy);
@@ -253,12 +256,21 @@ namespace ProjectX.UI
             englishLevel.gameObject.SetActive(english);
         }
 
+        public void PrepareCreationPortrait(byte sex)
+        {
+            if (!player.IsLoaded && mainRole != null)
+                mainRole.Show(RoleVisualCatalog.Current.CreationDefault.Template, sex);
+        }
+
         public void Render()
         {
+            if (!player.IsLoaded) return;
             nameText.text = player.Name ?? string.Empty;
             if (englishLevel != null)
                 englishLevel.text = "Lv. " + (realm?.HasAuthoritativeState == true ? realm.CurrentId : player.Level);
-            levelText.text = realm?.HasAuthoritativeState == true ? realmConfig.Get(realm.CurrentId).Name : CultivationDisplay.Name(player.Level);
+            levelText.text = realm?.HasAuthoritativeState == true ? realmConfig.Get(realm.CurrentId).Name
+                : realmConfig != null && realmConfig.TryGet(player.Level, out var currentStage)
+                    ? currentStage.Name : CultivationDisplay.Name(player.Level);
             levelText.horizontalOverflow = HorizontalWrapMode.Overflow;
             vipText.text = "贵族" + player.VipLevel;
             bool compactPower = player.Power >= 1000000;
@@ -272,8 +284,7 @@ namespace ProjectX.UI
             }
             if (realm != null && player.IsLoaded)
             {
-                string template = realm.HasAuthoritativeState && realm.CurrentId > 0
-                    ? realmConfig.Get(realm.CurrentId).Icon : RoleVisualCatalog.Current.CreationDefault.Template;
+                string template = RoleTemplate;
                 var visual = RoleVisualCatalog.Current.Resolve(template);
                 mainRole.Show(template, player.Sex);
                 if (realm.HasAuthoritativeState)

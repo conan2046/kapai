@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ProjectX.Data;
@@ -23,9 +22,31 @@ namespace ProjectX.Core
         private bool exitRequested;
         private bool quitAfterShutdown;
         private int singlePlayerPreparationVersion;
+        private Task slotPreparationTask;
+        private bool roleSubmitRequested;
 
-        private void HandleRoleCreateClick() => InvokeLuaOrFail(onRoleCreateClicked, "Login.OnRoleCreateClicked");
-        private void HandleRoleRandomClick() => InvokeLuaOrFail(onRoleRandomClicked, "Login.OnRoleRandomClicked");
+#if UNITY_EDITOR
+        private const string DebugGameplayKey = "ProjectX.PlayWithDebugGameplay";
+        public static bool UseDebugGameplay
+        {
+            get => Application.isBatchMode || UnityEditor.SessionState.GetBool(DebugGameplayKey, false);
+            set => UnityEditor.SessionState.SetBool(DebugGameplayKey, value);
+        }
+#endif
+
+        private void HandleRoleCreateClick()
+        {
+            if (roleSubmitRequested || !IsRoleCreateVisible) return;
+            roleSubmitRequested = true;
+            loginPresenter.SetRoleSubmissionPending(true);
+            if (!openingSaveSlot) InvokeLuaOrFail(onRoleCreateClicked, "Login.OnRoleCreateClicked");
+        }
+
+        private void HandleRoleRandomClick()
+        {
+            if (!openingSaveSlot && !roleSubmitRequested)
+                InvokeLuaOrFail(onRoleRandomClicked, "Login.OnRoleRandomClicked");
+        }
 
         private void ReturnFromRoleCreate()
         {
@@ -64,6 +85,7 @@ namespace ProjectX.Core
             SetStatus($"Disconnected: {reason}");
             try { CallLua(onDisconnected, "Network.OnDisconnected", reason); }
             catch (Exception exception) { Fail(exception.Message); }
+            deferredHeroSelection = 0;
             services.Heroes.Clear();
             services.Formation.Clear();
             if (!preserveBagForScenario)
@@ -258,10 +280,11 @@ namespace ProjectX.Core
             // stack empty only happened to work for the first launch, and let a
             // deferred module callback hide the login layer during Draw G4.
             services.UiStack.SetRoot(loginView);
-            loginPresenter = loginPresenter ?? new LoginPresenter(
-                loginBackgroundView,
-                loginView,
-                roleCreateView);
+            if (loginPresenter == null)
+            {
+                loginPresenter = new LoginPresenter(loginBackgroundView, loginView, roleCreateView);
+                StartCoroutine(loginPresenter.WarmRolePreview());
+            }
             loginPresenter.ShowSinglePlayerTitle();
             EnsureErrorPresenter();
             EnsureCommonPresenters();
@@ -280,16 +303,12 @@ namespace ProjectX.Core
         {
             try
             {
-                SinglePlayerSaveSlot emptySlot = singlePlayerSaves.GetSlots()
-                    .FirstOrDefault(slot => !slot.Exists);
-                if (emptySlot != null)
-                {
-                    SetStatus($"Creating a new single-player role in Slot {emptySlot.SlotId:00}.");
-                    BeginSinglePlayerSlot(emptySlot.SlotId, true);
-                    return;
-                }
-
-                ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.NewGame);
+                int slotId = singlePlayerSaves.FindEmptySlot();
+                if (slotId > 0)
+                    BeginSinglePlayerSlot(slotId, true);
+                else
+                    ShowTitleConfirmation("存档已满", "没有空余存档，是否选择一个已有存档重新开始？",
+                        () => ShowSinglePlayerSaves(SinglePlayerSaveMenuMode.NewGame));
             }
             catch (Exception exception)
             {
@@ -326,7 +345,8 @@ namespace ProjectX.Core
             if (oldMemoryView == null)
                 throw new InvalidOperationException("Generated/OldMemoryLayer was not registered.");
             oldMemoryPresenter = new OldMemoryPresenter(oldMemoryView, singlePlayerSaves, services.Resources,
-                BeginSinglePlayerSlot, SaveCurrentSinglePlayerSlot, CloseOldMemoryMenu,
+                (id, startNew) => BeginSinglePlayerSlot(id, startNew, overwriteConfirmed: startNew),
+                SaveCurrentSinglePlayerSlot, CloseOldMemoryMenu,
                 ShowTitleConfirmation, ShowLoginError, SetStatus);
         }
 
@@ -399,96 +419,107 @@ namespace ProjectX.Core
             errorPresenter.ShowConfirmation(heading, detail, confirmed);
         }
 
-        private void BeginSinglePlayerSlot(int slotId, bool startNew)
+        private void BeginSinglePlayerSlot(int slotId, bool startNew, bool overwriteConfirmed = false)
         {
             if (openingSaveSlot || applicationDestroyed || exitRequested || !singlePlayerSaveTask.IsCompleted
                 || activeGameplay != null) return;
-            StartCoroutine(PrepareSinglePlayerSlotThenLogin(slotId, startNew, ++singlePlayerPreparationVersion));
-        }
-
-        private IEnumerator PrepareSinglePlayerSlotThenLogin(int slotId, bool startNew, int version)
-        {
             openingSaveSlot = true;
-            while (!singlePlayerStopTask.IsCompleted) yield return null;
-            if (!this || applicationDestroyed || exitRequested || version != singlePlayerPreparationVersion) yield break;
-            oldMemoryPresenter?.Hide();
-            loginView?.SetVisible(false);
-            Canvas canvas = FindObjectOfType<Canvas>();
-            if (canvas == null)
-            {
-                openingSaveSlot = false;
-                ShowLoginError("启动界面不存在，无法读取存档。");
-                yield break;
-            }
-            ShowSlotPreparation(canvas, startNew);
+            int version = ++singlePlayerPreparationVersion;
             try
             {
-                string databasePath = singlePlayerSaves.PrepareForPlay(slotId, startNew);
-                services.Config.LocalUserId = singlePlayerSaves.ResolveLocalUserId(
-                    slotId, startNew, services.Options.LocalUserId);
+                oldMemoryPresenter?.Hide();
+                if (startNew)
+                    ShowRoleCreateUi();
+                else
+                {
+                    Canvas canvas = FindObjectOfType<Canvas>();
+                    if (canvas == null) throw new InvalidOperationException("启动界面不存在，无法读取存档。");
+                    loginView.SetVisible(false);
+                    ShowSlotPreparation(canvas);
+                }
+                StartCoroutine(PrepareSinglePlayerSlotThenLogin(slotId, startNew, overwriteConfirmed, version));
+            }
+            catch (Exception error) { FailSlotPreparation(error); }
+        }
+
+        private bool IsPreparingSlot(int version) => this && !applicationDestroyed && !exitRequested
+            && version == singlePlayerPreparationVersion;
+
+        private IEnumerator PrepareSinglePlayerSlotThenLogin(int slotId, bool startNew, bool overwriteConfirmed, int version)
+        {
+            // Present the interactive form (or load screen) before touching any slot data.
+            yield return null;
+            while (IsPreparingSlot(version) && !singlePlayerStopTask.IsCompleted) yield return null;
+            if (!IsPreparingSlot(version)) yield break;
+
+            SinglePlayerSaveService saves = singlePlayerSaves;
+            var preparation = Task.Run(() => saves.PrepareForPlay(slotId, startNew, overwriteConfirmed));
+            slotPreparationTask = preparation;
+            yield return null;
+            while (IsPreparingSlot(version) && !preparation.IsCompleted) yield return null;
+            if (!IsPreparingSlot(version)) yield break;
+            slotPreparationTask = null;
+            try
+            {
+                SinglePlayerSaveSlot slot = preparation.GetAwaiter().GetResult();
+                services.Config.LocalUserId = slot.Metadata.localUserId;
                 activeSaveSlotId = slotId;
                 string repo = Directory.GetParent(Application.dataPath).Parent.FullName;
                 string root = Application.isEditor
                     ? Path.Combine(repo, "unityserver")
                     : Path.Combine(Application.streamingAssetsPath, "ProjectXGameplay");
-                string runtime = Application.isEditor
+#if UNITY_EDITOR
+                string runtime = UseDebugGameplay
                     ? Path.Combine(repo, ".local", "gameplay-build", "Debug")
-                    : root;
+                    : Path.Combine(repo, ".local", "unity-steam-gameplay-build", "Release");
+#else
+                string runtime = root;
+#endif
                 string schema = Path.Combine(root, Application.isEditor ? "sql/sqlite" : "sqlite", "001_initial_schema.sql");
-                uint expected = startNew ? 0u : singlePlayerSaves.ReadSlot(slotId).Metadata.roleId;
                 activeGameplay = new GameplaySession(Path.Combine(runtime, "ProjectXGameplay.dll"),
-                    Path.Combine(root, "config"), databasePath, schema, services.Config.LocalUserId, expected, startNew,
+                    Path.Combine(root, "config"), slot.DatabasePath, schema, services.Config.LocalUserId, slot.Metadata.roleId, startNew,
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
                     trackAchievements: OfflineCheckRoot() == null);
 #else
                     trackAchievements: true);
 #endif
             }
-            catch (Exception exception)
+            catch (Exception error)
             {
-                ClientLog.Error("SinglePlayer", "Save preparation failed", exception.Message);
-                startupPresenter.Dispose();
-                startupPresenter = null;
-                CloseGameplaySession();
-                ShowLoginUi();
-                BindLoginClick(false);
-                ShowLoginError("存档准备失败，请重试。");
+                FailSlotPreparation(error);
                 yield break;
             }
+
             GameplaySession opening = activeGameplay;
-            while (activeGameplay == opening && !opening.Ready.IsCompleted) yield return null;
-            if (!this || applicationDestroyed || exitRequested || version != singlePlayerPreparationVersion
-                || activeGameplay != opening) yield break;
+            StartCoroutine(WarmMainUi(version, startNew));
+            while (IsPreparingSlot(version) && !opening.Ready.IsCompleted) yield return null;
+            if (!IsPreparingSlot(version) || activeGameplay != opening) yield break;
             if (opening.Ready.IsFaulted || opening.Failure != null)
             {
-                string detail = (opening.Ready.Exception?.GetBaseException() ?? opening.Failure)?.Message;
-                ClientLog.Error("SinglePlayer", "Save runtime preparation failed", detail ?? string.Empty);
-                CloseGameplaySession();
-                while (!singlePlayerStopTask.IsCompleted) yield return null;
-                if (!this || applicationDestroyed || exitRequested) yield break;
-                startupPresenter.Dispose();
-                startupPresenter = null;
-                activeSaveSlotId = 0;
-                openingSaveSlot = false;
-                ShowLoginUi();
-                BindLoginClick(false);
-                ShowLoginError("存档准备失败，请重试。");
+                FailSlotPreparation(opening.Ready.Exception?.GetBaseException() ?? opening.Failure);
                 yield break;
             }
-            startupPresenter.Dispose();
+            startupPresenter?.Dispose();
             startupPresenter = null;
-            loginView.SetVisible(false);
-            openingSaveSlot = false;
             try
             {
                 services.Network.Attach(opening);
                 services.State.Change(AppState.LoadingRole, "读取本地角色");
                 CallLua(onConnected, "Login.OpenSlot", opening.Ready.Result);
+                openingSaveSlot = false;
+                if (startNew && roleSubmitRequested)
+                    CallLua(onRoleCreateClicked, "Login.OnRoleCreateClicked");
             }
-            catch (Exception error)
-            {
-                HandleGameplayFailure(error.Message);
-            }
+            catch (Exception error) { HandleGameplayFailure(error.Message); }
+        }
+
+        private void FailSlotPreparation(Exception error)
+        {
+            ClientLog.Error("SinglePlayer", "Save preparation failed", error.Message);
+            startupPresenter?.Dispose();
+            startupPresenter = null;
+            ReturnFromRoleCreate();
+            ShowLoginError("存档准备失败，请重试。");
         }
 
         private void ShowTitleSettings()
@@ -512,12 +543,17 @@ namespace ProjectX.Core
         {
             singlePlayerPreparationVersion++;
             openingSaveSlot = false;
+            roleSubmitRequested = false;
             if (!singlePlayerStopTask.IsCompleted) return;
             GameplaySession supervisor = activeGameplay;
             SteamAchievements.Observe(supervisor?.TakeAchievementFacts());
             activeGameplay = null;
             activeSaveSlotId = 0;
-            singlePlayerStopTask = CloseGameplaySessionAsync(supervisor, singlePlayerSaves, singlePlayerSaveTask);
+            // A quick Back can precede completion of the draft write. Discard it only
+            // after the writer has finished, before another attempt can own the slot.
+            singlePlayerStopTask = CloseGameplaySessionAsync(supervisor, singlePlayerSaves,
+                slotPreparationTask ?? singlePlayerSaveTask);
+            slotPreparationTask = null;
         }
 
         private static async Task CloseGameplaySessionAsync(GameplaySession supervisor,
@@ -574,8 +610,8 @@ namespace ProjectX.Core
         {
             try
             {
-                loginPresenter?.ShowRoleCreate(HandleRoleCreateClick, HandleRoleRandomClick,
-                    ReturnFromRoleCreate, ShowLoginError, false);
+                // Lua opens the now-ready slot. Never reset an already-edited form.
+                if (!IsRoleCreateVisible) ShowRoleCreateUi();
                 if (autoInvoke && loginPresenter != null)
                 {
                     loginPresenter.SetRoleName($"T{GetLocalUserId() % 100000:D5}");
@@ -592,6 +628,11 @@ namespace ProjectX.Core
 
         public void ShowLoginError(string detail)
         {
+            if (roleSubmitRequested && IsRoleCreateVisible)
+            {
+                roleSubmitRequested = false;
+                loginPresenter.SetRoleSubmissionPending(false);
+            }
             EnsureErrorPresenter();
             errorPresenter?.Show("提示", string.IsNullOrWhiteSpace(detail) ? "无法读取角色" : detail);
             SetStatus("Login error: " + (detail ?? string.Empty));

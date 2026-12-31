@@ -11,6 +11,7 @@ namespace ProjectX.Core
     {
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         DesktopSession desktop;
+        bool desktopStartupPending;
         bool DesktopActive => desktop!=null && !desktop.PageActive;
         bool desktopPageOpened;
         float desktopPageDeadline;
@@ -43,19 +44,29 @@ namespace ProjectX.Core
                 return;
             }
             if(!DesktopReady || !IsSettingsOpen) {ShowToast("请先进入存档并等待同步");return;}
+            if(!TryHandleJingJieBack() && IsSettingsOpen)HandleBack();
+            if(IsSettingsOpen || services.UiStack.Current!=mainView)
+            { ShowToast("请从主城设置进入桌面版");return; }
+            StartDesktopSession();
+            if(desktop!=null)TickDesktop();
+        }
+
+        void StartDesktopSession()
+        {
+            desktopStartupPending=false;
             try
             {
+                // A returning player can load a slot without opening settings this time.
+                settingsView=settingsView??services.UiAssets.GetUnityOrCreate("SystemLayer");
                 var refs=settingsView.GameObject.GetComponent<SettingsPageReferences>();
                 var layout=refs.DesktopStage;
                 desktopFramePrefab=refs.DesktopTabbedWindow;
                 if(!desktopFramePrefab)throw new InvalidOperationException("未绑定桌面页签窗口预制体");
                 if(!layout)throw new InvalidOperationException("未找到桌面展示预制体");
-                if(!TryHandleJingJieBack() && IsSettingsOpen)HandleBack();
-                if(IsSettingsOpen || services.UiStack.Current!=mainView)
-                { ShowToast("请从主城设置进入桌面版");return; }
                 desktop=new DesktopSession(layout);
                 desktop.Requested=HandleDesktopRequest;
                 desktop.GetReport=DesktopReport;
+                desktop.PrepareCampaign=PrepareDesktopCampaign;
                 BindDesktopEntries();
                 desktopSlot=activeSaveSlotId;desktopSessionId=services.Network.SessionVersion;
                 desktopStarted=Time.realtimeSinceStartup;desktopRefresh=0;
@@ -65,8 +76,7 @@ namespace ProjectX.Core
                 desktopExperience=0;
                 desktopStartStage=services.World.CurrentStageId;
                 desktopLoot.Clear();
-                TickDesktop();
-                if(desktop!=null)Debug.Log("[Desktop] entered "+desktop.Diagnostics);
+                Debug.Log("[Desktop] entered "+desktop.Diagnostics);
             }
             catch(Exception ex){DesktopFailure(ex);}
         }
@@ -83,18 +93,54 @@ namespace ProjectX.Core
             Bind("Draw",HandleDrawClick);
             Bind("Hero",HandleFormationClick);
             Bind("Residence",ShowDongFu,panelPath:"Home/Residence");
-            Bind("World",HandleWorldClick);
+            desktop.BindEntry("World",OpenDesktopWorld);
             Bind("Desktop",HandleSettingsClick);
         }
 
-        void OpenDesktopPage(Action open,int functionId=0)
+        void OpenDesktopWorld()
         {
-            if(desktop==null || !DesktopReady)return;
+            if(!LeaveDesktopPage(0))return;
+            // The shortcut only reveals the desktop battlefield. The map and pending
+            // settlement remain explicit actions in its campaign panel.
+            bool waiting=!DesktopBusy && !worldResultWaitingInCity;
+            Action<bool> lesson=waiting && FirstChapterLesson ? (Action<bool>)StartDesktopLesson : null;
+            desktop.ShowBattlefield(waiting,lesson);
+            desktopRefresh=0;
+        }
+
+        WorldPresenter PrepareDesktopCampaign()
+        {
+            EnsureWorldPresenter();
+            if(FirstChapterLesson && !desktop.GuidingBattle && !DesktopBusy && !worldResultWaitingInCity)
+                desktop.ShowBattlefield(true,StartDesktopLesson);
+            desktop.SpeedMultiplier=desktop.Playback?.SpeedDisplayMultiplier ??
+                WorldBattlePlaybackPresenter.PlayerSpeedLabel(LoadWorldBattleSpeedStep());
+            // Opening the panel is a preview, even before the first map visit.
+            if(!DesktopBusy && !worldResultWaitingInCity && services.World.StageCount==0
+                && services.World.CurrentChapterId!=0 && pendingRewardPreviewChapter==0)
+                RequestRewardPreview(services.World.CurrentChapterId);
+            return worldPresenter;
+        }
+
+        void StartDesktopLesson(bool automatic)
+        {
+            if(!DesktopActive || !desktop.GuidingBattle || !FirstChapterLesson ||
+               !DesktopReady || DesktopBusy || worldResultWaitingInCity || services.UiStack.Current!=mainView)return;
+            uint chapter=storySteps[CurrentStoryStep].Value<uint>("action_id");
+            if(chapter==0 || (services.World.CurrentChapterId!=0 && chapter>services.World.CurrentChapterId))return;
+            SetWorldChainAuto(automatic);
+            desktop.HideBattleGuide();
+            RequestDesktopBattle(chapter);
+        }
+
+        bool LeaveDesktopPage(int functionId)
+        {
+            if(desktop==null || !DesktopReady)return false;
             if(IsStoryDialogueOpen || desktop.BreakingThrough || services.JingJie.UpgradePending ||
                 (desktop.PageActive && !desktop.PageVisible))
             {
                 desktop.Note("请先完成当前操作");
-                return;
+                return false;
             }
             if(functionId!=0)
             {
@@ -102,24 +148,51 @@ namespace ProjectX.Core
                 if(services.Player.Level<unlock.OpenLevel)
                 {
                     desktop.Note($"达到{CultivationDisplay.Name(unlock.OpenLevel)}后解锁");
-                    return;
+                    return false;
                 }
             }
             // Let each feature unwind its own state. Do not discard a dialogue or a nested flow.
             if(desktop.PageVisible && services.UiStack.Count==2 && services.UiStack.Current!=mainView)
                 HandleBack();
-            if(desktop==null)return;
+            if(desktop==null)return false;
             if(services.UiStack.Current!=mainView)
             {
                 desktop.Note("请先关闭当前子页面");
-                return;
+                return false;
             }
             ReleaseDesktopFrame();
             if(desktop.PageActive)desktop.EndPage();
+            return true;
+        }
+
+        // Formation and archived reports are popups. They can sit directly over mainView.
+        bool DesktopHasPage => services.UiStack.Current!=mainView || IsFormationPopupOpen ||
+            worldOutcomePresenter?.IsArchiveVisible==true;
+
+        void OpenDesktopReports(bool statistics)
+        {
+            if(singlePlayerSaves==null || activeSaveSlotId<=0)return;
+            var snapshot=statistics ? services.WorldBattleReplay.Report ??
+                singlePlayerSaves.RecentBattles(BattleFilter.All).FirstOrDefault(r=>!r.Story) : null;
+            if(statistics && snapshot==null)
+            {
+                desktop.Note("暂无副本战斗统计");
+                return;
+            }
+            OpenDesktopPage(()=>
+            {
+                EnsureWorldOutcomePresenter();
+                worldOutcomePresenter.OpenHistory(singlePlayerSaves.RecentBattles,snapshot);
+            });
+        }
+
+        void OpenDesktopPage(Action open,int functionId=0)
+        {
+            if(!LeaveDesktopPage(functionId))return;
             desktopPageDeadline=Time.unscaledTime+10;
             desktop.BeginPage();
             open();
-            desktopPageOpened=services.UiStack.Current!=mainView;
+            desktopPageOpened=DesktopHasPage;
         }
 
         void DesktopFailure(Exception ex)
@@ -131,6 +204,8 @@ namespace ProjectX.Core
 
         void ExitDesktop()
         {
+            desktopStartupPending=false;
+            RestoreDesktopBackdrop();
             ReleaseDesktopFrame();
             desktopFramePrefab=null;
             var current=desktop;
@@ -206,6 +281,56 @@ namespace ProjectX.Core
             desktopFrame.Refresh();
         }
 
+        readonly List<DesktopTabbedFrame.Mask> desktopBackdrop = new List<DesktopTabbedFrame.Mask>();
+
+        void RestoreDesktopBackdrop()
+        {
+            foreach (var mask in desktopBackdrop) mask.Restore();
+            desktopBackdrop.Clear();
+        }
+
+        void HideDesktopBackdrop()
+        {
+            // Suppress scenery under translucent shadows without changing the UI stack.
+            if (desktopBackdrop.Count == 0)
+            {
+                void Hide(GameObject go)
+                {
+                    if (go) desktopBackdrop.Add(new DesktopTabbedFrame.Mask(go.transform));
+                }
+                Hide(mainView?.GameObject);
+                Hide(mainCloudView?.GameObject);
+                Hide(oneLevelFrameView?.FindNode("Layer/Bg"));
+            }
+            foreach (var mask in desktopBackdrop) mask.Apply();
+        }
+
+        // The shop and the gameplay hub share the same popup, including the pages
+        // mounted beside it (e.g. Money Tree and Quiz). The wheel hides that popup.
+        Transform DesktopPopupFrame()
+        {
+            if (!desktop.PageVisible) return null;
+
+            Transform Visible(UnityUiView view, string path)
+            {
+                if (view?.GameObject == null || !view.GameObject.activeInHierarchy) return null;
+                var node = view.FindNode(path);
+                return node && node.activeInHierarchy ? node.transform : null;
+            }
+
+            var popup = Visible(happyWheelView, "Panel")
+                ?? Visible(heroRebirthChooseFrameView, "shopBg")
+                ?? Visible(bagPopupFrameView, "shopBg")
+                ?? Visible(gameplayView, "shopBg")
+                ?? Visible(worldBattleStatisticsView, "Report/Page");
+            if (popup || desktopFrame != null) return popup;
+
+            // Standalone formation and the book/recycle pages have no visible tab strip.
+            return Visible(formationPopupView, "Bg")
+                ?? (oneLevelFrameCoordinator?.Mode == OneLevelFrameMode.Standard
+                    ? Visible(oneLevelFrameView, "Panel_12") : null);
+        }
+
         // EventSystem and Escape can pop the final page after Update. Close its host before
         // rendering the next frame, including pages that pop UiStack directly.
         void LateUpdate()
@@ -213,56 +338,49 @@ namespace ProjectX.Core
             if(desktop==null)return;
             try
             {
-                if(desktop.PageVisible && services?.UiStack.Current==mainView && !IsStoryDialogueOpen)
+                if(desktop.PageVisible && !DesktopHasPage)
                 {
                     desktop.EndPage();
                     desktopRefresh=0;
                 }
                 RefreshDesktopFrame();
-                desktop.FitPage(desktopFrame?.Outline);
+                // Portraits and the cinematic bar extend beyond the page cutout.
+                bool dialogue = IsStoryDialogueOpen;
+                var popup = dialogue ? null : DesktopPopupFrame();
+                if (popup && desktopFrame == null) HideDesktopBackdrop();
+                else RestoreDesktopBackdrop();
+                desktop.FitPage(dialogue || popup ? null : desktopFrame?.Outline, popup);
             }
             catch(Exception ex){DesktopFailure(ex);}
         }
 
         void TickDesktop()
         {
+            // Role and realm data can arrive after the main view. Consume the preference once per login.
+            if(desktopStartupPending && desktop==null && DesktopReady && services.UiStack.Current==mainView)
+                StartDesktopSession();
             var d=desktop;
             if(d==null)return;
             try
             {
                 if(!DesktopReady || activeSaveSlotId!=desktopSlot || services.Network.SessionVersion!=desktopSessionId)
                 {ExitDesktop();return;}
-                if(d.PageActive)
-                {
-#if UNITY_EDITOR_WIN
-                    if(d.PageWindowClosed)
-                    {
-                        if(services.UiStack.Current!=mainView && !IsStoryDialogueOpen)HandleBack();
-                        if(desktop!=d)return;
-                        if(services.UiStack.Current!=mainView)d.ReopenPageWindow();
-                    }
-#endif
-                    d.PollPageInput();
-                    if(desktop!=d)return;
-                    // Async requests can leave the city on top for several frames. Reveal only
-                    // after the destination has had a frame to render in the hidden player.
-                    bool onPage=services.UiStack.Current!=mainView;
-                    if(onPage || IsStoryDialogueOpen || (!desktopPageOpened && Time.unscaledTime<desktopPageDeadline))
-                    {
-                        d.TickPage(onPage && desktopPageOpened);
-                        if(onPage)desktopPageOpened=true;
-                        return;
-                    }
-                    d.EndPage();
-                    if(!desktopPageOpened)d.Note("页面未打开，请重试");
-                    desktopRefresh=0;
-                }
+                if(d.GuidingBattle && !FirstChapterLesson)d.HideBattleGuide();
                 var w=services.World;
-                d.Playback=worldBattlePlaybackCoroutine!=null && battlePlaybackContext==BattlePlaybackContext.World
+                // Desktop startup can precede the first chapter snapshot.
+                if(desktopStartStage==0 && w.CurrentStageId!=0)
+                {
+                    desktopStartStage=w.CurrentStageId;
+                    d.RefreshReport();
+                }
+                var playback=worldBattlePlaybackCoroutine!=null && battlePlaybackContext==BattlePlaybackContext.World
                     ? worldBattleWorldPresenter:null;
+                if(d.Playback!=playback)desktopRefresh=0;
+                d.Playback=playback;
+                if(playback!=null)d.SpeedMultiplier=playback.SpeedDisplayMultiplier;
                 d.World=w;d.AutoNext=worldChainAutoNext;d.Retry=worldChainAuto;
                 d.Selected=w.SelectedChapterId;
-                d.Busy=DesktopBusy;
+                d.Busy=DesktopBusy && !(d.PageActive && CanShowWorldBattleUi());
                 d.CanResumeResult=worldResultWaitingInCity;
                 d.State=services.JingJie;
                 d.CanUpgrade=CanDesktopUpgrade;
@@ -275,9 +393,34 @@ namespace ProjectX.Core
                     d.Realm=jingJieConfig.Get(d.State.CurrentId);
                     d.RealmName=d.Realm.Name;
                     string stage=w.Stages.FirstOrDefault(s=>s.Id==(d.Playback!=null && desktopFought>0?desktopFought:w.SelectedStageId))?.Name;
-                    d.BattleStatus=IsStoryDialogueOpen?"剧情待处理，请返回游戏":
+                    d.BattleStatus=IsStoryDialogueOpen?string.Empty:
                         d.Busy?desktopStop?"本场后停战":d.Playback==null?"前往下一关…":(w.SelectedChapterName+"  "+stage).Trim():
                         d.CanResumeResult?"战斗结束，点击查看结算":desktopMessage??(StoryBlocksAutoNext?"完成引导后开启自动推图":"点击战场打开推图面板");
+                }
+                if(d.PageActive)
+                {
+#if UNITY_EDITOR_WIN
+                    if(d.PageWindowClosed)
+                    {
+                        if(DesktopHasPage && !IsStoryDialogueOpen)HandleBack();
+                        if(desktop!=d)return;
+                        if(DesktopHasPage)d.ReopenPageWindow();
+                    }
+#endif
+                    d.PollPageInput();
+                    if(desktop!=d)return;
+                    // Async requests can leave the city on top for several frames. Reveal only
+                    // after the destination has had a frame to render in the hidden player.
+                    bool onPage=DesktopHasPage;
+                    if(onPage || (!desktopPageOpened && Time.unscaledTime<desktopPageDeadline))
+                    {
+                        d.TickPage(onPage && desktopPageOpened);
+                        if(onPage)desktopPageOpened=true;
+                        return;
+                    }
+                    d.EndPage();
+                    if(!desktopPageOpened)d.Note("页面未打开，请重试");
+                    desktopRefresh=0;
                 }
                 d.Tick();
             }
@@ -293,6 +436,48 @@ namespace ProjectX.Core
             if(action==DesktopSession.Route.Upgrade)
             {
                 if(DesktopReady && CanDesktopUpgrade && !desktop.BreakingThrough)RequestJingJieUpgrade();
+                return;
+            }
+            if(action==DesktopSession.Route.Speed)
+            {
+                if(desktop.Playback!=null)
+                {
+                    desktop.Playback.CycleSpeed(chapter!=0);
+                    desktop.SpeedMultiplier=desktop.Playback.SpeedDisplayMultiplier;
+                }
+                else
+                {
+                    int step=WorldBattlePlaybackPresenter.NextPlayerSpeedStep(LoadWorldBattleSpeedStep(),chapter!=0);
+                    SaveWorldBattleSpeedStep(step);
+                    desktop.SpeedMultiplier=WorldBattlePlaybackPresenter.PlayerSpeedLabel(step);
+                }
+                return;
+            }
+            if(action==DesktopSession.Route.Advance)
+            {
+                SetWorldChainAutoNext(chapter!=0);
+                desktop.AutoNext=worldChainAutoNext;
+                if(worldChainAutoNext)desktopStop=false;
+                desktopRefresh=0;
+                return;
+            }
+            if(action==DesktopSession.Route.Challenge || action==DesktopSession.Route.Fight)
+            {
+                if(action==DesktopSession.Route.Challenge && (chapter==0 || DesktopBusy))
+                {
+                    SetWorldChainAuto(chapter!=0);
+                    desktop.Retry=worldChainAuto;
+                    if(worldChainAuto)desktopStop=false;
+                    desktopRefresh=0;
+                    return;
+                }
+                if(DesktopBusy || !CanDesktopFight || services.UiStack.Current!=mainView)return;
+                // Preserve the player's separate auto-advance choice.
+                desktopStop=false;desktopStalls=0;desktopBlockedStage=0;
+                desktopMessage=null;
+                if(action==DesktopSession.Route.Challenge)SetWorldChainAuto(true);
+                RequestDesktopBattle(services.World.SelectedChapterId!=0
+                    ?services.World.SelectedChapterId:services.World.CurrentChapterId);
                 return;
             }
             if(action==DesktopSession.Route.Pause)
@@ -314,39 +499,56 @@ namespace ProjectX.Core
                 SetWorldChainAuto(true);SetWorldChainAutoNext(next);
                 if(DesktopBusy){desktop.Note(next?"继续自动推图":"当前章节循环");return;}
                 if(services.UiStack.Current!=mainView){desktop.Note("请先返回主城");return;}
-                // Same authoritative chapter request and continuation as a background boss victory.
-                battlePlaybackContext=BattlePlaybackContext.World;
-                worldBattleForegroundRequested=false;
-                worldBattleBackgrounded=true;worldPresenter.Suspended=true;
-                pendingRewardPreviewChapter=0;
-                pendingAutoNextChapter=chapter;
-                desktopRefresh=0;
-                InvokeLuaOrFail(onWorldRequestChapter,"World.RequestChapter",(double)chapter);
+                RequestDesktopBattle(chapter);
                 return;
             }
             switch(action)
             {
+                case DesktopSession.Route.History: OpenDesktopReports(false);break;
+                case DesktopSession.Route.Statistics: OpenDesktopReports(true);break;
+                case DesktopSession.Route.Formation: OpenDesktopPage(HandleWorldFormationPopupClick);break;
                 case DesktopSession.Route.World: OpenDesktopPage(HandleWorldClick);break;
                 case DesktopSession.Route.Gear: OpenDesktopPage(RequestBagFromEntry);break;
                 case DesktopSession.Route.Return: ExitDesktop();break;
             }
         }
 
-        string DesktopReport()
+        // Both entry points use the real chapter request. The lesson never changes auto-next.
+        void RequestDesktopBattle(uint chapter)
+        {
+            desktopStop=false;
+            battlePlaybackContext=BattlePlaybackContext.World;
+            worldBattleForegroundRequested=false;
+            worldBattleBackgrounded=true;worldPresenter.Suspended=true;
+            bool awaitingPreview=pendingRewardPreviewChapter==chapter;
+            pendingRewardPreviewChapter=0;
+            pendingAutoNextChapter=chapter;
+            desktopRefresh=0;
+            if(!awaitingPreview)InvokeLuaOrFail(onWorldRequestChapter,"World.RequestChapter",(double)chapter);
+        }
+
+        static string DesktopProgress(uint start,uint current)
+        {
+            if(!WorldVisualCatalog.TryGetMainStagePosition(current,out uint chapter,out int step))
+                return "同步中";
+            string now=$"第{chapter}章第{step}关";
+            if(start==current || !WorldVisualCatalog.TryGetMainStagePosition(start,out uint fromChapter,out int fromStep))
+                return now;
+            return $"第{fromChapter}章第{fromStep}关 → {now}";
+        }
+
+        (string summary,WorldPresenter presenter,(RewardRecord item,ulong amount)[] rewards) DesktopReport()
         {
             var elapsed=TimeSpan.FromSeconds(Math.Max(0,Time.realtimeSinceStartup-desktopStarted));
-            var lines=new List<string>{
-                $"时长  {(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}    修炼经验 +{desktopExperience:N0}",
-                $"推进  {desktopStartStage} → {services.World.CurrentStageId}",
-                $"胜 {desktopWins}    首领 {desktopBosses}    败 {desktopLosses}"};
-            int shown=0;
-            foreach(var v in desktopLoot.Values.OrderByDescending(x=>x.item.Quality))
-            {
-                if(shown++==10)break;
-                lines.Add(v.item.Name+"   × "+v.amount.ToString("N0"));
-            }
-            if(desktopLoot.Count>10)lines.Add("共 "+desktopLoot.Count+" 种收获，可到背包查看");
-            return string.Join("\n",lines);
+            var lines=new[]{
+                $"时长  {(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}",
+                $"修炼经验  +{desktopExperience:N0}",
+                $"推进  {DesktopProgress(desktopStartStage,services.World.CurrentStageId)}",
+                $"胜  {desktopWins}        负  {desktopLosses}",
+                $"章节通关  {desktopBosses} 次"};
+            if(desktopLoot.Count>0 && worldPresenter==null)EnsureWorldPresenter();
+            return (string.Join("\n",lines),worldPresenter,
+                desktopLoot.Values.OrderByDescending(x=>x.item.Quality).ToArray());
         }
 
         void DesktopVictory(uint fought,int chainTotal)
@@ -369,17 +571,16 @@ namespace ProjectX.Core
                 desktopLoot[k]=(item,existing.amount+item.Amount);
                 if(item.Quality>=desktop.Quality && (best.Amount==0||best.Quality<item.Quality))best=item;
             }
-            if(best.Amount>0)
-            {
-                desktop.Treasure();
-                desktop.Note(best.Name+" × "+best.Amount,2);
-            }
+            // The battle transaction already credited each reward. Only update the receipt.
+            desktop.RefreshReport();
+            if(best.Amount>0)desktop.Note(best.Name+" × "+best.Amount,2);
         }
 
         void DesktopDefeat()
         {
             if(desktop==null)return;
             desktopLosses++;
+            desktop.RefreshReport();
             desktopFought=services.World.SelectedStageId;
             if(desktopFought!=desktopBlockedStage){desktopStalls=0;desktopBlockedStage=desktopFought;}
             if(++desktopStalls>=desktop.FailureLimit && desktop.FailureLimit>0)
@@ -419,6 +620,7 @@ namespace ProjectX.Core
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             if (desktop==null || amount==0)return;
             desktopExperience+=amount;
+            desktop.RefreshReport();
             desktop.ShowExperience(amount);
 #endif
         }

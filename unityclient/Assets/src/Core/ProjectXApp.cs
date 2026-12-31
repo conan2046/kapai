@@ -1827,10 +1827,14 @@ namespace ProjectX.Core
         }
 
 #endif
+        private int deferredHeroSelection;
+
         public void SyncHeroSelection(int heroId)
         {
-            EnsureHeroPresenter();
-            heroPresenter.SelectFromAuthority(heroId);
+            // The login formation snapshot also reports a selection. Keep the
+            // authority without loading the entire hero hub behind the HUD.
+            if (heroPresenter == null) deferredHeroSelection = heroId;
+            else heroPresenter.SelectFromAuthority(heroId);
         }
 
         public int GetFormationCombatCount() => services.Formation.CombatHeroes.Count;
@@ -5200,6 +5204,11 @@ namespace ProjectX.Core
                 ShowHeroEquipmentSlot, ShowHeroAttributes,
                 id => InvokeLuaOrFail(onHeroSelected, "Hero.Select", id), message => ShowToast(message, 2f),
                 services.Bag, CanCultivateHero, RedDotTemplate, services.Currencies);
+            if (deferredHeroSelection > 0)
+            {
+                heroPresenter.SelectFromAuthority(deferredHeroSelection);
+                deferredHeroSelection = 0;
+            }
             EnsureHeroBuildSelection();
             oneLevelFrameView.BindClick("Layer/Panel_12/Title/CloseBtn", () => HandleBack(), true);
             heroListView.BindClick("Layer/shenjiangListUI/List/btn_buzhen", ShowFormationPopup, true);
@@ -7957,7 +7966,10 @@ namespace ProjectX.Core
         {
             if (oneLevelFrameView?.GameObject != null && oneLevelFrameView.GameObject.transform.parent != null)
                 return oneLevelFrameView.GameObject.transform.parent;
-            Canvas canvas = FindObjectOfType<Canvas>();
+            // Story overlays add their own Canvas for sorting. They cannot be
+            // the parent of a sibling overlay (or of themselves).
+            if (uiViewport != null) return uiViewport;
+            Canvas canvas = FindObjectOfType<Canvas>()?.rootCanvas;
             if (canvas == null) throw new InvalidOperationException("Dynamic UI Canvas was not found.");
             return ResolveUiViewport(canvas);
         }
@@ -9032,9 +9044,6 @@ namespace ProjectX.Core
                 services.Currencies, services.Chat, services.Resources,
                 seedStableRedDots: false, realm: services.JingJie,
                 realmConfig: jingJieConfig ?? (jingJieConfig = new JingJieConfigData()));
-            if (services.Player.IsLoaded)
-                using (var request = services.Lua.GetFunction("OnRoleVisualSnapshotRequested"))
-                    InvokeLuaOrFail(request, "MainHud.RoleVisualSnapshot");
         }
 
         private void EnsureErrorPresenter()

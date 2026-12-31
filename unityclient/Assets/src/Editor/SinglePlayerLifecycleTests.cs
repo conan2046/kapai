@@ -37,25 +37,44 @@ namespace ProjectX.Editor
             try
             {
                 var saves = new SinglePlayerSaveService(isolatedRoot);
-                string draftDatabase = saves.PrepareForPlay(2, true);
-                saves.ResolveLocalUserId(2, true, 1);
+                check("new-game-finds-first-free-slot", saves.FindEmptySlot() == 1);
+                var draft = saves.PrepareForPlay(2, true);
+                check("draft-has-fresh-identity", !draft.Exists && draft.Metadata.localUserId == 9100002
+                    && draft.Metadata.roleId == 0 && draft.Metadata.createdUtc == saves.SlotCreatedUtc);
+                string draftDatabase = draft.DatabasePath;
                 File.WriteAllBytes(draftDatabase, System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0draft"));
                 check("creation-screen-does-not-publish-save", !saves.ReadSlot(2).Exists);
                 saves.DiscardPendingCreation();
                 check("cancelled-creation-removes-draft", !Directory.Exists(Path.GetDirectoryName(draftDatabase)));
-                draftDatabase = saves.PrepareForPlay(2, true);
-                saves.ResolveLocalUserId(2, true, 1);
+                draftDatabase = saves.PrepareForPlay(2, true).DatabasePath;
                 File.WriteAllBytes(draftDatabase, System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0role"));
                 saves.UpdatePlayer(2, 42, "Created role", 5, 1, 1);
                 check("successful-role-login-publishes-save", saves.ReadSlot(2).Exists);
                 saves.DiscardPendingCreation();
                 check("completed-role-save-is-preserved", File.Exists(draftDatabase));
-                saves.PrepareForPlay(1, true);
-                uint userId = saves.ResolveLocalUserId(1, true, 1);
+                uint userId = saves.PrepareForPlay(1, true).Metadata.localUserId;
+                check("cancel-and-retry-can-reuse-draft", saves.FindEmptySlot() == 1);
+                saves.UpdatePlayer(1, 43, "Sidecar", 5, 1, 1);
                 saves.BeginSession(1);
                 saves.CompleteSession();
                 check("successful-session-ends", saves.ActiveSlotId == 0);
                 check("metadata-identity-preserved", saves.ReadSlot(1).Metadata.localUserId == userId);
+                check("vacancy-skips-sidecar-and-db", saves.FindEmptySlot() == 3);
+                bool refused = false;
+                try { saves.PrepareForPlay(2, true); } catch (IOException) { refused = true; }
+                check("automatic-creation-never-overwrites", refused && File.Exists(draftDatabase));
+                string pending = Path.Combine(saves.RootPath, "Pending");
+                string swap = "Slot03-" + Guid.NewGuid().ToString("N");
+                Directory.CreateDirectory(Path.Combine(pending, "Replaced-" + swap));
+                Directory.CreateDirectory(Path.Combine(pending, "Install-" + swap));
+                check("vacancy-reserves-unfinished-swap", saves.FindEmptySlot() == 4
+                    && !Directory.Exists(Path.Combine(saves.RootPath, "Slot03")));
+                for (int id = 4; id <= SinglePlayerSaveService.SlotCount; id++)
+                {
+                    string dir = Directory.CreateDirectory(Path.Combine(saves.RootPath, $"Slot{id:00}")).FullName;
+                    File.WriteAllText(Path.Combine(dir, "projectx.db"), "unreadable test slot");
+                }
+                check("full-save-list-preserves-invalid-slots", saves.FindEmptySlot() == 0);
                 string metadataPath = Path.Combine(saves.RootPath, "Slot01", "metadata.json");
                 byte[] completedMetadata = File.ReadAllBytes(metadataPath);
                 saves.CompleteSession();

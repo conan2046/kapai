@@ -1,7 +1,7 @@
 #include "combat_data.h"
-#include "rapidjson/document.h"
+#include "json_config_reader.h"
 #include <algorithm>
-#include <fstream>
+#include <string_view>
 #include <limits>
 #include <set>
 #include <sstream>
@@ -16,14 +16,14 @@ constexpr const char* EventVocabulary="before_opening_action|after_passive_targe
 bool In(const std::string& value, const std::string& choices) {
     return ("|" + choices + "|").find("|" + value + "|") != std::string::npos;
 }
-int FactId(const std::string& field,const std::string& prefix,int maximum) {
+int FactId(const std::string& field, std::string_view prefix, int maximum) {
     if(field.compare(0,prefix.size(),prefix)!=0 || field.size()<=prefix.size() || field[prefix.size()]=='0')return 0;
     int id=0;
     for(size_t i=prefix.size();i<field.size();++i){if(field[i]<'0' || field[i]>'9' || id>(maximum-(field[i]-'0'))/10)return 0;id=id*10+field[i]-'0';}
     return id;
 }
 int ActiveBuffFact(const std::string& field,bool skill) {
-    const std::string prefix="source_active_buff_";
+    constexpr std::string_view prefix="source_active_buff_";
     if(field.compare(0,prefix.size(),prefix)!=0)return 0;
     const auto split=field.find('_',prefix.size());if(split==std::string::npos)return 0;
     const int origin=FactId("id_"+field.substr(prefix.size(),split-prefix.size()),"id_",65535),buff=FactId("id_"+field.substr(split+1),"id_",65535);
@@ -119,8 +119,10 @@ bool Field(const std::string& field, const std::string& context) {
     return ((context == "before_dot" || context == "after_hit") && field == "amount") || (context=="before_dot" && field=="periodic_damage");
 }
 const Value& Member(const Value& row, const char* key) {
-    if (!row.IsObject() || !row.HasMember(key)) throw std::runtime_error(std::string("missing field ") + key);
-    return row[key];
+    if (!row.IsObject()) throw std::runtime_error(std::string("missing field ") + key);
+    auto field = row.FindMember(key);
+    if (field == row.MemberEnd()) throw std::runtime_error(std::string("missing field ") + key);
+    return field->value;
 }
 int Int(const Value& row, const char* key, int min = 0, int max = std::numeric_limits<int>::max()) {
     const Value& v = Member(row, key);
@@ -156,11 +158,9 @@ std::vector<Condition> Conditions(const Value& row, const std::string& context) 
     return result;
 }
 void Read(const std::string& dir, const std::string& name, const std::function<void(const Value&)>& consume) {
-    std::ifstream input(dir + "/" + name + ".json", std::ios::binary);
-    if (!input) throw std::runtime_error("cannot open " + dir + "/" + name + ".json");
-    std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     rapidjson::Document doc;
-    if (doc.Parse(content.c_str()).HasParseError() || !doc.IsArray() || doc.Empty()) throw std::runtime_error(name + ": expected nonempty JSON array");
+    if (!ReadConfigArray(dir + "/" + name + ".json", doc) || doc.Empty())
+        throw std::runtime_error(name + ": expected readable nonempty JSON array");
     std::set<int> ids;
     for (rapidjson::SizeType i = 0; i < doc.Size(); ++i) {
         try {

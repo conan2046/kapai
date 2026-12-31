@@ -10,6 +10,9 @@ namespace ProjectX.UI
         public static bool IsControl(Component node)
         {
             var parent = node.GetComponentInParent<Selectable>(true);
+            // A tap-anywhere story surface is not a caption. Its text must wrap at the authored size.
+            if (parent is Button && (parent.name == "DialogUI" || parent.name == "GuideBg") &&
+                (parent.transform.parent?.name == "StoryDialog" || parent.transform.parent?.name == "StoryGuide")) return false;
             return parent is Button || parent is Toggle || parent is Dropdown;
         }
 

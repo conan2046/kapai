@@ -84,12 +84,13 @@ namespace ProjectX.UI
             else close();
         }
 
-        public void ShowHistory(Func<BattleFilter,IReadOnlyList<BattleReport>> records)
+        public void ShowHistory(Func<BattleFilter,IReadOnlyList<BattleReport>> records, BattleReport snapshot = null)
         {
             query = records;
             filter = BattleFilter.All;
             pageIndex = 0;
-            History();
+            if(snapshot!=null) Open(snapshot);
+            else History();
         }
 
         public void Show(BattleReport snapshot)

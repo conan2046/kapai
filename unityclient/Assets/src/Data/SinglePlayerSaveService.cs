@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using UnityEngine;
 
@@ -45,7 +46,7 @@ namespace ProjectX.Data
         private readonly string root;
         private DateTime sessionStartedUtc;
         private int sessionSlotId;
-        private int pendingCreationSlotId;
+        private volatile int pendingCreationSlotId;
 
         public SinglePlayerSaveService(string persistentDataPath)
         {
@@ -56,6 +57,7 @@ namespace ProjectX.Data
 
         public string RootPath => root;
         public int ActiveSlotId => sessionSlotId;
+        public string SlotCreatedUtc { get; private set; }
         private BattleHistory battleHistory;
         private uint battleRole;
 
@@ -132,39 +134,61 @@ namespace ProjectX.Data
             };
         }
 
-        public string PrepareForPlay(int slotId, bool startNew)
+        // The title only needs vacancy. Do not parse metadata, open SQLite or recover
+        // a different player's interrupted save while looking for a free slot.
+        public int FindEmptySlot()
         {
-            ValidateSlotId(slotId);
-            SinglePlayerSaveSlot slot = ReadSlot(slotId);
-            string slotDirectory = GetSlotDirectory(slotId);
-            if (startNew)
-            {
-                if (slot.IsCorrupt && !Directory.Exists(slotDirectory))
-                    throw new IOException(slot.Error);
-                if (Directory.Exists(slotDirectory)) Directory.Delete(slotDirectory, true);
-                Directory.CreateDirectory(slotDirectory);
-                WriteMetadata(Path.Combine(slotDirectory, MetadataName), NewMetadata(slotId));
-                pendingCreationSlotId = slotId;
-                return Path.Combine(slotDirectory, DatabaseName);
-            }
-            if (!slot.Exists) throw new InvalidOperationException($"存档 {slotId:00} 尚未创建。");
-            if (slot.IsCorrupt) throw new InvalidOperationException($"存档 {slotId:00} 已损坏，请删除后重新创建。");
-            Directory.CreateDirectory(slotDirectory);
-            return slot.DatabasePath;
+            for (int id = 1; id <= SlotCount; id++)
+                if (id == pendingCreationSlotId || IsVacant(id)) return id;
+            return 0;
         }
 
-        public uint ResolveLocalUserId(int slotId, bool startNew, uint legacyFallback)
+        private bool IsVacant(int slotId)
+        {
+            string directory = GetSlotDirectory(slotId);
+            if (Directory.Exists(directory))
+                return (File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0
+                    && !Directory.EnumerateFileSystemEntries(directory).Any();
+            // A missing target between the two snapshot renames is still occupied.
+            string pending = Path.Combine(root, "Pending");
+            return !File.Exists(directory) && !(Directory.Exists(pending)
+                && Directory.EnumerateDirectories(pending, $"Replaced-Slot{slotId:00}-*").Any()
+                && Directory.EnumerateDirectories(pending, $"Install-Slot{slotId:00}-*").Any());
+        }
+
+        public SinglePlayerSaveSlot PrepareForPlay(int slotId, bool startNew, bool overwriteConfirmed = false)
         {
             ValidateSlotId(slotId);
-            string metadataPath = Path.Combine(GetSlotDirectory(slotId), MetadataName);
-            var slot = ReadSlot(slotId);
-            if (!startNew && (!slot.Exists || slot.IsCorrupt))
-                throw new InvalidOperationException($"存档 {slotId:00} 无法读取。");
-            SinglePlayerSaveMetadata metadata = slot.Metadata;
-            if (startNew) metadata.localUserId = 9100000u + (uint)slotId;
-            metadata.updatedUtc = DateTime.UtcNow.ToString("o");
-            WriteMetadata(metadataPath, metadata);
-            return metadata.localUserId;
+            SinglePlayerSaveSlot slot;
+            if (startNew)
+            {
+                string directory = GetSlotDirectory(slotId);
+                if (overwriteConfirmed)
+                {
+                    RecoverInterruptedSwap(slotId, directory);
+                    if (Directory.Exists(directory)) Directory.Delete(directory, true);
+                }
+                else if (!IsVacant(slotId))
+                    throw new IOException($"存档 {slotId:00} 已被占用，请重新选择。");
+
+                slot = new SinglePlayerSaveSlot
+                {
+                    SlotId = slotId, DatabasePath = Path.Combine(directory, DatabaseName),
+                    MetadataPath = Path.Combine(directory, MetadataName), Metadata = NewMetadata(slotId)
+                };
+                slot.Metadata.localUserId = 9100000u + (uint)slotId;
+            }
+            else
+            {
+                slot = ReadSlot(slotId);
+                if (!slot.Exists) throw new InvalidOperationException($"存档 {slotId:00} 尚未创建。");
+                if (slot.IsCorrupt) throw new InvalidOperationException($"存档 {slotId:00} 已损坏，请删除后重新创建。");
+                slot.Metadata.updatedUtc = DateTime.UtcNow.ToString("o");
+            }
+            WriteMetadata(slot.MetadataPath, slot.Metadata);
+            if (startNew) pendingCreationSlotId = slotId;
+            SlotCreatedUtc = slot.Metadata.createdUtc;
+            return slot;
         }
 
         public void DeleteSlot(int slotId)

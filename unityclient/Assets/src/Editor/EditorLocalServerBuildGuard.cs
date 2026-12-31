@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using ProjectX.Core;
 using UnityEditor;
 using UnityEngine;
 
@@ -32,7 +33,36 @@ namespace ProjectX.Editor
         private static void HandlePlayModeStateChanged(PlayModeStateChange state)
         {
             if (state != PlayModeStateChange.ExitingEditMode || Application.isBatchMode) return;
-            if (buildInProgress || !EnsureGameplayBuilt(false)) EditorApplication.isPlaying = false;
+            if (buildInProgress || !EnsurePlayLibrary()) EditorApplication.isPlaying = false;
+        }
+
+        private const string DebugMenu = "Tools/ProjectX 应用/Play 使用 Debug 逻辑库";
+
+        [MenuItem(DebugMenu, false, 113)]
+        private static void ToggleDebugLibrary() => ProjectXApp.UseDebugGameplay = !ProjectXApp.UseDebugGameplay;
+
+        [MenuItem(DebugMenu, true)]
+        private static bool ValidateDebugLibrary()
+        {
+            Menu.SetChecked(DebugMenu, ProjectXApp.UseDebugGameplay);
+            return !buildInProgress && !EditorApplication.isPlayingOrWillChangePlaymode;
+        }
+
+        private static bool EnsurePlayLibrary()
+        {
+            if (ProjectXApp.UseDebugGameplay) return EnsureGameplayBuilt(false);
+            try
+            {
+                // Reuse the incremental native library build only. It never builds a Player.
+                string repo = Directory.GetParent(Application.dataPath).Parent.FullName;
+                SteamWindowsBuild.EnsurePackagedGameplayBuilt(repo);
+                return true;
+            }
+            catch (Exception error)
+            {
+                UnityEngine.Debug.LogError("[EditorLocalServerBuildGuard] Release 逻辑库构建失败，已取消 Play。\n" + error);
+                return false;
+            }
         }
 
         public static string GameplayBuildStatus { get; private set; } = "idle";

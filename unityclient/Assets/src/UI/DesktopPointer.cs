@@ -19,13 +19,15 @@ namespace ProjectX.UI
             pointer=new PointerEventData(input);
         }
 
-        public Button Hit(Vector2 pos)
+        public Button Hit(Vector2 pos) => HitControl(pos) as Button;
+
+        public Selectable HitControl(Vector2 pos)
         {
             pointer.position=pos;
             hits.Clear();
             raycaster.Raycast(pointer,hits);
             if(hits.Count==0)return null;
-            var b=hits[0].gameObject.GetComponentInParent<Button>();
+            var b=hits[0].gameObject.GetComponentInParent<Selectable>();
             return b && b.IsInteractable()?b:null;
         }
 
@@ -35,7 +37,7 @@ namespace ProjectX.UI
             if(next)ExecuteEvents.Execute(next.gameObject,pointer,ExecuteEvents.pointerEnterHandler);
         }
 
-        public void Click(Button b)
+        public void Click(Selectable b)
         {
             pointer.button=PointerEventData.InputButton.Left;
             ExecuteEvents.Execute(b.gameObject,pointer,ExecuteEvents.pointerDownHandler);

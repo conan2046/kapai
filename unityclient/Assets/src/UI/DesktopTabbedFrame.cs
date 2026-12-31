@@ -14,6 +14,7 @@ namespace ProjectX.UI
         private readonly Transform frame, panel, strip, sourceTabs, pageHost, inventoryHost;
         private readonly GameObject window;
         public DesktopWindowOutline Outline { get; }
+        public Button CloseButton => close;
         private readonly Transform recycleAnchor, bookAnchor;
         private readonly List<Action> restoreActions = new List<Action>();
         private Transform heroBag;
@@ -91,7 +92,7 @@ namespace ProjectX.UI
             return list && list.gameObject.activeInHierarchy;
         }
 
-        private sealed class Mask
+        public sealed class Mask
         {
             private readonly Transform target;
             private CanvasGroup group;

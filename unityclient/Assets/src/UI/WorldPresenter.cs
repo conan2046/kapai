@@ -545,6 +545,9 @@ namespace ProjectX.UI
         // 界面前快照，关闭覆盖界面后按原状态还原。
         public bool ShowingChapters => showChapters;
         public bool ShowingChapterSelection => showChapters;
+        public bool ShowingChallengeControls => showChapters && !Suspended && !chainStageActive && !ShowingHunt
+            && mapView.GameObject.activeInHierarchy && chainAutoToggle && chainAutoToggle.isActiveAndEnabled
+            && (!lootPanel || !lootPanel.gameObject.activeInHierarchy) && (!bossPanel || !bossPanel.gameObject.activeInHierarchy);
 
         // 当前页第一格在 Chapters 里的下标。
         public int ChapterPageStart => chapterPageStart;
@@ -704,25 +707,7 @@ namespace ProjectX.UI
             if (content == null) return;
             Transform template = content.Find("BagIcon1");
             if (template == null) return;
-            List<RewardRecord> merged = new List<RewardRecord>();
-            List<uint> totals = new List<uint>();
-            Dictionary<string, int> indexByReward = new Dictionary<string, int>();
-            foreach (WorldStageRecord stage in store.Stages)
-            {
-                foreach (RewardRecord reward in stage.Rewards)
-                {
-                    if (reward.Amount == 0) continue;
-                    string key = reward.Type + "_" + reward.Id;
-                    if (indexByReward.TryGetValue(key, out int slot))
-                    {
-                        totals[slot] += reward.Amount;
-                        continue;
-                    }
-                    indexByReward[key] = merged.Count;
-                    merged.Add(reward);
-                    totals.Add(reward.Amount);
-                }
-            }
+            var merged = ChapterRewardPreview();
             // Reuse rows so ordinary refreshes retain the player's scroll position.
             for (int index = 0; index < content.childCount; index++)
                 content.GetChild(index).gameObject.SetActive(false);
@@ -735,13 +720,42 @@ namespace ProjectX.UI
                     row = UnityEngine.Object.Instantiate(template, content);
                     row.name = rowName;
                 }
-                ApplyRewardRow(row, merged[slot], totals[slot]);
+                var reward = merged[slot];
+                ApplyRewardRow(row, reward);
+                Button button = row.GetComponent<Button>() ?? row.gameObject.AddComponent<Button>();
+                button.targetGraphic = row.GetComponent<Image>();
+                button.onClick.RemoveAllListeners();
+                button.onClick.AddListener(() => showRewardDetail?.Invoke(reward));
             }
             LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)content);
         }
 
         // BagIcon1 结构（用户预制体）：BagIcon1=品质底框，子节点 Icon=道具图标，子节点 Num=数量
-        private void ApplyRewardRow(Transform row, RewardRecord reward, uint total)
+        internal List<RewardRecord> ChapterRewardPreview()
+        {
+            List<RewardRecord> merged = new List<RewardRecord>();
+            Dictionary<string, int> indexByReward = new Dictionary<string, int>();
+            foreach (WorldStageRecord stage in store.Stages)
+            {
+                foreach (RewardRecord reward in stage.Rewards)
+                {
+                    if (reward.Amount == 0) continue;
+                    string key = reward.Type + "_" + reward.Id;
+                    if (indexByReward.TryGetValue(key, out int slot))
+                    {
+                        var item = merged[slot];
+                        merged[slot] = new RewardRecord(item.Type, item.Id, item.Amount + reward.Amount,
+                            item.Name, item.Picture, item.Quality, item.FaBaoPicture);
+                        continue;
+                    }
+                    indexByReward[key] = merged.Count;
+                    merged.Add(reward);
+                }
+            }
+            return merged;
+        }
+
+        internal void ApplyRewardRow(Transform row, RewardRecord reward, ulong? total = null)
         {
             row.gameObject.SetActive(true);
             Image frame = row.GetComponent<Image>();
@@ -766,12 +780,7 @@ namespace ProjectX.UI
             }
             Transform numTransform = row.Find("Num");
             Text num = numTransform != null ? numTransform.GetComponent<Text>() : null;
-            if (num != null) num.text = FormatCompact(total);
-            Button button = row.GetComponent<Button>() ?? row.gameObject.AddComponent<Button>();
-            button.targetGraphic = frame;
-            button.onClick.RemoveAllListeners();
-            button.onClick.AddListener(() => showRewardDetail?.Invoke(new RewardRecord(
-                reward.Type, reward.Id, total, reward.Name, reward.Picture, reward.Quality)));
+            if (num != null) num.text = FormatCompact(total ?? reward.Amount);
         }
 
         private void RenderCurrencies()
@@ -781,7 +790,10 @@ namespace ProjectX.UI
             SetActive(mapView, "Layer/GoldCheck/GoldIcon4", false);
         }
 
-        private static string FormatCompact(long value)
+        private static string FormatCompact(long value) =>
+            value < 0 ? value.ToString() : FormatCompact((ulong)value);
+
+        private static string FormatCompact(ulong value)
         {
             if (value >= 10000) return (value / 10000) + "万";
             return value.ToString();

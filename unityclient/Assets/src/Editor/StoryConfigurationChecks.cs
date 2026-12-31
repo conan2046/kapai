@@ -13,6 +13,32 @@ namespace ProjectX.Editor
     public static class StoryConfigurationChecks
     {
         static void Check(bool value,string text){if(!value)throw new InvalidOperationException("Story: "+text);}
+        public static string CheckDialoguePortraits()
+        {
+            ResourceLoader.Configure(new UnityResourceLoader());
+            CheckDialogueBindings(ResourceLoader.Load<GameObject>("UI/StoryDialog"));
+            foreach (var visual in RoleVisualCatalog.Current.Items)
+            {
+                for (byte sex = 0; sex < 2; ++sex)
+                {
+                    string key = RoleSpinePortrait.ResolvePrefabName(visual.Template, sex);
+                    var role = UnityAssetReference.LoadAsset<GameObject>("Prefabs/Spine/UI/Role/" + key);
+                    Check(role != null && role.GetComponent<Spine.Unity.SkeletonGraphic>() != null, key);
+                }
+            }
+            return $"PASS: dialogue bindings and {RoleVisualCatalog.Current.Items.Count * 2} player portraits.";
+        }
+
+        private static void CheckDialogueBindings(GameObject dialog)
+        {
+            Check(dialog != null, "registered dialogue prefab");
+            Check(dialog.transform.Find("DialogUI").GetComponent<Button>()!=null,"dialogue click area");
+            Check(dialog.transform.Find("DialogUI/SpineAnchor")?.GetComponent<RoleSpinePortrait>()!=null,"player meditation portrait");
+            Check(dialog.transform.Find("DialogUI/NPC")?.GetComponent<Image>()!=null,"hero portrait");
+            Check(dialog.transform.Find("DialogUI/Image_1/btn_Skip").GetComponent<Button>()!=null,"skip binding");
+            Check(dialog.transform.Find("DialogUI/Content").GetComponent<Text>()!=null,"dialogue body binding");
+        }
+
         public static string Run()
         {
             ResourceLoader.Configure(new UnityResourceLoader());
@@ -46,9 +72,7 @@ namespace ProjectX.Editor
             var dialog=ResourceLoader.Load<GameObject>("UI/StoryDialog");
             var guide=ResourceLoader.Load<GameObject>("UI/StoryGuide");
             Check(dialog!=null&&guide!=null,"registered native prefab references");
-            Check(dialog.transform.Find("DialogUI").GetComponent<Button>()!=null,"dialogue click area");
-            Check(dialog.transform.Find("DialogUI/Image_1/btn_Skip").GetComponent<Button>()!=null,"skip binding");
-            Check(dialog.transform.Find("DialogUI/Content").GetComponent<Text>()!=null,"dialogue body binding");
+            CheckDialogueBindings(dialog);
             Check(guide.transform.Find("GuideBg").GetComponent<Button>()!=null,"guide entry button");
             Check(guide.transform.Find("SelectImage")?.GetComponent<RectTransform>()!=null,"guide effect node");
             foreach(var name in new[]{"Image_1","Text_1","Image_2","Text_2"})Check(guide.transform.Find("GuideBg/"+name)!=null,"guide side binding "+name);

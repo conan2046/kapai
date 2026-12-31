@@ -12,6 +12,11 @@ namespace ProjectX.Network
     // The slot owns its native module. No role cache or SQLite handle crosses a slot boundary.
     public sealed class GameplaySession
     {
+        // Unity Mono's first incremental collection after starting a 64 MiB thread
+        // stalls even with an empty worker. Keep native login and combat on the
+        // same bounded stack so the combat fixtures also exercise this budget.
+        private const int WorkerStackBytes = 4 * 1024 * 1024;
+
         private readonly BlockingCollection<Action> work = new BlockingCollection<Action>();
         private readonly ConcurrentQueue<byte[]> events = new ConcurrentQueue<byte[]>();
         private readonly TaskCompletionSource<uint> ready = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -78,7 +83,7 @@ namespace ProjectX.Network
             this.expected = expected;
             this.create = create;
             this.trackAchievements = trackAchievements;
-            new Thread(Run, 64 * 1024 * 1024) { IsBackground = true, Name = "ProjectX Gameplay" }.Start();
+            new Thread(Run, WorkerStackBytes) { IsBackground = true, Name = "ProjectX Gameplay" }.Start();
         }
 
         public bool Read(out byte[] data) => events.TryDequeue(out data);
@@ -251,7 +256,7 @@ namespace ProjectX.Network
                 }
                 if (failure != null) completion.SetException(failure);
                 else completion.SetResult(report);
-            }, 64 * 1024 * 1024) { IsBackground = true, Name = "ProjectX Combat Rules" }.Start();
+            }, WorkerStackBytes) { IsBackground = true, Name = "ProjectX Combat Rules" }.Start();
             return completion.Task;
         }
 #endif

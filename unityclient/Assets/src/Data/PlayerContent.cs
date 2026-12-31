@@ -97,6 +97,26 @@ namespace ProjectX.Data
 #endif
         }
 
+        // Prime the same asset that Load<T> will consume. Unity owns the asset
+        // lifetime. Never instantiate a prefab or access Unity objects on a worker.
+        public static System.Collections.IEnumerator Preload<T>(string key) where T : Object
+        {
+#if PROJECTX_SPLIT_CONTENT && !UNITY_EDITOR
+            if (installed == null)
+                installed = new PlayerContent(Path.Combine(Application.streamingAssetsPath, DirectoryName));
+            if (!installed.byKey.TryGetValue(key, out Pack pack)) yield break;
+            foreach (string dependency in pack.dependencies)
+            {
+                if (installed.open.ContainsKey(dependency)) continue;
+                installed.Open(dependency);
+                yield return null;
+            }
+            yield return installed.Open(pack.name).LoadAssetAsync<T>(key);
+#else
+            yield return Resources.LoadAsync<T>(key);
+#endif
+        }
+
         public static T Load<T>(string key) where T : Object => Load(key, typeof(T)) as T;
     }
 }

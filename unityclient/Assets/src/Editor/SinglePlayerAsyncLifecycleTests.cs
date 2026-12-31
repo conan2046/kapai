@@ -109,7 +109,9 @@ namespace ProjectX.Editor
             SinglePlayerSaveSlot slot = saves.ReadSlot(1);
             Check("snapshot-recovers-missing-metadata", slot.Exists && !slot.IsCorrupt
                 && slot.Metadata.localUserId == 9100001 && slot.Metadata.roleId != 0);
-            saves.ResolveLocalUserId(1, false, 0);
+            var prepared = saves.PrepareForPlay(1, false);
+            Check("open-preserves-recovered-identity", prepared.Metadata.localUserId == slot.Metadata.localUserId
+                && prepared.Metadata.roleId == slot.Metadata.roleId && prepared.DatabasePath == slot.DatabasePath);
             saves.BeginSession(1);
             SinglePlayerSaveMetadata role = slot.Metadata;
             var mail = new MailStore();

@@ -172,7 +172,7 @@ namespace ProjectX.Core
                 // 抢回前台。自动模式继续走既有后续逻辑；手动模式保持后台结束。
                 playbackPresenter?.Hide();
                 worldBattleResultView?.SetVisible(false);
-                worldBattleStatisticsView?.SetVisible(false);
+                if(!worldOutcomePresenter.IsArchiveVisible)worldBattleStatisticsView?.SetVisible(false);
                 GetBattlePlaybackRuntime(context).PendingResult = false;
                 worldBattleInFlight = false;
                 if (!HuntStopped && worldChainNextStageId == 0 && (worldChainAuto || worldChainAutoNext) && !StoryBlocksAutoNext)
@@ -349,6 +349,10 @@ namespace ProjectX.Core
             bool backgroundAtStart = battlePlaybackContext == BattlePlaybackContext.World
                 && !CanShowWorldBattleUi();
             worldBattlePlaybackPresenter.Show(!backgroundAtStart);
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if (backgroundAtStart && desktop != null)
+                desktop.BattleRoute.Begin(worldBattlePlaybackPresenter, services.World, replay.Report, services.Player.Model == 4);
+#endif
             worldBattlePlaybackPresenter.PrepareAffixCues(services.EquipmentCatalog);
             ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayStarted context={battlePlaybackContext} fight={replay.FightId} actions={replay.Actions.Count} skip={worldBattlePlaybackPresenter.SkipRequested}");
             if (backgroundAtStart)
@@ -485,8 +489,8 @@ namespace ProjectX.Core
                     continue;
                 }
                 float configuredDuration = worldBattlePlaybackPresenter.RecommendedActionDurationSeconds;
-                float actionDuration = Mathf.Max(normalActionDuration, configuredDuration)
-                    / Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed);
+                // Advance the action clock at the current speed, including mid-action changes.
+                float actionDuration = Mathf.Max(normalActionDuration, configuredDuration);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 bool canonicalLightningSkill = action.SkillId == 191;
                 bool skillAction = action.SkillId > 0 || action.FirstActionType == 2 || action.FirstActionType == 3;
@@ -498,7 +502,7 @@ namespace ProjectX.Core
                 float elapsed = 0f;
                 while (elapsed < actionDuration && !worldBattlePlaybackPresenter.SkipRequested)
                 {
-                    elapsed += Time.unscaledDeltaTime;
+                    elapsed += Time.unscaledDeltaTime * Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed);
                     float progress = elapsed / actionDuration;
                     worldBattlePlaybackPresenter.SetActionProgress(progress);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -643,6 +647,31 @@ namespace ProjectX.Core
             }
             if (battlePlaybackContext == BattlePlaybackContext.World && !CanShowWorldBattleUi())
             {
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                // A defeat can arrive before its replay finishes. Respect a changed retry
+                // choice at the end of the fight, using the server's original restart point.
+                if (desktop != null && !replay.Won && worldChainNextStageId != 0 && !desktopStop && !HuntStopped)
+                {
+                    if (runtime.PendingResult && worldChainAuto && worldChainContinueCoroutine == null)
+                    {
+                        runtime.PendingResult = false;
+                        ContinueWorldChain(worldChainNextStageId);
+                    }
+                    else if (!worldChainAuto && worldChainContinueCoroutine != null)
+                    {
+                        ContinueWorldChain(0);
+                        BeginRewardUpdate(0);
+                        ShowWorldBattleResult(0);
+                    }
+                }
+                // Keep the last party visible until it has cleared the right edge. The existing
+                // result handler still owns manual settlement, chapter restart and auto-advance.
+                if (desktop != null && replay.Won && runtime.PendingResult && worldChainNextStageId == 0)
+                {
+                    desktop.BattleRoute.Exit(WorldChainWalkSeconds);
+                    yield return new WaitForSecondsRealtime(WorldChainWalkSeconds);
+                }
+#endif
                 worldBattlePlaybackPresenter.Hide();
                 ClearBattlePlaybackCoroutine(battlePlaybackContext);
                 if (battlePlaybackContext != BattlePlaybackContext.Monopoly && runtime.PendingResult)
