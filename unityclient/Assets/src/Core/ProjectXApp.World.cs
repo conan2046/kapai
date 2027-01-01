@@ -109,7 +109,7 @@ namespace ProjectX.Core
             if (snapshotOnly || !IsWorldOpen) return;
             EnsureWorldPresenter();
             // Only explicit loot navigation may override the normal current-chapter entry.
-            uint destination=guideChapter;
+            uint destination=SecondLesson && !AwaitingCompanion ? 1002u : guideChapter;
             guideChapter=0;
             bool targeted=destination!=0 && destination<=currentChapterId &&
                 services.World.Chapters.Any(c=>c.Id==destination && c.OpenLevel<=services.Player.Level);

@@ -135,6 +135,12 @@ namespace ProjectX.Data
         }
 
         // Chapter lengths vary, and a player can be replaying a different chapter.
+        public static int MainStageCount(uint chapterId)
+        {
+            EnsureLoaded();
+            return Stages.Values.Count(s => s.MapId == chapterId);
+        }
+
         public static bool TryGetMainStagePosition(uint id, out uint chapter, out int step)
         {
             chapter = 0;

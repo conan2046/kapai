@@ -599,6 +599,7 @@ namespace ProjectX.Core
             services?.Tick();
             TickUiVisits();
             TickStory();
+            TickMainTask();
             TickCultivationPresentation();
             loadingPresenter?.Tick();
             MaintainHeroEquipmentCultivationState();

@@ -80,17 +80,6 @@ namespace ProjectX.Core
             services.FengShenStory.SetRewardPush(pendingFengShenRewards);
             pendingFengShenRewards.Clear();
             if (battlePlaybackContext == BattlePlaybackContext.FengShenStory
-                && (fengShenBattleRuntime.SuppressSettlementForSkippedPlayback
-                    || fengShenBattlePlaybackPresenter?.SkipRequested == true))
-            {
-                // Explicit skip returns directly to the parent map. Consume a
-                // late op26 state push without resurrecting the result stack.
-                services.FengShenStory.AcknowledgeRewardPush();
-                deferredFengShenRewardPush = false;
-                SetStatus("FengShenStory skipped playback consumed op26 without reopening settlement.");
-                return;
-            }
-            if (battlePlaybackContext == BattlePlaybackContext.FengShenStory
                 && (fengShenBattlePlaybackCoroutine != null
                     || fengShenBattlePlaybackPresenter?.IsVisible == true
                     || fengShenBattleRuntime.PendingResult
@@ -249,11 +238,6 @@ namespace ProjectX.Core
                 }
                 MarkValidationControl("BFSB-02-SPEED");
 
-                // Natural completion must enter the authoritative settlement;
-                // explicit skip is validated separately after this full path.
-                bool validateNaturalSettlement = true;
-                if (validateNaturalSettlement)
-                {
                 float playbackAllowance = Mathf.Min(180f, services.FengShenBattleReplay.Actions.Count * 4.5f);
                 deadline = Time.realtimeSinceStartup + 30f + playbackAllowance;
                 while (worldOutcomePresenter?.IsBattleVisible != true && Time.realtimeSinceStartup < deadline)
@@ -425,85 +409,12 @@ namespace ProjectX.Core
                 }
                 MarkValidationControl("BFSB-09-RETURN-REWARD-CONFIRM");
 
-                currentChapter = services.FengShenStory.CurrentChapter;
-                currentLevel = Math.Max(1, (int)(services.FengShenStory.LevelId % 10));
-                if (fengShenStoryPresenter.SelectedChapter != currentChapter
-                    && !InvokeEventSystemRaycastClick(fengShenStoryPresenter.GetChapterControl(currentChapter)))
-                {
-                    Fail("BattleFengShenStory could not select the current chapter for explicit-skip validation.");
-                    yield break;
-                }
-                yield return new WaitForEndOfFrame();
-                Canvas.ForceUpdateCanvases();
-                if (!InvokeEventSystemRaycastClick(fengShenStoryPresenter.GetStageControl(currentLevel)))
-                {
-                    Fail("BattleFengShenStory current stage did not receive the second real EventSystem click.");
-                    yield break;
-                }
-                yield return new WaitForEndOfFrame();
-                Canvas.ForceUpdateCanvases();
-                if (!fengShenStoryPresenter.IsLevelPopupVisible
-                    || !InvokeEventSystemRaycastClick(fengShenStoryPresenter.FightControl))
-                {
-                    Fail("BattleFengShenStory second challenge did not receive a real EventSystem click.");
-                    yield break;
-                }
-                deadline = Time.realtimeSinceStartup + 25f;
-                while ((worldBattlePlaybackPresenter?.IsVisible != true
-                    || services.FengShenBattleReplay.FightType != 19) && Time.realtimeSinceStartup < deadline)
-                    yield return null;
-                if (worldBattlePlaybackPresenter?.IsVisible != true
-                    || services.FengShenBattleReplay.FightType != 19)
-                {
-                    Fail("BattleFengShenStory explicit-skip validation replay did not start.");
-                    yield break;
-                }
-                yield return new WaitForEndOfFrame();
-                Canvas.ForceUpdateCanvases();
-                if (!InvokeEventSystemRaycastClick(worldBattlePlaybackPresenter.SkipInteractionButton))
-                {
-                    Fail("BattleFengShenStory skip control did not receive a real EventSystem raycast click.");
-                    yield break;
-                }
-                yield return new WaitForEndOfFrame();
-                if (!worldBattlePlaybackPresenter.SkipRequested)
-                {
-                    Fail("BattleFengShenStory skip click was rejected by the authoritative replay state.");
-                    yield break;
-                }
-                MarkValidationControl("BFSB-04-SKIP");
-                deadline = Time.realtimeSinceStartup + 15f;
-                while ((!IsFengShenStoryOpen
-                    || worldBattlePlaybackPresenter?.IsVisible == true
-                    || services.ProtocolRegistry.PendingCount != 0)
-                    && Time.realtimeSinceStartup < deadline) yield return null;
-                if (!IsFengShenStoryOpen
-                    || worldBattlePlaybackPresenter?.IsVisible == true
-                    || worldOutcomePresenter?.IsBattleVisible == true
-                    || worldOutcomePresenter?.IsStatisticsVisible == true
-                    || fengShenStoryPresenter.IsModalVisible
-                    || services.ProtocolRegistry.PendingCount != 0)
-                {
-                    Fail($"BattleFengShenStory explicit-skip direct-return mismatch: parent={IsFengShenStoryOpen}, "
-                        + $"playback={worldBattlePlaybackPresenter?.IsVisible == true}, "
-                        + $"settlement={worldOutcomePresenter?.IsBattleVisible == true}, "
-                        + $"statistics={worldOutcomePresenter?.IsStatisticsVisible == true}, "
-                        + $"modal={fengShenStoryPresenter.IsModalVisible}, pending={services.ProtocolRegistry.PendingCount}.");
-                    yield break;
-                }
-                if (fengShenStoryPresenter.RenderedCurrentStageMarkerCount != 1)
-                {
-                    Fail($"BattleFengShenStory parent map current-stage marker mismatch after skip: visible={fengShenStoryPresenter.RenderedCurrentStageMarkerCount}/1.");
-                    yield break;
-                }
-                yield return CaptureFengShenStoryFrame("BFS-BATTLE-SKIP-RETURN.png");
                 string[] artifacts =
                 {
                     "BFS-BATTLE-START.png", "BFS-BATTLE-STAND.png", "BFS-BATTLE-SKILL.png",
                     "BFS-BATTLE-DAMAGE.png", "BFS-BATTLE-MOVE.png", "BFS-BATTLE-STATUS.png",
                     "BFS-BATTLE-DEATH.png", "BFS-BATTLE-SETTLEMENT.png",
-                    "BFS-BATTLE-STATISTICS.png", "BFS-BATTLE-RETURN.png",
-                    "BFS-BATTLE-SKIP-RETURN.png"
+                    "BFS-BATTLE-STATISTICS.png", "BFS-BATTLE-RETURN.png"
                 };
                 string[] missing = artifacts.Where(name =>
                 {
@@ -520,71 +431,12 @@ namespace ProjectX.Core
                 RecordValidationSemantic("battle-fengshen-presentation", true,
                     $"units={services.FengShenBattleReplay.Units.Count}, actions={services.FengShenBattleReplay.Actions.Count}, ten current semantic states captured");
                 RecordValidationSemantic("battle-fengshen-controls", true,
-                    "9/9 controls covered; eight real EventSystem paths plus current-source hidden auto assertion");
-                RecordValidationSemantic("battle-fengshen-lifecycle-split", true,
-                    "natural completion -> authoritative settlement; explicit skip -> direct parent return without settlement");
+                    "Challenge, speed, hidden auto, settlement, statistics, replay and reward confirmation");
+                RecordValidationSemantic("battle-fengshen-lifecycle", true,
+                    "natural completion -> authoritative settlement");
                 RecordValidationSemantic("battle-fengshen-stage-markers", true,
                     "exactly one current-stage marker; passed stages remain full color without the current badge");
-                Complete($"COMPLETE: BattleFengShenStory 9/9 controls; natural settlement and explicit-skip direct return; fightType=19; units={services.FengShenBattleReplay.Units.Count}; actions={services.FengShenBattleReplay.Actions.Count}; user={GetLocalUserId()} role={GetPlayerRoleId()}");
-                yield break;
-                }
-
-                yield return CaptureFengShenStoryFrame("BFS-BATTLE-SPEED.png");
-                if (!InvokeEventSystemRaycastClick(worldBattlePlaybackPresenter.SkipInteractionButton))
-                {
-                    Fail("BattleFengShenStory skip control did not receive a real EventSystem raycast click.");
-                    yield break;
-                }
-                yield return new WaitForEndOfFrame();
-                if (!worldBattlePlaybackPresenter.SkipRequested)
-                {
-                    Fail("BattleFengShenStory skip click was rejected by the authoritative replay state.");
-                    yield break;
-                }
-                MarkValidationControl("BFSB-04-SKIP");
-                deadline = Time.realtimeSinceStartup + 15f;
-                while ((!IsFengShenStoryOpen
-                    || worldBattlePlaybackPresenter?.IsVisible == true
-                    || services.ProtocolRegistry.PendingCount != 0)
-                    && Time.realtimeSinceStartup < deadline) yield return null;
-                if (!IsFengShenStoryOpen
-                    || worldBattlePlaybackPresenter?.IsVisible == true
-                    || worldOutcomePresenter?.IsBattleVisible == true
-                    || worldOutcomePresenter?.IsStatisticsVisible == true
-                    || fengShenStoryPresenter.IsModalVisible
-                    || services.ProtocolRegistry.PendingCount != 0)
-                {
-                    Fail($"BattleFengShenStory direct-return mismatch: parent={IsFengShenStoryOpen}, "
-                        + $"playback={worldBattlePlaybackPresenter?.IsVisible == true}, "
-                        + $"settlement={worldOutcomePresenter?.IsBattleVisible == true}, "
-                        + $"statistics={worldOutcomePresenter?.IsStatisticsVisible == true}, "
-                        + $"modal={fengShenStoryPresenter.IsModalVisible}, pending={services.ProtocolRegistry.PendingCount}.");
-                    yield break;
-                }
-                string[] currentArtifacts =
-                {
-                    "BFS-BATTLE-START.png", "BFS-BATTLE-STAND.png",
-                    "BFS-BATTLE-SPEED.png", "BFS-BATTLE-RETURN.png"
-                };
-                string[] currentMissing = currentArtifacts.Where(name =>
-                {
-                    string path = BuildUiMigrationPath(name);
-                    return !File.Exists(path) || new FileInfo(path).Length < 4096;
-                }).ToArray();
-                if (currentMissing.Length > 0)
-                {
-                    Fail("BattleFengShenStory current G3 captures missing: " + string.Join(",", currentMissing));
-                    yield break;
-                }
-                RecordValidationSemantic("battle-fengshen-authority", true,
-                    "real /320 op24/op25 -> /38 op5 -> nested /21 fightType=19 and /22-/23");
-                RecordValidationSemantic("battle-fengshen-presentation", true,
-                    $"units={services.FengShenBattleReplay.Units.Count}, actions={services.FengShenBattleReplay.Actions.Count}, current FightLayer active");
-                RecordValidationSemantic("battle-fengshen-direct-return", true,
-                    "real speed and skip EventSystem clicks; parent op24 refreshed; no Unity settlement/statistics/replay/reward modal");
-                RecordValidationSemantic("battle-fengshen-controls", true,
-                    "4/4 current controls covered: challenge, speed, hidden auto assertion, skip");
-                Complete($"COMPLETE: BattleFengShenStory current G3 4/4 controls; direct parent return; no settlement; fightType=19; units={services.FengShenBattleReplay.Units.Count}; actions={services.FengShenBattleReplay.Actions.Count}; user={GetLocalUserId()} role={GetPlayerRoleId()}");
+                Complete($"COMPLETE: BattleFengShenStory natural settlement; fightType=19; units={services.FengShenBattleReplay.Units.Count}; actions={services.FengShenBattleReplay.Actions.Count}; user={GetLocalUserId()} role={GetPlayerRoleId()}");
             }
             finally
             {

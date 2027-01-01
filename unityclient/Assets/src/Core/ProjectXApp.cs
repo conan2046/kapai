@@ -418,6 +418,7 @@ namespace ProjectX.Core
         private readonly List<TaskRecord> pendingTaskRecords = new List<TaskRecord>();
         private int pendingTaskType = 2;
         private int pendingFunctionCultivationMode = -1;
+        private uint pendingFunctionCultivationUid;
         private HeroEquipmentKind pendingFunctionCultivationKind = HeroEquipmentKind.Equipment;
         private UnityUiView errorView;
         private GameErrorPresenter errorPresenter;
@@ -1358,6 +1359,11 @@ namespace ProjectX.Core
                 toastPresenter?.Clear();
                 return;
             }
+            PresentToast(message, visibleSeconds);
+        }
+
+        private void PresentToast(string message, float visibleSeconds)
+        {
             EnsureCommonPresenters();
             // During an authoritative equipment refresh OneLevelLayer can be
             // temporarily inactive while its cultivation child remains the owner
@@ -5281,6 +5287,8 @@ namespace ProjectX.Core
 
         private void RefreshHeroReplacements(bool hideDeployed)
         {
+            recruitCandidate = null;
+            recruitCandidateId = 0;
             var candidates = services.Heroes.Items
                 .Where(item => !hideDeployed || !IsDeployedHero(item.Id))
                 .ToArray();
@@ -5343,6 +5351,12 @@ namespace ProjectX.Core
                 action.targetGraphic = action.GetComponent<Graphic>() ?? cell.GetComponentInChildren<Graphic>();
                 bool deployed = IsDeployedHero(hero.Id);
                 action.interactable = !deployed;
+                if (!deployed && (!recruitCandidate || !recruitCandidate.gameObject.activeInHierarchy ||
+                    recruitCandidate == action || hero.Id == 64))
+                {
+                    recruitCandidate = action;
+                    recruitCandidateId = hero.Id;
+                }
                 if (action.targetGraphic != null) action.targetGraphic.raycastTarget = true;
                 action.onClick.RemoveAllListeners();
                 action.onClick.AddListener(() =>
@@ -8497,7 +8511,7 @@ namespace ProjectX.Core
             HandleConfiguredFunctionRoute(item.Jump, "Task");
         }
 
-        private void BeginConfiguredCultivationRoute(HeroEquipmentKind kind, int mode)
+        private void BeginConfiguredCultivationRoute(HeroEquipmentKind kind, int mode, uint preferredUid = 0)
         {
             // EquipmentController.open refreshes /8 before /319. If the route was
             // entered from an item/stamina surface, remove that surface from the
@@ -8506,6 +8520,7 @@ namespace ProjectX.Core
             heroEquipmentOpenPending = true;
             pendingFunctionCultivationKind = kind;
             pendingFunctionCultivationMode = mode;
+            pendingFunctionCultivationUid = preferredUid;
             LuaFunction open = kind == HeroEquipmentKind.FaBao ? onFaBaoBagClicked : onEquipmentBagClicked;
             string context = kind == HeroEquipmentKind.FaBao
                 ? "FunctionRoute.OpenFaBaoCultivation"
@@ -8528,6 +8543,8 @@ namespace ProjectX.Core
 
             int mode = pendingFunctionCultivationMode;
             HeroEquipmentKind expectedKind = pendingFunctionCultivationKind;
+            uint preferredUid = pendingFunctionCultivationUid;
+            pendingFunctionCultivationUid = 0;
             pendingFunctionCultivationMode = -1;
             if (kind != expectedKind)
             {
@@ -8539,14 +8556,14 @@ namespace ProjectX.Core
             int formationPosition;
             if (kind == HeroEquipmentKind.FaBao)
             {
-                FaBaoRecord target = services.FaBao.Items.FirstOrDefault();
+                FaBaoRecord target = services.FaBao.Items.FirstOrDefault(value => preferredUid == 0 || value.Uid == preferredUid);
                 uid = target.Uid;
                 formationPosition = target.FormationPosition;
             }
             else
             {
                 HeroEquipmentRecord target = services.HeroEquipment.Items.FirstOrDefault(value =>
-                    mode != 2 || value.Definition.Quality >= 5);
+                    preferredUid != 0 ? value.Uid == preferredUid : mode != 2 || value.Definition.Quality >= 5);
                 uid = target.Uid;
                 formationPosition = target.FormationPosition;
             }

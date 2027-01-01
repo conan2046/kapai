@@ -66,6 +66,7 @@ namespace ProjectX.UI
         byte lastSex=255;
         RoleSpinePortrait role;
         Image gauge;
+        readonly RectTransform taskDock, taskLink;
         Text label;
         float labelUntil;
         readonly RectTransform template, frontRow, strikeRow, effectRow, numberRow;
@@ -118,6 +119,8 @@ namespace ProjectX.UI
             root.GetComponent<Canvas>().worldCamera=camera;
             role=root.GetComponentInChildren<RoleSpinePortrait>(true);
             gauge=root.Find("Gauge/Fill")?.GetComponent<Image>();
+            taskDock=root.Find("MainTask") as RectTransform;
+            if(taskDock)taskLink=taskDock.Find("Row/Goal") as RectTransform;
             label=root.Find("Status")?.GetComponent<Text>();
             template=root.Find("Unit") as RectTransform;
             if(template)
@@ -164,7 +167,8 @@ namespace ProjectX.UI
             bool ready=state.NextId!=0 && state.Experience>=state.RequiredExperience;
             if(gauge!=null)
             {
-                gauge.fillAmount=state.NextId==0?1f:Mathf.Clamp01((float)(state.Experience/(double)Math.Max(1UL,state.RequiredExperience)));
+                // Use the same settlement clock as JingJieIncomeView, including when a breakthrough is ready.
+                gauge.fillAmount=state.CycleProgress;
                 gauge.color=ready?new Color(1f,.75f,.15f):new Color(.2f,.91f,.73f);
             }
             if(quiet)labelUntil=0;
@@ -447,6 +451,17 @@ namespace ProjectX.UI
         public void Draw(DesktopWindow output,float scale,byte opacity,RectTransform entries=null,RectTransform story=null)
         {
             int w=Mathf.RoundToInt(width*scale),h=Mathf.RoundToInt(height*scale);
+            // Keep the authored font readable when the character is scaled down. Reserve
+            // the same width while a page is open so the avatar does not jump on close.
+            if(taskDock && !story)
+            {
+                float gap=gauge.rectTransform.parent is RectTransform bar
+                    ? bar.anchoredPosition.y+bar.rect.yMin-taskDock.anchoredPosition.y : 0;
+                float fit=Mathf.Min(gap,height*.5f+taskDock.anchoredPosition.y);
+                float zoom=Mathf.Clamp(1f/scale,1f,Mathf.Max(1f,fit*2f/taskDock.rect.height));
+                taskDock.localScale=Vector3.one*zoom;
+                w=Mathf.Max(w,Mathf.CeilToInt(taskDock.rect.width*zoom*scale));
+            }
             // Extend to the left of the avatar. Keep small desktop text readable at low role zoom.
             int extra=0;
             if(story)
@@ -495,10 +510,12 @@ namespace ProjectX.UI
             }
             finally {RenderTexture.active=previous;}
             RectInt hit=default;
-            if(battleSettings && battleSettings.gameObject.activeInHierarchy)
+            // Reuse the layered window's hit area so gaps between letters still receive clicks.
+            var control=battleSettings?battleSettings:taskLink;
+            if(control && control.gameObject.activeInHierarchy)
             {
-                var a=RectTransformUtility.WorldToScreenPoint(camera,battleSettings.TransformPoint(battleSettings.rect.min));
-                var b=RectTransformUtility.WorldToScreenPoint(camera,battleSettings.TransformPoint(battleSettings.rect.max));
+                var a=RectTransformUtility.WorldToScreenPoint(camera,control.TransformPoint(control.rect.min));
+                var b=RectTransformUtility.WorldToScreenPoint(camera,control.TransformPoint(control.rect.max));
                 hit.SetMinMax(Vector2Int.FloorToInt(a),Vector2Int.CeilToInt(b));
             }
             output.Present(readable,opacity,entries!=null,extra,hit);

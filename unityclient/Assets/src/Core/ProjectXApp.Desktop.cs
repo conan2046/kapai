@@ -67,6 +67,7 @@ namespace ProjectX.Core
                 desktop.Requested=HandleDesktopRequest;
                 desktop.GetReport=DesktopReport;
                 desktop.PrepareCampaign=PrepareDesktopCampaign;
+                desktop.OpenTask=NavigateCampaign;
                 BindDesktopEntries();
                 desktopSlot=activeSaveSlotId;desktopSessionId=services.Network.SessionVersion;
                 desktopStarted=Time.realtimeSinceStartup;desktopRefresh=0;
@@ -97,22 +98,31 @@ namespace ProjectX.Core
             Bind("Desktop",HandleSettingsClick);
         }
 
-        void OpenDesktopWorld()
+        bool DesktopChapterLesson => FirstChapterLesson || (SecondLesson && !AwaitingCompanion);
+
+        void OpenDesktopWorld() => OpenDesktopCampaign(0);
+
+        void OpenDesktopCampaign(uint chapter)
         {
             if(!LeaveDesktopPage(0))return;
-            // The shortcut only reveals the desktop battlefield. The map and pending
-            // settlement remain explicit actions in its campaign panel.
             bool waiting=!DesktopBusy && !worldResultWaitingInCity;
-            Action<bool> lesson=waiting && FirstChapterLesson ? (Action<bool>)StartDesktopLesson : null;
+            Action<bool> lesson=waiting && DesktopChapterLesson ? (Action<bool>)StartDesktopLesson : null;
             desktop.ShowBattlefield(waiting,lesson);
             desktopRefresh=0;
+            // The world shortcut reveals the field. A quest additionally opens its native
+            // campaign controls and previews the tracked chapter, even after replaying an old one.
+            if(chapter==0 || !waiting)return;
+            EnsureWorldPresenter();
+            RequestRewardPreview(chapter);
+            desktop.OpenCampaign();
         }
 
         WorldPresenter PrepareDesktopCampaign()
         {
             EnsureWorldPresenter();
-            if(FirstChapterLesson && !desktop.GuidingBattle && !DesktopBusy && !worldResultWaitingInCity)
+            if(DesktopChapterLesson && !desktop.GuidingBattle && !DesktopBusy && !worldResultWaitingInCity)
                 desktop.ShowBattlefield(true,StartDesktopLesson);
+            if(FirstChapterLesson && desktop.GuidingBattle)desktop.OfferAutoChallengeHint();
             desktop.SpeedMultiplier=desktop.Playback?.SpeedDisplayMultiplier ??
                 WorldBattlePlaybackPresenter.PlayerSpeedLabel(LoadWorldBattleSpeedStep());
             // Opening the panel is a preview, even before the first map visit.
@@ -124,10 +134,11 @@ namespace ProjectX.Core
 
         void StartDesktopLesson(bool automatic)
         {
-            if(!DesktopActive || !desktop.GuidingBattle || !FirstChapterLesson ||
+            if(!DesktopActive || !desktop.GuidingBattle || !DesktopChapterLesson ||
                !DesktopReady || DesktopBusy || worldResultWaitingInCity || services.UiStack.Current!=mainView)return;
             uint chapter=storySteps[CurrentStoryStep].Value<uint>("action_id");
             if(chapter==0 || (services.World.CurrentChapterId!=0 && chapter>services.World.CurrentChapterId))return;
+            if(SecondLesson)SendStoryClick(CurrentStoryStep);
             SetWorldChainAuto(automatic);
             desktop.HideBattleGuide();
             RequestDesktopBattle(chapter);
@@ -365,7 +376,7 @@ namespace ProjectX.Core
             {
                 if(!DesktopReady || activeSaveSlotId!=desktopSlot || services.Network.SessionVersion!=desktopSessionId)
                 {ExitDesktop();return;}
-                if(d.GuidingBattle && !FirstChapterLesson)d.HideBattleGuide();
+                if(d.GuidingBattle && !DesktopChapterLesson)d.HideBattleGuide();
                 var w=services.World;
                 // Desktop startup can precede the first chapter snapshot.
                 if(desktopStartStage==0 && w.CurrentStageId!=0)
@@ -447,7 +458,7 @@ namespace ProjectX.Core
                 }
                 else
                 {
-                    int step=WorldBattlePlaybackPresenter.NextPlayerSpeedStep(LoadWorldBattleSpeedStep(),chapter!=0);
+                    int step=NextWorldBattleSpeedStep(LoadWorldBattleSpeedStep(),chapter!=0);
                     SaveWorldBattleSpeedStep(step);
                     desktop.SpeedMultiplier=WorldBattlePlaybackPresenter.PlayerSpeedLabel(step);
                 }
@@ -476,8 +487,8 @@ namespace ProjectX.Core
                 desktopStop=false;desktopStalls=0;desktopBlockedStage=0;
                 desktopMessage=null;
                 if(action==DesktopSession.Route.Challenge)SetWorldChainAuto(true);
-                RequestDesktopBattle(services.World.SelectedChapterId!=0
-                    ?services.World.SelectedChapterId:services.World.CurrentChapterId);
+                RequestDesktopBattle(pendingRewardPreviewChapter!=0 ? pendingRewardPreviewChapter :
+                    services.World.SelectedChapterId!=0 ? services.World.SelectedChapterId : services.World.CurrentChapterId);
                 return;
             }
             if(action==DesktopSession.Route.Pause)

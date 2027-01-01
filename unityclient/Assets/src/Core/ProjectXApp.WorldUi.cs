@@ -789,8 +789,7 @@ namespace ProjectX.Core
                     ?? services.UiAssets.InstantiateUnity("BattleFightLayer", overlayParent);
                 fengShenBattlePlaybackPresenter = fengShenBattlePlaybackPresenter ?? new WorldBattlePlaybackPresenter(
                     overlayParent, services.FengShenBattleReplay, services.Resources, services.UiAssets,
-                    fengShenBattlePlaybackView,
-                    message => ShowToast(message, 2f),
+                    fengShenBattlePlaybackView, NextWorldBattleSpeedStep,
                     automatedBattleValidation ? null : (Func<int>)LoadWorldBattleSpeedStep,
                     automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep,
                     automatedBattleValidation: automatedBattleValidation);
@@ -803,8 +802,7 @@ namespace ProjectX.Core
                     ?? services.UiAssets.InstantiateUnity("BattleFightLayer", overlayParent);
                 monopolyBattlePlaybackPresenter = monopolyBattlePlaybackPresenter ?? new WorldBattlePlaybackPresenter(
                     overlayParent, services.MonopolyBattleReplay, services.Resources, services.UiAssets,
-                    monopolyBattlePlaybackView,
-                    message => ShowToast(message, 2f),
+                    monopolyBattlePlaybackView, NextWorldBattleSpeedStep,
                     automatedBattleValidation ? null : (Func<int>)LoadWorldBattleSpeedStep,
                     automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep,
                     automatedBattleValidation: automatedBattleValidation);
@@ -815,8 +813,7 @@ namespace ProjectX.Core
                 ?? services.UiAssets.InstantiateUnity("BattleFightLayer", overlayParent);
             worldBattleWorldPresenter = worldBattleWorldPresenter ?? new WorldBattlePlaybackPresenter(
                 overlayParent, services.WorldBattleReplay, services.Resources, services.UiAssets,
-                worldBattlePlaybackView,
-                message => ShowToast(message, 2f),
+                worldBattlePlaybackView, NextWorldBattleSpeedStep,
                 automatedBattleValidation ? null : (Func<int>)LoadWorldBattleSpeedStep,
                 automatedBattleValidation ? null : (Action<int>)SaveWorldBattleSpeedStep,
                 returnToCity: ReturnFromWorldBattleToCity,
@@ -834,17 +831,44 @@ namespace ProjectX.Core
                 : key;
         }
 
+        private static int BattleSpeedRealm(int step) =>
+            FunctionUnlockCatalog.Resolve(step == 1 ? 1251 : 1253).OpenLevel;
+
+        private int UnlockedBattleSpeedStep()
+        {
+            int realm = services.JingJie.HasAuthoritativeState ? services.JingJie.CurrentId : 0;
+            if (realm < BattleSpeedRealm(1)) return 0;
+            return realm < BattleSpeedRealm(2) ? 1 : 2;
+        }
+
+        private int NextWorldBattleSpeedStep(int current, bool previous)
+        {
+            int max = UnlockedBattleSpeedStep();
+            current = Mathf.Clamp(current, 0, max);
+            if (max < 2 && (previous ? current == 0 : current == max))
+            {
+                int next = max + 1;
+                string tip = $"{CultivationDisplay.Name(BattleSpeedRealm(next))}解锁战斗加速 X{WorldBattlePlaybackPresenter.PlayerSpeedLabel(next)}";
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                if (DesktopActive) desktop.SpeedHint(tip);
+                else
+#endif
+                    PresentToast(tip, 2f);
+            }
+            return (current + (previous ? max : 1)) % (max + 1);
+        }
+
         private int LoadWorldBattleSpeedStep()
         {
             int stored = PlayerPrefs.GetInt(WorldBattleSpeedPreferenceKey(), 0);
-            int step = WorldBattlePlaybackPresenter.ClampPlayerSpeedStep(stored);
-            if (stored != step) SaveWorldBattleSpeedStep(step);
+            int step = Mathf.Clamp(stored, 0, UnlockedBattleSpeedStep());
+            if (stored != step && services.JingJie.HasAuthoritativeState) SaveWorldBattleSpeedStep(step);
             return step;
         }
 
         private void SaveWorldBattleSpeedStep(int value)
         {
-            PlayerPrefs.SetInt(WorldBattleSpeedPreferenceKey(), WorldBattlePlaybackPresenter.ClampPlayerSpeedStep(value));
+            PlayerPrefs.SetInt(WorldBattleSpeedPreferenceKey(), Mathf.Clamp(value, 0, UnlockedBattleSpeedStep()));
             PlayerPrefs.Save();
         }
 

@@ -194,6 +194,23 @@ All和DongFu入口在Server、Client、Both模式均纳入道具阶段。Items�
 - count_start=1支持境界、指定关卡已通关一次、当前阵容和穿戴；其他历史累计禁止启用。count_start=2按订阅者生效后累积，3与每日重置一致。
 - 定向回归入口：tools/tests/test_global_events.py；服务端离线命令kapai.exe --validate-global-events在InitDB之前返回，实际加载公共目录且不连接数据库。Unity Editor回归GlobalEventCatalogTests.Run读取真实Resources配置，验证148条任务引用同一个目录对象。上述检查不替代真实入口操作/领奖持久化验收。
 
+## 主线任务与解锁体验（MainTask）
+
+维护文件为 `unitydata/excel/main_task.xlsx`。第一张表 `main_task` 保留前四行，数据从第 5 行起。第二张表有逐项填写说明。关闭工作簿并退出 Play 后，在 Windows 编辑器选择「Tools → ProjectX → 主线任务 → 校验并导出」。再次进入 Play 时加载新表。需要命令行校验时，可在 Game 根目录用 PowerShell 7 执行以下命令。
+
+```powershell
+.\unitydata\tools\Export-UnityOwnedTables.ps1 -Group MainTask -Mode Client
+.\unitydata\tools\Export-UnityOwnedTables.ps1 -Group MainTask -Mode Client -ValidateOnly
+```
+
+- track 填“主”或“支”。章节与两步教学固定为主，境界固定为支。体验行可自行选择主或支。现有 129 条固定主线、35 条穿插体验和 61 条支线。主城同时只激活一条主线，桌面版只显示这一条。id 为存档标识，新增行请用未占用的正整数。goal 是单行超链接任务名，title 与 benefit 是维护备注。
+- chapter 对推图行表示目标章，对体验行表示最早开放章。穿插主线的体验最早填 1003。min_level 是额外的最低境界小阶，不能绕过功能自身的解锁条件。推图与两步教学的 pre_id 只串联这 129 条固定任务，首条为 0。体验行的 pre_id 可指向已启用的另一条体验，0 表示无前置。
+- 同章有多项可体验时按 priority 从小到大，再按 id 排序。通常每章插入一项，完成后回到当前关卡。未就绪的等条件满足再选，已完成的按角色跳过。仅作并行提示的体验填“支”。无需为了插入体验修改章节的 pre_id。
+- target 对推图填 0，按真实关卡数计算。境界填 jingjie_realm 的 last_jingjie_id，进度按本境界的 first_jingjie_id 起算。上阵填要求总人数。首次体验填 1。
+- event_id 来自 event_config.xlsx 已启用的公共事件，0 表示直接按业务状态或成功回包判定。主线使用事件类型和参数判断是否体验过。例如合成法宝使用事件 25 的合成行为，主线只要求一次，原每日任务仍要求两次。主线进度不按日清零。界面访问和操作成功分别判定。
+- play 复用玩法大厅，search 和 compose 复用法宝搜索。equip、relic 按实际可培养对象进入养成。复制现有行时保留已支持的 kind、function_id 和 event_id 组合。新增组合先核对公共事件、跳转入口和成功条件。
+- 导出器校验编号、开放章、境界、功能与事件匹配、前置循环、目标重复和必填文字。输出为 `unitydata/export/client/source/Configs/main_task.json` 和 `unityclient/Assets/Resources/ProjectXData/Configs/main_task.json`。该组不发奖励。
+
 ## 开局剧情流程V1（2026-10-27）
 
 正式维护源为excel/story_config.xlsx，触发/完成只引用公共event_config；奖励包40004（57×1）/40005（1001绿武器×1）在reward_fixed.xlsx。Story定向组统一导出步骤、对白及公共事件，新增奖励包先导出WorldRewards。参数、存档与11步流程以docs/unityclient/modules/OPENING_STORY.md为准。该组不会从旧mission_dialog或生成JSON反向取源。

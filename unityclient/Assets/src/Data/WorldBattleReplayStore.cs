@@ -90,7 +90,6 @@ namespace ProjectX.Data
         public event Action Changed;
         public uint FightId { get; private set; }
         public byte FightType { get; private set; }
-        public bool CanSkip { get; private set; }
         public ushort MaxTurns { get; private set; }
         public ushort CurrentTurn { get; private set; }
         public ushort Group1FormationId { get; private set; }
@@ -157,7 +156,6 @@ namespace ProjectX.Data
         {
             FightId = 0;
             FightType = 0;
-            CanSkip = false;
             MaxTurns = 0;
             CurrentTurn = 0;
             Group1FormationId = Group2FormationId = 0;
@@ -179,7 +177,7 @@ namespace ProjectX.Data
             message.ReadByte();
             message.ReadByte();
             message.ReadByte();
-            CanSkip = message.ReadByte() != 0;
+            message.ReadByte(); // Reserved legacy skip flag. Always play the complete replay.
             MaxTurns = message.ReadUShort();
             CurrentTurn = message.ReadUShort();
             Group1FormationId = message.ReadUShort();

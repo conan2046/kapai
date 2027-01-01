@@ -32,6 +32,7 @@ namespace ProjectX.Core
         public bool IsStoryDialogueOpen => storyDialog?.GameObject.activeInHierarchy==true;
         void ResetStory()
         {
+            ResetCampaign();
             storyPlacementErrors.Clear();
             ClearStoryRequiredButton();
             storyAppliedLayouts.Clear();
@@ -68,6 +69,7 @@ namespace ProjectX.Core
             if(!storyPending&&((e.Type==1002&&atMain)||(e.Type==1003&&e.Parameter1==22&&IsJingJieOpen)))
             {RequestStory(1,expected);return;}
             if(!started){ShowStoryGuide(step);return;}
+            if(SecondLesson) { storyGuide?.SetVisible(false); return; }
             // Reloading a save restores the main screen, not the nested page whose
             // button is required. Point back to its entry without completing the step.
             // The companion dialogue is anchored to the realm page even though
@@ -159,6 +161,7 @@ namespace ProjectX.Core
             if(!string.IsNullOrEmpty(error)){storyFinishing=false;ShowToast(error,4);storyNextRead=Time.realtimeSinceStartup+3;}
             if(CurrentStoryStep!=old)
             {
+                nextCampaignCheck=0;
                 ClearStoryRequiredButton();
                 storyFinishing=false;storyDialog?.SetVisible(false);storyGuide?.SetVisible(false);storyShownStep=0;
                 // Refresh authoritative hero/formation data without navigating away.
@@ -431,7 +434,7 @@ namespace ProjectX.Core
             {
                 storyGuide?.SetVisible(false);
                 if(!worldBattleInFlight && worldBattlePlaybackCoroutine==null && !worldBattleRuntime.PendingResult)
-                    ShowDesktopStoryGuide(step,forced);
+                    if(!FirstChapterLesson)ShowDesktopStoryGuide(step,forced);
                 return;
             }
 #endif
@@ -617,12 +620,7 @@ namespace ProjectX.Core
             if(storyRequiredButton!=button || storyRequiredStep!=stepId)
             {
                 ClearStoryRequiredButton();storyRequiredButton=button;storyRequiredStep=stepId;
-                storyRequiredListener=()=>{
-                    if(storyState?.Value<bool>("started")!=true||CurrentStoryStep!=stepId||services?.Network.IsConnected!=true)return;
-                    var packet=LegacyTcpMessage.New();packet.WriteWord(328);packet.WriteByte(4);
-                    packet.WriteString(new JObject{["step"]=stepId,["revision"]=storyState.Value<int>("revision")}.ToString(Newtonsoft.Json.Formatting.None));
-                    services.Network.Send(packet);
-                };
+                storyRequiredListener=()=>SendStoryClick(stepId);
             }
             // WorldPresenter places the actual clickable surface on a child
             // Button; Unity does not bubble that click to the configured Button.
@@ -631,6 +629,13 @@ namespace ProjectX.Core
             BindStoryClickButton(button);
             if(surfaceButton!=null)BindStoryClickButton(surfaceButton);
             return true;
+        }
+        void SendStoryClick(int stepId)
+        {
+            if(storyState?.Value<bool>("started")!=true||CurrentStoryStep!=stepId||services?.Network.IsConnected!=true)return;
+            var packet=LegacyTcpMessage.New();packet.WriteWord(328);packet.WriteByte(4);
+            packet.WriteString(new JObject{["step"]=stepId,["revision"]=storyState.Value<int>("revision")}.ToString(Newtonsoft.Json.Formatting.None));
+            services.Network.Send(packet);
         }
         void BindStoryClickButton(Button button)
         {
@@ -680,6 +685,7 @@ namespace ProjectX.Core
             get
             {
                 if(storyState?.Value<bool>("enabled")!=true||CurrentStoryStep<=0||storySteps==null)return false;
+                if(AwaitingCompanion)return true;
                 JObject equip=storySteps.Values.FirstOrDefault(s=>s.Value<int>("action_type")==6);
                 int cursor=equip?.Value<int>("id")??0;
                 for(int guard=0;cursor>0&&guard<=storySteps.Count;guard++)

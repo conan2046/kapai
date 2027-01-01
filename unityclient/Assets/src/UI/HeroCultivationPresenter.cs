@@ -714,6 +714,8 @@ namespace ProjectX.UI
             tabCanvas.sortingOrder = 0;
         }
 
+        public void OpenCampaignPage(bool starUp) => ShowPage(starUp ? 1 : 2);
+
         private void ShowPage(int index)
         {
             CloseTransientPopups();

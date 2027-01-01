@@ -117,7 +117,16 @@ namespace ProjectX.UI
         Action<bool> startLesson;
         public bool GuidingBattle => startLesson!=null;
         bool previewBattle;
-        internal bool ShowChallengeHint => GuidingBattle || (CanStart && !Busy && !CanResumeResult && !Retry);
+        float challengeHintUntil;
+        internal bool ShowChallengeHint => GuidingBattle && !Busy && !CanResumeResult && !Retry &&
+            Time.unscaledTime<challengeHintUntil;
+
+        // Preparing a panel again (including a reward refresh) must not restart the tutorial.
+        public void OfferAutoChallengeHint()
+        {
+            if(challengeHintUntil==0 && !Retry)challengeHintUntil=Time.unscaledTime+3f;
+        }
+
         public void ShowBattlefield(bool waiting,Action<bool> challenge)
         {
             if(waiting && battleGuide==null)battleGuide=new DesktopBattleGuide(layout.transform.Find("BattleControl"));
@@ -159,6 +168,17 @@ namespace ProjectX.UI
         readonly DesktopQuickPanel panel;
         readonly RectTransform entries;
         readonly DesktopPointer heroPointer;
+        readonly MainTaskTrackerPresenter.TaskLine mainTask;
+        readonly GameObject taskDock;
+        public Action<MainTaskGoal> OpenTask;
+
+        public void ShowTask(MainTaskGoal task,string progress)
+        {
+            bool visible=task!=null && task.IsMain && !PageActive;
+            if(taskDock.activeSelf!=visible){taskDock.SetActive(visible);nextRole=0;}
+            if(!visible)return;
+            MainTaskTrackerPresenter.SetLine(mainTask,task,task.goal,progress,true);
+        }
         public bool PageActive {get;private set;}
         public bool PageVisible {get;private set;}
         const int PageWidth=1334, PageHeight=750;
@@ -229,6 +249,8 @@ namespace ProjectX.UI
                 entries=(RectTransform)layout.transform.Find("Shortcuts");
                 entries.gameObject.SetActive(false);
                 heroPointer=new DesktopPointer(layout.transform.Find("Meditation"),input);
+                taskDock=layout.transform.Find("Meditation/MainTask").gameObject;
+                mainTask=MainTaskTrackerPresenter.BindLine((RectTransform)taskDock.transform.Find("Row"),task=>OpenTask?.Invoke(task));
                 layout.SetActive(true);
                 Load();
                 Apply();
@@ -292,6 +314,12 @@ namespace ProjectX.UI
             PlayerPrefs.SetInt(Prefix+"Fail",FailureLimit);
             AudioListener.pause=muted||wasMuted;
             nextFullCheck=nextRole=nextBattle=0;
+        }
+
+        public void SpeedHint(string message)
+        {
+            if(quiet || !heroWindow.Shown || effects.Playing)panel.SpeedHint(message);
+            else Note(message);
         }
 
         public void Note(string value,float duration=3)
@@ -460,6 +488,8 @@ namespace ProjectX.UI
                 if(story.Owns(hit))heroPointer.Click(hit);
                 return;
             }
+            if(!PageActive && taskDock.activeSelf && !State.UpgradePending && !effects.Playing &&
+                heroPointer.ClickLink(position,mainTask.Goal.gameObject))return;
             if(entries.gameObject.activeSelf)
             {
                 var button=heroPointer.Hit(position);
@@ -488,6 +518,7 @@ namespace ProjectX.UI
         }
 
         public void OpenControls() => OpenPage(Page.Home);
+        public void OpenCampaign() => OpenPage(Page.Battle);
 
         // Keep the role interactive while the destination loads and while its window is open.
         public void BeginPage()

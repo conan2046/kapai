@@ -979,7 +979,6 @@ void CUserGuanQia::GuanQiaAutoChain(CUser* pUser, uint8 type, uint32 mapId, uint
 	fight->SetFightChooseMode();
 	fight->AddUserGroupToFight(SingletonOnlineUser::instance().GetUserByRoleId(pUser->GetRoleId()));
 	fight->AddMonsterWithFightId(cfg->fightId);
-	fight->SetCanSkip(cfg->type == 1);
 	GlobalEvents().Publish(pUser,1010,1,mapId);
 
 	// Resolve one complete encounter. Playback controls only affect presentation.

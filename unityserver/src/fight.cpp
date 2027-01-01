@@ -769,7 +769,7 @@ void CFight::SetUnitBasicData(uint8 pos)
 
 void CFight::Clear()
 {
-	m_canSkip = true;
+	m_canSkip = false;
 	m_huiCun = false;
 	m_visibleMonsterId = 0;
 	monsterId1 = 0;
@@ -15196,39 +15196,10 @@ void CFightManager::FightOption(CNetMessage *pMsg,int sock)
 
 	uint8 op = 0;
 	msg>>op;
-	if(op == 0)
+	if(op <= 1) // 保留旧跳过指令编号，所有关卡均不再响应。
 		return;
 
-	if(op == 1)	// 跳过战斗
-	{
-		int id = pUser->GetFightId();
-		if(id == 0)
-			return;
-		
-		ShareFightPtr fightPtr;
-		{
-			boost::recursive_mutex::scoped_lock lk(m_mutex);
-			m_fights.Find(id,fightPtr);
-		}
-		CFight *pFight = fightPtr.get();
-		if(pFight == NULL)
-			return;
-
-		bool end = false;
-		do
-		{
-			pFight->CalculateFightResult(true);
-			end = pFight->IsFightEnd(true);
-		}while(!end);
-
-		CNetMessage retMsg;
-		if(pFight->GetFightAllNetMsg(retMsg, EFPT_Jump))
-		{
-			SingletonSocket::instance().SendMsg(sock, retMsg);
-//			SaveFightNetMsg(retMsg, EFPB_ARENA, pUser->GetRoleId());
-		}
-	}
-	else if(op == 2)	// 获取战斗回放
+	if(op == 2)	// 获取战斗回放
 	{
 		uint32 fightId = 0;
 		msg>>fightId;

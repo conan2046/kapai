@@ -27,6 +27,7 @@ namespace ProjectX.Core
             bool searchReward = succeeded && (services.XunBao.PendingOperation == 28 || services.XunBao.PendingOperation == 29);
             pendingXunBaoUsageNotice = succeeded && services.XunBao.PendingOperation == 29 ? message : null;
             services.XunBao.SetOperationResult(succeeded,message,remaining>=0?(ushort?)checked((ushort)remaining):null,recoverySeconds>=0?(uint?)checked((uint)recoverySeconds):null,services.ServerTime.UnixSeconds);
+            if (searchReward) CampaignSearchSucceeded();
             if (!searchReward && !string.IsNullOrWhiteSpace(message)) ShowToast(message, succeeded ? 2f : 3f);
         }
         public void PlayXunBaoComposeFeedback()

@@ -123,8 +123,7 @@ namespace ProjectX.UI
         private readonly Text enemyLabel;
         private readonly Button speedButton;
         private readonly Text speedLabel;
-        private readonly Button skipButton;
-        private readonly Action<string> showControlMessage;
+        private readonly Func<int, bool, int> nextSpeedStep;
         private readonly Func<int> loadSpeedStep;
         private readonly Action<int> saveSpeedStep;
         private Sprite[] roundAtlasSprites = Array.Empty<Sprite>();
@@ -215,14 +214,11 @@ namespace ProjectX.UI
 #endif
         internal static int MaxPlayerSpeed => PlayerSpeeds[PlayerSpeeds.Length - 1].Label;
         public static int PlayerSpeedLabel(int step) => PlayerSpeeds[ClampPlayerSpeedStep(step)].Label;
-        public static int NextPlayerSpeedStep(int step, bool previous = false) =>
-            (step + (previous ? PlayerSpeeds.Length - 1 : 1)) % PlayerSpeeds.Length;
         public static int ClampPlayerSpeedStep(int step) => Mathf.Clamp(step, 0, PlayerSpeeds.Length - 1);
         private readonly (int Label, float Factor)[] speeds = PlayerSpeeds;
         private int speedStep;
         public float PlaybackSpeed => speeds[speedStep].Factor;
         public int SpeedDisplayMultiplier => speeds[speedStep].Label;
-        public bool SkipRequested { get; private set; }
         public int DirectionalModelCount => units.Values.Count(value => value?.Model != null);
         public bool UnitDirectionalActionsCorrect => units.Values
             .Where(value => value?.Model != null)
@@ -238,7 +234,7 @@ namespace ProjectX.UI
                 + $"frameInAction={value.Model.CurrentFrameBelongsToCurrentAction},source={value.Model.CurrentAnimationSource}"));
 
         public WorldBattlePlaybackPresenter(Transform parent, WorldBattleReplayStore store, IUiResourceProvider resources,
-            IUiAssetProvider uiAssets, UnityUiView importedView = null, Action<string> showControlMessage = null,
+            IUiAssetProvider uiAssets, UnityUiView importedView, Func<int, bool, int> nextSpeedStep,
             Func<int> loadSpeedStep = null, Action<int> saveSpeedStep = null, Action returnToCity = null,
             bool automatedBattleValidation = false)
         {
@@ -246,7 +242,7 @@ namespace ProjectX.UI
             this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
             this.uiAssets = uiAssets ?? throw new ArgumentNullException(nameof(uiAssets));
             this.importedView = importedView;
-            this.showControlMessage = showControlMessage;
+            this.nextSpeedStep = nextSpeedStep ?? throw new ArgumentNullException(nameof(nextSpeedStep));
             this.loadSpeedStep = loadSpeedStep;
             this.saveSpeedStep = saveSpeedStep;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -316,7 +312,6 @@ namespace ProjectX.UI
                 friendlyLabel = RequireImportedComponent<Text>("Layer/FightUI/btn_Formation_Enemy/Text_name");
                 enemyLabel = RequireImportedComponent<Text>("Layer/FightUI/btn_Formation_Oneself/Text_name");
                 speedButton = RequireImportedComponent<Button>("Layer/FightUI/Buttons/btn_Speed");
-                skipButton = RequireImportedComponent<Button>("Layer/FightUI/Buttons/btn_jump");
                 speedLabel = null;
                 speedButton.onClick.RemoveAllListeners();
                 speedButton.onClick.AddListener(ToggleSpeed);
@@ -328,8 +323,6 @@ namespace ProjectX.UI
                     city.onClick.AddListener(() => returnToCity());
                     city.gameObject.SetActive(true);
                 }
-                skipButton.onClick.RemoveAllListeners();
-                skipButton.onClick.AddListener(RequestSkip);
             }
             else
             {
@@ -338,10 +331,8 @@ namespace ProjectX.UI
                 roundLabel.fontStyle = FontStyle.Bold;
                 friendlyLabel = null;
                 enemyLabel = null;
-                speedButton = CreateControlButton(rect, "Speed", new Vector2(.875f, .075f), $"×{SpeedDisplayMultiplier}\n加速", out speedLabel);
+                speedButton = CreateControlButton(rect, "Speed", new Vector2(.955f, .075f), $"×{SpeedDisplayMultiplier}\n加速", out speedLabel);
                 speedButton.onClick.AddListener(ToggleSpeed);
-                skipButton = CreateControlButton(rect, "Skip", new Vector2(.955f, .075f), "跳过", out _);
-                skipButton.onClick.AddListener(RequestSkip);
             }
             CreateBattleNumberAtlas();
             battleRootHome = root.transform.localPosition;
@@ -386,7 +377,7 @@ namespace ProjectX.UI
                 "Layer/FightUI/Image_huihe_bg", "Layer/FightUI/Round_Special",
                 "Layer/FightUI/btn_Formation_Enemy", "Layer/FightUI/btn_Formation_Oneself",
                 "Layer/FightUI/Position",
-                "Layer/FightUI/Buttons", "Layer/FightUI/Buttons/btn_Speed", "Layer/FightUI/Buttons/btn_jump"
+                "Layer/FightUI/Buttons", "Layer/FightUI/Buttons/btn_Speed"
             };
             foreach (string path in visible)
             {
@@ -527,12 +518,7 @@ namespace ProjectX.UI
         public bool IsVisible => root.activeSelf;
         public void SetVisible(bool visible) => root.SetActive(visible);
         public Button SpeedInteractionButton => speedButton;
-        public Button SkipInteractionButton => skipButton;
         public bool AutoControlVisible => WorldBattleNodeIds.Get(importedView, "Layer/FightUI/Buttons/btn_Auto")?.activeInHierarchy == true;
-        // Skip is a per-playback input. The presenter is reused by Monopoly
-        // guard fights, so the owner must clear the previous battle's request
-        // before loading a new replay.
-        public void ResetSkipRequest() => SkipRequested = false;
         public int ActiveFormationMarkerCount
         {
             get
@@ -553,14 +539,6 @@ namespace ProjectX.UI
             if (loadSpeedStep != null)
                 speedStep = ClampPlayerSpeedStep(loadSpeedStep());
             ApplySpeedStep(false);
-            SkipRequested = false;
-            ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] Show reset skip context={store.FightType} canSkip={store.CanSkip} visible={visible}");
-            // Cocos keeps btn_jump visible whenever the account-level feature is
-            // unlocked; the packet flag only controls whether this battle may be
-            // skipped after the click. The World fixture is level 99, so hiding
-            // the button when CanSkip is false is not source-equivalent.
-            skipButton.gameObject.SetActive(true);
-            ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][World] Battle controls: packetCanSkip={store.CanSkip}, skipVisible={skipButton.gameObject.activeSelf}, maxTurns={store.MaxTurns}.");
             UpdateRoundDisplay(Mathf.Max(1, store.CurrentTurn));
             foreach (WorldBattleUnitRecord unit in store.Units.Take(18))
             {
@@ -576,7 +554,6 @@ namespace ProjectX.UI
                 unit.Root.SetAsLastSibling();
             roundLabel.transform.SetAsLastSibling();
             speedButton.transform.SetAsLastSibling();
-            skipButton.transform.SetAsLastSibling();
             startShade.transform.SetAsLastSibling();
             startEffect.transform.SetAsLastSibling();
             // 后台战斗仍需完整执行动作与时序，但不把 FightLayer 暴露给玩家。
@@ -591,17 +568,6 @@ namespace ProjectX.UI
             Canvas.ForceUpdateCanvases();
             foreach (UnitView unit in units.Values) unit.Home = unit.Root.localPosition;
             PlayStartEffect();
-        }
-
-        private void RequestSkip()
-        {
-            if (store.CanSkip)
-            {
-                SkipRequested = true;
-                Debug.LogWarning($"[ProjectX][WorldBattle] SkipRequested=true fight={store.FightId} fightType={store.FightType}");
-                return;
-            }
-            showControlMessage?.Invoke("精英、BOSS关无法跳过！");
         }
 
         public void PrepareAffixCues(EquipmentCatalog equipment)
@@ -1872,7 +1838,7 @@ namespace ProjectX.UI
 
         public void CycleSpeed(bool previous)
         {
-            speedStep = speeds == PlayerSpeeds ? NextPlayerSpeedStep(speedStep, previous) : (speedStep + 1) % speeds.Length;
+            speedStep = speeds == PlayerSpeeds ? nextSpeedStep(speedStep, previous) : (speedStep + 1) % speeds.Length;
             ApplySpeedStep(true);
         }
 

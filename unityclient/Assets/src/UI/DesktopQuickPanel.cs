@@ -46,6 +46,7 @@ namespace ProjectX.UI
         (RewardRecord item,ulong amount)[] loot;
         int rewardPage;
         bool campaignDirty,showChallengeHint;
+        float speedHintUntil;
         Button hover;
         int index,pageSize;
         bool dirty;
@@ -141,6 +142,7 @@ namespace ProjectX.UI
             if(campaignWorld!=null)campaignWorld.Changed-=RefreshCampaign;
             campaignWorld=null;
             campaignSession=null;
+            speedHintUntil=0;
             campaignPresenter=null;
             campaign.gameObject.SetActive(false);
             challenge.onValueChanged.RemoveAllListeners();
@@ -177,9 +179,28 @@ namespace ProjectX.UI
             RefreshCampaign();
         }
 
+        internal void SpeedHint(string message)
+        {
+            if(campaignSession==null)return;
+            heading.text=message;
+            speedHintUntil=Time.unscaledTime+3f;
+            dirty=true;
+        }
+
         void SyncCampaignControls()
         {
             var session=campaignSession;
+            if(showChallengeHint && !session.ShowChallengeHint)
+            {
+                showChallengeHint=false;
+                challenge.transform.Find("Finger").gameObject.SetActive(false);
+                RefreshCampaign();
+            }
+            if(speedHintUntil>0 && Time.unscaledTime>=speedHintUntil)
+            {
+                speedHintUntil=0;
+                RefreshCampaign();
+            }
             bool retry=!session.GuidingBattle && session.Retry;
             if(challenge.isOn!=retry || advance.isOn!=session.AutoNext)
             {
@@ -203,7 +224,7 @@ namespace ProjectX.UI
             bool ready=world.StageCount>0 && chapter!=0;
             if(!ready)chapter=world.CurrentChapterId;
             string chapterName=ready?world.SelectedChapterName:world.Chapters.FirstOrDefault(c=>c.Id==chapter)?.Name;
-            heading.text=GameLanguage.ById("TXT_007016")+(string.IsNullOrEmpty(chapterName)?"":$" · {chapter%1000} {GameLanguage.Translate(chapterName)}");
+            if(speedHintUntil==0)heading.text=GameLanguage.ById("TXT_007016")+(string.IsNullOrEmpty(chapterName)?"":$" · {chapter%1000} {GameLanguage.Translate(chapterName)}");
             if(!showChallengeHint && ready && world.SelectedStage!=null)
             {
                 int step=1;

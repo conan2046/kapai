@@ -111,6 +111,8 @@ namespace ProjectX.Core
         {
             DrawResultRecord result = RequirePendingDraw();
             services.Draw.SetResult(result, services.ServerTime.UnixSeconds);
+            if (result.Rewards.Any(reward => reward.Type == 60002 && reward.TransformItemId == 0))
+                InvokeLuaOrFail(onHeroRedDotRefresh, "Draw.HeroSnapshot");
             pendingDrawResult = null;
             EnsureDrawPresenter();
             RefreshDrawHotPoint();

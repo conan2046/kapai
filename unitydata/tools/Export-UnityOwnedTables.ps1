@@ -194,6 +194,94 @@ function Read-Rows($Sheet, [string]$Workbook) {
     return ,$result.ToArray()
 }
 function Check-Group($Name,$Tables) {
+    if ($Name -eq 'MainTask') {
+        $chapterIds = @(Read-UnityVisualExcelRows (Join-Path $Root 'unitydata/excel/bigmap.xlsx') -SheetName bigmap -RejectFormulas |
+            Where-Object { $_.MapType -eq 1 } | ForEach-Object { [int]$_.Id })
+        $features = @(Read-UnityVisualExcelRows (Join-Path $Root 'unitydata/excel/function.xlsx') -SheetName Sheet1 -RejectFormulas |
+            ForEach-Object { [int]$_.function_id })
+        . (Join-Path $PSScriptRoot 'UnityGlobalEventData.ps1')
+        $events=@{}
+        foreach($eventRow in (Get-UnityGlobalEventData $Root).events) { $events[[int]$eventRow.id]=$eventRow }
+        $realmEnds=@(Read-UnityVisualExcelRows (Join-Path $Root 'unitydata/excel/jingjie_realm.xlsx') -SheetName jingjie_realm -RejectFormulas |
+            Where-Object { $_.enabled -eq 1 } | ForEach-Object { [int]$_.last_jingjie_id })
+        $maxLevel=($realmEnds | Measure-Object -Maximum).Maximum
+        # The source of each route must match its actual completed action. Zero reads a business snapshot.
+        $links=@{
+            'chapter/0'=30132; 'realm/22'=0; 'recruit/1010'=0; 'deploy/1032'=0; 'preview/1010'=0; 'wish/1010'=0
+            'reinforce/1033'=0; 'reinforce/1034'=0; 'reinforce/1035'=0
+            'level/1060'=30135; 'break/1080'=30136; 'star/1070'=30137
+            'equip/1120'=10; 'equip/1130'=15; 'equip/1140'=30133; 'equip/1150'=30134
+            'search/9'=0; 'compose/9'=25; 'relic/1180'=@(0,17); 'wear/1180'=0
+            'play/1'=@(30127,30128); 'play/3'=@(30140,30141,30142); 'play/10'=30129
+            'play/21'=@(30143,30144,30145); 'play/23'=30125; 'play/27'=@(30122,30123,30124,30138)
+            'play/29'=30126; 'play/32'=@(30119,30120,30121)
+            'visit/15'=20072; 'visit/1221'=20083; 'visit/1110'=20063; 'visit/1090'=20044; 'visit/1170'=20001; 'visit/1050'=20011
+            'garden/0'=@(30100,30101,30102,30103,30104); 'spirit/0'=@(30105,30106)
+            'alchemy/0'=@(30107,30108,30109,30110,30111); 'library/0'=@(20023,30112,30113,30114); 'forge/0'=20020
+        }
+        $seen=@{}; $byId=@{}
+        foreach ($row in $Tables.main_task) {
+            $id=[int]$row.id; $kind=$row.kind; $fid=$row.function_id; $eventId=[int]$row.event_id
+            $link="$kind/$fid"
+            # Chapters and the two compulsory lessons form the backbone. First experiences
+            # join it at runtime once their independent chapter and gameplay gates are met.
+            $fixed = $kind -in 'chapter','recruit','deploy'
+            if ($row.track -notin '主','支' -or ($fixed -and $row.track -ne '主') -or
+                ($kind -eq 'realm' -and $row.track -ne '支') -or
+                (!$fixed -and $row.track -eq '主' -and $row.chapter -lt 1003)){
+                throw "Invalid main_task track or insertion chapter at $id"
+            }
+            if($byId.ContainsKey($id)){throw "Duplicate main_task id $id"}
+            $byId[$id]=$row
+            if ($id -lt 1 -or $row.enabled -notin 0,1 -or $row.priority -lt 1 -or $row.priority -gt 2147483647 -or
+                $link -cnotin $links.Keys -or $eventId -notin @($links[$link]) -or ($fid -ne 0 -and $fid -notin $features) -or
+                ($eventId -gt 0 -and !$events.ContainsKey($eventId)) -or $row.min_level -lt 1 -or $row.min_level -gt $maxLevel -or
+                $row.chapter -notin $chapterIds -or ($kind -in 'deploy','recruit' -and $row.chapter -ne 1002) -or
+                ($kind -eq 'wish' -and $row.chapter -lt 1006) -or ($kind -eq 'preview' -and $row.chapter -lt 1003)) { throw "Invalid main_task gate, event or action at $id ($link)" }
+            $target=$row.target
+            $scope=$link+'/'+$eventId
+            if($kind -eq 'realm'){
+                if($target -notin $realmEnds -or $row.min_level -ge $target){throw "Invalid realm at $id"}
+                $scope="realm/$target"
+            }elseif($kind -eq 'chapter'){
+                if($target -ne 0 -or $row.min_level -ne 1){throw "Invalid chapter progress at $id"}
+                $scope="chapter/$($row.chapter)"
+            }elseif($kind -in 'deploy','reinforce'){
+                if($target -ne ($fid-1030)){throw "Invalid formation count at $id"}
+            }elseif($target -ne 1){throw "Invalid experience target at $id"}
+            if($kind -in 'recruit','deploy' -and $row.min_level -ne 1){throw "Invalid tutorial level at $id"}
+            foreach ($col in 'title','goal') {
+                if ([string]::IsNullOrWhiteSpace($row[$col])) {throw "Missing main_task $id $col"}
+            }
+            if($row.goal -match '[\r\n]'){throw "Multiline main_task name $id"}
+            if (-not $row.enabled) {continue}
+            if ($seen.ContainsKey($scope)) {throw "Duplicate main_task goal $scope"}
+            $seen[$scope]=$true
+        }
+        # The authoritative map determines chapter completion. No fork, cycle, or second
+        # active main is legal, even if Excel is sorted differently for editing.
+        $previous=0
+        $main=@($Tables.main_task | Where-Object { $_.enabled -and $_.kind -in 'recruit','deploy','chapter' } |
+            Sort-Object @{Expression={[int]$_.chapter}}, @{Expression={ @('recruit','deploy','chapter').IndexOf($_.kind) }})
+        foreach($row in $main){
+            if($row.pre_id -ne $previous){ throw "Wrong main_task predecessor at $($row.id), expected $previous" }
+            $previous=[int]$row.id
+        }
+        if($main.Count -ne ($chapterIds.Count+2)){throw 'Main task chain requires all chapters and both companion lessons'}
+        foreach ($row in $Tables.main_task) {
+            if($row.kind -in 'chapter','recruit','deploy'){continue}
+            $chain=@{}; $parent=[int]$row.pre_id
+            if($parent -and $row.kind -eq 'realm'){throw "Use chapter or min_level for $($row.id)"}
+            while($parent){
+                $prev=$byId[$parent]
+                if(!$prev -or $chain.ContainsKey($parent) -or ($row.enabled -and !$prev.enabled) -or $prev.kind -in 'chapter','realm','recruit','deploy'){
+                    throw "Invalid or circular main_task prerequisite $parent for $($row.id)"
+                }
+                $chain[$parent]=$true
+                $parent=[int]$prev.pre_id
+            }
+        }
+    }
     if ($Name -eq 'RoleBattle') {
         . (Join-Path $PSScriptRoot 'Test-UnityCombatTables.ps1')
         $sheet = ($manifest.groups | Where-Object group -eq 'HeroCombat').sheets | Where-Object name -eq 'equipment_affix'
@@ -342,7 +430,7 @@ foreach ($g in $groups) {
             $existing=Join-Path $Root $runtime
             if ((Test-Path $existing) -and (Json @([IO.File]::ReadAllText($existing) | ConvertFrom-Csv)) -ceq (Json @($content | ConvertFrom-Csv))) { $content=[IO.File]::ReadAllText($existing) }
         }
-        if ($Mode -in @('Server','Both')) {
+        if ($Mode -in @('Server','Both') -and ($null -eq $s.server -or $s.server)) {
             Add-Write $generated $content $existing
             if ($ApplyRuntime) { Add-Write $runtime $content $existing }
             if ($s.jsonOutput) {

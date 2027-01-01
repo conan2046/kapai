@@ -795,6 +795,19 @@ namespace ProjectX.UI
                 .Select(q => GameLanguage.ById("TXT_000776", GameLanguage.Translate("紫橙红金"[q-4].ToString()), pool.Remaining[q])));
         }
 
+        public bool CampaignResultReady => IsSingleResultVisible && !singleResultAnimationPlaying;
+        public void CloseCampaignResult() => HideResult();
+        public bool PreviewOpen => previewFrame && previewFrame.activeInHierarchy;
+        public bool CampaignPreviewVisible => PreviewOpen && previewPoolKind == 1 && PreviewRenderedCount > 0;
+        public GameObject FreeSingleButton => FindNamed(FindNamed(view.GameObject.transform, "Popup2"), "Btn_Recruit_2")?.gameObject;
+        public GameObject CampaignClose => (FindNamed(view.GameObject.transform, "CloseBtn") ??
+            FindNamed(view.GameObject.transform, "Btn_Close"))?.gameObject;
+        public void OpenCampaignPreview(bool wish)
+        {
+            previewPoolKind = wish ? (byte)2 : (byte)1;
+            ShowPreview();
+        }
+
         private void HideResult()
         {
             singleResultAnimationPlaying = false;

@@ -30,7 +30,6 @@ namespace ProjectX.Core
             public bool PendingResult;
             public int PendingStars;
             public int ActionIndex;
-            public bool SuppressSettlementForSkippedPlayback;
         }
 
         private readonly BattlePlaybackRuntimeState worldBattleRuntime = new BattlePlaybackRuntimeState();
@@ -63,9 +62,6 @@ namespace ProjectX.Core
                 _ => worldBattleWorldPresenter
             };
         }
-
-        private WorldBattlePlaybackPresenter ActiveBattlePlaybackPresenter
-            => GetBattlePlaybackPresenter(battlePlaybackContext);
 
         private BattlePlaybackRuntimeState GetBattlePlaybackRuntime(BattlePlaybackContext context)
         {
@@ -107,14 +103,6 @@ namespace ProjectX.Core
         {
             battlePlaybackContext = BattlePlaybackContext.FengShenStory;
             services.Rewards.Replace("封神列传结算", pendingRewards);
-            if (fengShenBattleRuntime.SuppressSettlementForSkippedPlayback
-                || fengShenBattlePlaybackPresenter?.SkipRequested == true)
-            {
-                fengShenBattleRuntime.PendingResult = false;
-                fengShenBattleRuntime.PendingStars = 0;
-                SetStatus($"FengShenStory skipped playback consumed op10 without presenting settlement: stars={stars}, rewards={services.Rewards.Count}.");
-                return;
-            }
             if (fengShenBattlePlaybackCoroutine != null || fengShenBattlePlaybackPresenter?.IsVisible == true)
             {
                 fengShenBattleRuntime.PendingResult = true;
@@ -241,20 +229,12 @@ namespace ProjectX.Core
         private void BeginWorldBattlePlayback()
         {
             EnsureWorldBattlePlaybackPresenter();
-            WorldBattlePlaybackPresenter playbackPresenter = ActiveBattlePlaybackPresenter;
-            if (battlePlaybackContext == BattlePlaybackContext.Monopoly)
-            {
-                // The shared replay presenter survives between guard fights;
-                // SkipRequested is valid only for this newly loaded replay.
-                playbackPresenter.ResetSkipRequest();
-            }
             // Current Cocos suppresses HUD chat and transient system broadcasts
             // for the whole fight/result stack. A queued login broadcast used to
             // float above the imported FightLayer in Unity.
             chatMiniView?.SetVisible(false);
             toastPresenter?.Clear();
             if (ActiveBattlePlaybackCoroutine != null) StopCoroutine(ActiveBattlePlaybackCoroutine);
-            GetBattlePlaybackRuntime(battlePlaybackContext).SuppressSettlementForSkippedPlayback = false;
             // 龙崖模式 2：BOSS 结算经 ShowWorldBattleResult 排队（pending=true）后，
             // /38 回放可能晚到并触发本函数；此处不得冲掉已排队的结算，否则 BOSS 结算丢失。
             // Preserve a result already queued for this same battle context.
@@ -305,13 +285,10 @@ namespace ProjectX.Core
             worldResultWaitingInCity = false;
             worldResultRewards = null;
             pendingAutoNextChapter = 0;
-            worldBattleRuntime.SuppressSettlementForSkippedPlayback = false;
             fengShenBattleRuntime.PendingResult = false;
             fengShenBattleRuntime.PendingStars = 0;
-            fengShenBattleRuntime.SuppressSettlementForSkippedPlayback = false;
             monopolyBattleRuntime.PendingResult = false;
             monopolyBattleRuntime.PendingStars = 0;
-            monopolyBattleRuntime.SuppressSettlementForSkippedPlayback = false;
             services.WorldBattleReplay.Clear();
             services.FengShenBattleReplay.Clear();
             services.MonopolyBattleReplay.Clear();
@@ -354,7 +331,7 @@ namespace ProjectX.Core
                 desktop.BattleRoute.Begin(worldBattlePlaybackPresenter, services.World, replay.Report, services.Player.Model == 4);
 #endif
             worldBattlePlaybackPresenter.PrepareAffixCues(services.EquipmentCatalog);
-            ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayStarted context={battlePlaybackContext} fight={replay.FightId} actions={replay.Actions.Count} skip={worldBattlePlaybackPresenter.SkipRequested}");
+            ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayStarted context={battlePlaybackContext} fight={replay.FightId} actions={replay.Actions.Count}");
             if (backgroundAtStart)
                 SetStatus("World battle replay running in background; authoritative action timing is preserved.");
             foreach (WorldBattleUnitRecord unit in replay.Units)
@@ -426,11 +403,6 @@ namespace ProjectX.Core
             foreach (WorldBattleActionRecord action in replay.Actions)
             {
                 int actionIndex = ++runtime.ActionIndex;
-                if (worldBattlePlaybackPresenter.SkipRequested)
-                {
-                    ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayInterruptedBeforeAction index={actionIndex} skip=true");
-                    break;
-                }
                 bool passiveAction = action.FirstActionType == 6;
                 if (!passiveAction && preservePassiveDamage)
                     yield return new WaitForSecondsRealtime(.5f
@@ -500,7 +472,7 @@ namespace ProjectX.Core
                 bool actionFrameCaptured = false;
 #endif
                 float elapsed = 0f;
-                while (elapsed < actionDuration && !worldBattlePlaybackPresenter.SkipRequested)
+                while (elapsed < actionDuration)
                 {
                     elapsed += Time.unscaledDeltaTime * Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed);
                     float progress = elapsed / actionDuration;
@@ -589,15 +561,10 @@ namespace ProjectX.Core
                 if (!deathFrameCaptured && stableDeadPositions.Count >= (captureFengShenStory ? 1 : 2))
                     stableDeathCaptureRound = Mathf.Max(stableDeathCaptureRound, action.Round + 1);
 #endif
-                if (worldBattlePlaybackPresenter.SkipRequested)
-                {
-                    ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayInterruptedAfterAction index={actionIndex} skip=true");
-                    break;
-                }
                 yield return new WaitForSecondsRealtime(.18f
                     / Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed));
             }
-            if (preservePassiveDamage && !worldBattlePlaybackPresenter.SkipRequested)
+            if (preservePassiveDamage)
                 yield return new WaitForSecondsRealtime(.5f
                     / Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed));
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -606,7 +573,7 @@ namespace ProjectX.Core
             // stable-death capture can trigger. Preserve the final sw pose for
             // one readable frame before opening settlement.
             if (captureFengShenStory && !fengDeathFrameCaptured
-                && stableDeadPositions.Count > 0 && !worldBattlePlaybackPresenter.SkipRequested)
+                && stableDeadPositions.Count > 0)
             {
                 yield return new WaitForSecondsRealtime(.35f
                     / Mathf.Max(1f, worldBattlePlaybackPresenter.PlaybackSpeed));
@@ -615,36 +582,6 @@ namespace ProjectX.Core
                 fengDeathFrameCaptured = true;
             }
 #endif
-            if (battlePlaybackContext == BattlePlaybackContext.FengShenStory
-                && worldBattlePlaybackPresenter.SkipRequested)
-            {
-                // Only an explicit skip returns straight to the parent map.
-                // Natural completion continues below into the authoritative
-                // op10 settlement lifecycle.
-                runtime.SuppressSettlementForSkippedPlayback = true;
-                runtime.PendingResult = false;
-                runtime.PendingStars = 0;
-                deferredFengShenRewardPush = false;
-                services.FengShenStory.AcknowledgeRewardPush();
-                worldBattleResultView?.SetVisible(false);
-                worldBattleStatisticsView?.SetVisible(false);
-                worldBattlePlaybackPresenter.Hide();
-                ClearBattlePlaybackCoroutine(battlePlaybackContext);
-                InvokeLuaOrFail(onFengShenStoryClicked, "FengShenStory.BattleDirectReturn");
-                SetStatus("FengShenStory fightType=19 returned directly to the parent map without Unity settlement.");
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (captureFengShenStory)
-                {
-                    yield return new WaitForEndOfFrame();
-                    // Keep the natural settlement return (which owns the op26
-                    // reward popup) distinct from the explicit-skip return.
-                    // Reusing BFS-BATTLE-RETURN here overwrote the G5 state with
-                    // the product-correct skip-without-settlement map frame.
-                    ScreenCapture.CaptureScreenshot(BuildUiMigrationPath("BFS-BATTLE-SKIP-RETURN.png"));
-                }
-#endif
-                yield break;
-            }
             if (battlePlaybackContext == BattlePlaybackContext.World && !CanShowWorldBattleUi())
             {
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
@@ -683,7 +620,7 @@ namespace ProjectX.Core
                 yield break;
             }
             worldBattlePlaybackPresenter.ShowOutcome();
-            ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayOutcome context={battlePlaybackContext} skip={worldBattlePlaybackPresenter.SkipRequested}");
+            ProjectX.Diagnostics.ClientLog.Verbose($"[ProjectX][WorldBattle] ReplayOutcome context={battlePlaybackContext}");
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (services.Options.WorldBattleValidation)
             {

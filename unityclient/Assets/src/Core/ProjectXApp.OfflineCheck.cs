@@ -302,7 +302,6 @@ namespace ProjectX.Core
                     if (GetWorldSelectedStageId() != target || !worldChainAutoNext || worldChainAuto != (mode == "both")) break;
                     if (count == (final ? 2 : 7)) phase = "pass";
                     else if (!replay.Won) break;
-                    else if (replay.CanSkip) CheckClick("btn_jump");
                 }
                 else if (phase == "role")
                 {
@@ -372,7 +371,6 @@ namespace ProjectX.Core
                             phase = "city";
                             continue;
                         }
-                        if (!retry && replay.CanSkip) CheckClick("btn_jump");
                     }
                     if (worldOutcomePresenter?.IsBattleVisible == true)
                     {

@@ -20,6 +20,9 @@ namespace ProjectX.Data
         public ulong combatPower;
         public long totalPlaySeconds;
         public ReadMail[] mailHistory;
+        public int[] completedMainTasks;
+        public uint mainExperienceChapter;
+        public int mainExperienceId;
         public string createdUtc = string.Empty;
         public string updatedUtc = string.Empty;
     }
@@ -219,7 +222,7 @@ namespace ProjectX.Data
             if (roleId == 0) throw new ArgumentOutOfRangeException(nameof(roleId));
             string metadataPath = Path.Combine(GetSlotDirectory(slotId), MetadataName);
             SinglePlayerSaveMetadata metadata = ReadMetadata(metadataPath, slotId, out _) ?? NewMetadata(slotId);
-            if (metadata.roleId != roleId) metadata.mailHistory = null;
+            if (metadata.roleId != roleId) { metadata.mailHistory = null; metadata.completedMainTasks = null; metadata.mainExperienceChapter = 0; metadata.mainExperienceId = 0; }
             metadata.roleId = roleId;
             metadata.roleName = roleName ?? string.Empty;
             metadata.heroPicture = heroPicture;
@@ -230,22 +233,82 @@ namespace ProjectX.Data
             if (pendingCreationSlotId == slotId) pendingCreationSlotId = 0;
         }
 
-        private SinglePlayerSaveMetadata ActiveMailMetadata(int slotId, uint roleId, out string path)
+        // Same committed SQLite journal as the story, daily tasks and Steam achievements.
+        // No acknowledgement or write here. A new slot/session starts replay at zero.
+        public sealed class MainTaskEvents
+        {
+            public long Cursor;
+            public readonly HashSet<(int type, int parameter)> Facts = new HashSet<(int, int)>();
+        }
+
+        public System.Threading.Tasks.Task<MainTaskEvents> ReadMainTaskEvents(int slotId, uint roleId, long after)
+        {
+            ValidateSlotId(slotId);
+            if (slotId != sessionSlotId || roleId == 0) throw new InvalidOperationException("主线任务存档已切换");
+            string file = Path.Combine(GetSlotDirectory(slotId), DatabaseName);
+            return System.Threading.Tasks.Task.Run(() =>
+            {
+                IntPtr db = IntPtr.Zero, statement = IntPtr.Zero;
+                try
+                {
+                    const int readOnly = 1, row = 100, done = 101;
+                    if (sqlite3_open_v2(System.Text.Encoding.UTF8.GetBytes(file + "\0"), out db,
+                        readOnly, IntPtr.Zero) != 0) return null;
+                    string query = $"SELECT id,type,parameter FROM unity_global_event_journal WHERE role_id={roleId} " +
+                        $"AND id>{after} AND value>0 AND source<>'hero_battle_level' ORDER BY id";
+                    if (sqlite3_prepare16_v2(db, query, -1, out statement, IntPtr.Zero) != 0) return null;
+                    var result = new MainTaskEvents { Cursor = after };
+                    int rc;
+                    while ((rc = sqlite3_step(statement)) == row)
+                    {
+                        result.Cursor = sqlite3_column_int64(statement, 0);
+                        int type = sqlite3_column_int(statement, 1);
+                        int parameter = sqlite3_column_int(statement, 2);
+                        result.Facts.Add((type, parameter));
+                    }
+                    return rc == done ? result : null;
+                }
+                finally
+                {
+                    if (statement != IntPtr.Zero) sqlite3_finalize(statement);
+                    if (db != IntPtr.Zero) sqlite3_close(db);
+                }
+            });
+        }
+
+        public int[] ReadMainTasks(int slotId, uint roleId, out uint chapter, out int experience)
+        {
+            var metadata = ActiveRoleMetadata(slotId, roleId, out _);
+            chapter = metadata.mainExperienceChapter;
+            experience = metadata.mainExperienceId;
+            return metadata.completedMainTasks ?? Array.Empty<int>();
+        }
+
+        public void WriteMainTasks(int slotId, uint roleId, int[] ids, uint chapter, int experience)
+        {
+            var metadata = ActiveRoleMetadata(slotId, roleId, out string path);
+            metadata.completedMainTasks = ids;
+            metadata.mainExperienceChapter = chapter;
+            metadata.mainExperienceId = experience;
+            WriteMetadata(path, metadata);
+        }
+
+        private SinglePlayerSaveMetadata ActiveRoleMetadata(int slotId, uint roleId, out string path)
         {
             ValidateSlotId(slotId);
             path = Path.Combine(GetSlotDirectory(slotId), MetadataName);
             var metadata = ReadMetadata(path, slotId, out string error);
             if (slotId != sessionSlotId || roleId == 0 || metadata.roleId != roleId || !string.IsNullOrEmpty(error))
-                throw new InvalidOperationException("邮件所属存档已变更或不可读。");
+                throw new InvalidOperationException("角色所属存档已变更或不可读。");
             return metadata;
         }
 
         internal ReadMail[] ReadMailHistory(int slotId, uint roleId) =>
-            ActiveMailMetadata(slotId, roleId, out _).mailHistory ?? Array.Empty<ReadMail>();
+            ActiveRoleMetadata(slotId, roleId, out _).mailHistory ?? Array.Empty<ReadMail>();
 
         internal void WriteMailHistory(int slotId, uint roleId, ReadMail[] history)
         {
-            var metadata = ActiveMailMetadata(slotId, roleId, out string path);
+            var metadata = ActiveRoleMetadata(slotId, roleId, out string path);
             metadata.mailHistory = history;
             WriteMetadata(path, metadata);
         }
@@ -299,6 +362,9 @@ namespace ProjectX.Data
                 combatPower = combatPower,
                 totalPlaySeconds = Math.Max(0L, source.totalPlaySeconds + elapsed),
                 mailHistory = source.roleId == roleId ? source.mailHistory : null,
+                completedMainTasks = source.roleId == roleId ? source.completedMainTasks : null,
+                mainExperienceChapter = source.roleId == roleId ? source.mainExperienceChapter : 0,
+                mainExperienceId = source.roleId == roleId ? source.mainExperienceId : 0,
                 createdUtc = string.IsNullOrWhiteSpace(source.createdUtc) ? now : source.createdUtc,
                 updatedUtc = now
             };

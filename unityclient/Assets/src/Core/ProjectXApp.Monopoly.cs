@@ -270,17 +270,11 @@ namespace ProjectX.Core
         {
             monopolyBattlePlaybackActive = false;
             monopolyBattlePlaybackReturned = true;
-            // Monopoly has no separate battle-settlement layer. In particular,
-            // an explicit skip returns directly to the board while op=10 may
-            // still be in flight; do not let the completed playback overlay
-            // prevent that late authoritative result from being applied.
+            // Apply the board result even if op=10 arrives after playback.
             monopolyBattlePlaybackPresenter?.Hide();
             monopolyView?.SetVisible(true);
             monopolyHudView?.SetVisible(true);
             ApplyPendingMonopolyBattleResult();
-            // The presenter is reused by later guard fights. A skip click is
-            // scoped to the replay that has just returned to the board.
-            monopolyBattlePlaybackPresenter?.ResetSkipRequest();
             SetStatus("Monopoly fightType=21 playback completed and returned to the board.");
         }
         private void ApplyPendingMonopolyBattleResult()
